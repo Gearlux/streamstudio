@@ -6106,7 +6106,7 @@ class TestTheSidebarsAreSizable:
 
     @staticmethod
     def _width(page: Any, selector: str) -> int:
-        return round(page.locator(selector).bounding_box()["width"])
+        return int(round(page.locator(selector).bounding_box()["width"]))
 
     @staticmethod
     def _drag(page: Any, sidebar: str, by: int) -> None:
