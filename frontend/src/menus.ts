@@ -223,6 +223,42 @@ export interface GroupMenuContext {
   convert: () => void;
 }
 
+export interface WireMenuContext {
+  /** The wire's two ends, `standardize.workers → run.settings` — the menu's first line, so wires drawn close together
+   * are told apart. */
+  ends: string;
+  /** Take the wire out (one edit; a refusal is a toast). */
+  remove: () => void;
+  /** The map the wire runs into (`settings` of `settings.deep`), when its card's parameter is one: Edit it…. */
+  map?: string;
+  editMap: () => void;
+}
+
+/** Right-click on a wire: Delete, and — for a wire into a map setting — Edit that map…. */
+export function wireMenu(context: WireMenuContext): Entry[] {
+  const entries: Entry[] = [
+    { type: "header", key: "ends", label: context.ends },
+    {
+      type: "item",
+      key: "delete-wire",
+      label: "Delete wire",
+      shortcut: "Del",
+      hint: "a reference goes, the setting takes its default; a ${…} inside a value is written as the value it read",
+      attrs: { "data-command": "delete-wire" },
+      onSelect: context.remove,
+    },
+  ];
+  if (context.map)
+    entries.push({
+      type: "item",
+      key: "edit-map",
+      label: `Edit ${context.map}…`,
+      attrs: { "data-command": "edit-map" },
+      onSelect: context.editMap,
+    });
+  return entries;
+}
+
 /** Right-click on a group's title bar. */
 export function groupMenu(context: GroupMenuContext): Entry[] {
   return [

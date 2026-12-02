@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CommandState } from "../commands";
 import { GROUP_COLORS } from "../groups";
 import type { Entry, ItemEntry, SubmenuEntry } from "../menu/entries";
-import { barMenus, groupMenu, nodeMenu, paneMenu, type MenuContext } from "../menus";
+import { barMenus, groupMenu, nodeMenu, paneMenu, wireMenu, type MenuContext } from "../menus";
 import type { ModelNode } from "../model";
 
 const state: CommandState = {
@@ -223,5 +223,25 @@ describe("groupMenu — right-click on a group's title", () => {
     expect(colours[0].checked).toBe(true);
     colours[2].onSelect();
     expect(setColor).toHaveBeenCalledWith(GROUP_COLORS[2]);
+  });
+});
+
+describe("the menu of a wire", () => {
+  const labels = (entries: { type: string; label?: string }[]) => entries.map((entry) => entry.label);
+
+  it("deletes it", () => {
+    let removed = false;
+    const entries = wireMenu({ ends: "knobs.level → mask.low_level", remove: () => (removed = true), editMap: () => undefined });
+    expect(labels(entries)).toEqual(["knobs.level → mask.low_level", "Delete wire"]);
+    (entries[1] as { onSelect: () => void }).onSelect();
+    expect(removed).toBe(true);
+  });
+
+  it("edits the map it runs into", () => {
+    let edited = false;
+    const entries = wireMenu({ ends: "a.b → c.settings", remove: () => undefined, map: "settings", editMap: () => (edited = true) });
+    expect(labels(entries)).toEqual(["a.b → c.settings", "Delete wire", "Edit settings…"]);
+    (entries[2] as { onSelect: () => void }).onSelect();
+    expect(edited).toBe(true);
   });
 });

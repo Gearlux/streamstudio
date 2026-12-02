@@ -11,6 +11,7 @@ import {
   parseHandle,
   refLabel,
   refTitle,
+  isValuesCard,
   requiredMark,
   socketType,
   type Model,
@@ -156,5 +157,16 @@ describe("a field read from a top-level key (`stop: !ref:limit`)", () => {
 
   it("says where the value is changed", () => {
     expect(refTitle(read(3))).toBe("set by the top-level key limit — change it in the text tab");
+  });
+
+  it("says a key of a values card is changed on that card", () => {
+    expect(refTitle(read([], "standardize.only"))).toBe("set by standardize.only — change only on the standardize card");
+  });
+});
+
+describe("a values card (a top-level mapping of plain values)", () => {
+  it("is told by its kind", () => {
+    expect(isValuesCard({ kind: "values" })).toBe(true);
+    expect(isValuesCard({ kind: "value" })).toBe(false);
   });
 });

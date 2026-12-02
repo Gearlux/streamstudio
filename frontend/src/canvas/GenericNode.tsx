@@ -43,6 +43,7 @@ import { hostCardTitle } from "../host";
 import { isBoundary, levelOfNode, renamedTo, shortName } from "../levels";
 import {
   handleId,
+  isValuesCard,
   requiredMark,
   shortClass,
   socketColor,
@@ -51,6 +52,7 @@ import {
   type Json,
   type ModelNode,
 } from "../model";
+import { editsAsMap } from "../maps";
 import { isSourceSlot } from "../slots";
 import { ParamWidget, valuesOf } from "./ParamWidget";
 
@@ -75,11 +77,13 @@ function classLine(node: ModelNode): string {
 }
 
 export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
-  const { graph, form, run, setParam, chooseSlot } = useEditor();
+  const { graph, form, run, setParam, chooseSlot, editMap } = useEditor();
   const node = data.node;
   const schemas = form[node.name] ?? {};
   // a graph's root shows only its sockets: its declaration is the document's text, never a row of widgets
   const params = node.kind === "contract" ? [] : Object.values(node.params);
+  // a values card: each key is ONE row, its field and the output every `!ref:<card>.<key>` is wired from
+  const block = isValuesCard(node);
   const values = valuesOf(node.params);
   const status = run?.statuses[node.name];
   const traced = status === undefined ? undefined : run?.trace.nodes.find((entry) => entry.node === node.name);
@@ -161,7 +165,7 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
       ))}
       {params.map((param) => (
         <div className="row param" key={`param:${param.name}`}>
-          <SocketHandle node={node} kind="in" name={param.name} type={param.type} doc={param.doc} small />
+          {!block && <SocketHandle node={node} kind="in" name={param.name} type={param.type} doc={param.doc} small />}
           <label title={param.doc}>{param.name}</label>
           <ParamWidget
             key={graph} // another graph's node of the same name gets fresh widgets, never this graph's typed draft
@@ -171,9 +175,25 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
             values={values}
             oneRow
           />
+          {editsAsMap(param, { ...param.schema, ...(schemas[param.name] ?? {}) }) && (
+            <button
+              type="button"
+              className="edit-map nodrag"
+              data-edit-map={param.name}
+              title={`edit the entries of ${param.name}`}
+              onDoubleClick={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation(); // the card's own click shows its run entry; this one is the map's
+                editMap(node.name, param.name);
+              }}
+            >
+              edit…
+            </button>
+          )}
+          {block && <BlockOutput node={node} name={param.name} />}
         </div>
       ))}
-      {node.outputs.map((socket, index) => (
+      {!block && node.outputs.map((socket, index) => (
         <div className="row out" key={`out:${socket.name}`}>
           <span className="label">
             <i>{socket.type}</i>
@@ -196,6 +216,13 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
       )}
     </div>
   );
+}
+
+/** A values card's key, as the output its readers are wired from — on the right of the key's own row. */
+function BlockOutput({ node, name }: { node: ModelNode; name: string }) {
+  const socket = node.outputs.find((output) => output.name === name);
+  if (socket === undefined) return null;
+  return <SocketHandle node={node} kind="out" name={socket.name} type={socket.type} doc={socket.doc} small />;
 }
 
 /** A subgraph node's own look: the steps it holds, and the button that shows them (a double-click does the same). */

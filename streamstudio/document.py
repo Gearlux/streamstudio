@@ -61,6 +61,7 @@ import functools
 import importlib
 import importlib.metadata
 import inspect
+import json
 import os
 import re
 import sys
@@ -164,10 +165,15 @@ NodeKind = Literal[
     "alias",
     "subgraph",
     "boundary",
+    "values",
 ]
+#: ``values`` is a top-level mapping of plain values (``standardize: {only: [], workers: auto}``) drawn as one card, an
+#: output per key, wired to every parameter that reads a key of it (``only: !ref:standardize.only``).
 #: ``host`` is the one wire no text spells: where the host puts what it hands a rooted graph
 #: (:meth:`_Builder.host_wires`).
-WireKind = Literal["record", "entry", "gate", "bind", "ref", "delivered", "list", "host"]
+#: ``text`` is a ``${<card>.<key>}`` written inside a value, from the ``values`` card that key is of
+#: (:func:`_interpolation_wires`) — the text tab changes it, never a wire edit.
+WireKind = Literal["record", "entry", "gate", "bind", "ref", "delivered", "list", "host", "text"]
 
 RECORD: SocketType = "Record"
 STREAM: SocketType = "Stream"
@@ -313,6 +319,8 @@ class Node:
         source_file: The file the marker came from — an ``include:`` brings another file's nodes.
         note: A remark the drawing shows (a types-only declaration, an alias).
         alias_of: For an ``alias`` node, the node it is the same object as.
+        opens: The parameter naming a config this node's class starts (``config`` of a workflow step that runs
+            another config: :func:`config_parameter`); blank for any other class. The page offers to open that config.
     """
 
     name: str
@@ -325,6 +333,7 @@ class Node:
     source_file: str = ""
     note: str = ""
     alias_of: str = ""
+    opens: str = ""
 
     def input(self, name: str) -> Optional[Socket]:
         return next((socket for socket in self.inputs if socket.name == name), None)
@@ -1150,6 +1159,26 @@ class _Derivation(NamedTuple):
 _Pending = Tuple[str, str, Reference, WireKind]
 #: What a key that is no parameter of a node answers where a parameter is asked for.
 _NO_PARAM = Param("", ANY, None, None)
+#: What :meth:`_Builder.value_of` answers for a key that names no plain value (``None`` is a value).
+_NO_VALUE = object()
+#: The tag of a null scalar — a parameter written with nothing after its colon (``settings:``).
+_NULL_TAG = "tag:yaml.org,2002:null"
+
+
+def _value_schema(value: Any) -> Dict[str, Any]:  # a plain document value of any shape
+    """The JSON-schema fragment a ``values`` card's field gets from the value it holds."""
+    if isinstance(value, bool):
+        return {"type": "boolean"}
+    for scalar, word in ((int, "integer"), (float, "number"), (str, "string")):
+        if isinstance(value, scalar):
+            return {"type": word}
+    if isinstance(value, (list, tuple)):  # an empty list is a list of names to fill in (``only: []``)
+        if all(isinstance(item, str) for item in value):
+            return {"type": "array", "items": {"type": "string"}}
+        return {"type": "array"}
+    if isinstance(value, dict):
+        return {"type": "object"}
+    return {}
 
 
 class _Builder:
@@ -1163,7 +1192,10 @@ class _Builder:
             inside may use too, so every level hands its references to the root, which resolves them once
             every level's nodes exist.
         values: The root's top-level PLAIN values by key (``limit: 3`` — nothing of a class inside), which a
-            parameter of any level may read with ``!ref:<key>`` (:meth:`value_references`).
+            parameter of any level may read with ``!ref:<key>``, or ``!ref:<key>.<sub>`` into a mapping
+            (:meth:`value_references`).
+        block_locs: Where each top-level plain MAPPING's value starts in the main file (``file:line:col``) — the
+            location of its ``values`` card, which :meth:`Document.set_param` patches.
     """
 
     def __init__(
@@ -1172,10 +1204,15 @@ class _Builder:
         prefix: str = "",
         pending: Optional[List[_Pending]] = None,
         values: Optional[Dict[str, Any]] = None,
+        block_locs: Optional[Mapping[str, str]] = None,
     ) -> None:
         self.path = path
         self.prefix = prefix
         self.values: Dict[str, Any] = {} if values is None else values
+        self.block_locs: Mapping[str, str] = {} if block_locs is None else block_locs
+        #: ``(block, key, card, parameter)`` of every parameter of this level reading a key of a ``values`` card,
+        #: wired once every card exists (:meth:`block_wires`).
+        self.block_reads: List[Tuple[str, str, str, str]] = []
         self.model = Model()
         self.instances: Dict[str, Any] = {}
         self.declarations: Dict[str, _Declaration] = {}
@@ -1214,6 +1251,8 @@ class _Builder:
                     for sub, item in value.items():
                         if isinstance(item, Target):
                             self.add_marker(f"{key}.{sub}", item)
+                elif isinstance(value, dict) and value and key in self.values:
+                    self.add_block(key, value)
                 elif isinstance(value, list) and any(isinstance(item, Fluid) for item in value):
                     for index, item in enumerate(value):
                         if isinstance(item, Target):
@@ -1221,6 +1260,7 @@ class _Builder:
             if isinstance(doc.get("flow"), dict):
                 self.derive_flow(doc["flow"], str(doc.get("outputs", "") or ""))
         self.resolve_references()
+        self.block_wires()
         self.record_entry_wires()
         self.host_wires()
         if self.host is not None:
@@ -1310,14 +1350,20 @@ class _Builder:
             return node
         kind = _kind_of(cls)
         read = self.value_references(kind, kwargs)
-        described = _describe(cls, kind, {**kwargs, **{param: self.values[key] for param, key in read.items()}}, marker)
+        described = _describe(
+            cls, kind, {**kwargs, **{param: self.value_of(key) for param, key in read.items()}}, marker
+        )
         for param, key in read.items():
             if param in described.params:
                 described.params[param] = replace(described.params[param], ref=key)
+                block, _dot, rest = key.partition(".")
+                if rest and not self.prefix and isinstance(self.values.get(block), dict):
+                    self.block_reads.append((block, rest.partition(".")[0], name, param))
         node = Node(
             name, _dotted(cls), kind, described.params, described.inputs, described.outputs, loc, self.file_of(loc)
         )
         node.note = described.note
+        node.opens = config_parameter(node.class_path)
         self.model.nodes.append(node)
         self.instances[name] = described.instance
         self.declarations[name] = described.declaration
@@ -1352,8 +1398,50 @@ class _Builder:
         return {
             param: str(value.target)
             for param, value in kwargs.items()
-            if isinstance(value, Reference) and str(value.target) in self.values
+            if isinstance(value, Reference) and self.has_value(str(value.target))
         }
+
+    def has_value(self, key: str) -> bool:
+        """Does ``key`` name a top-level plain value — ``limit``, or a key inside a mapping, ``standardize.only``?"""
+        return self.value_of(key, _NO_VALUE) is not _NO_VALUE
+
+    def value_of(self, key: str, missing: Any = None) -> Any:  # a document value of any shape
+        """The plain value ``key`` names: a top-level key, then one key of a mapping per dotted part."""
+        head, *rest = key.split(".")
+        value = self.values.get(head, missing)
+        for part in rest:
+            if not isinstance(value, dict) or part not in value:
+                return missing
+            value = value[part]
+        return value
+
+    def add_block(self, key: str, mapping: Dict[Any, Any]) -> Node:
+        """A ``values`` card for the top-level plain mapping ``key``: a field and an output per key of it (the field
+        sets the key, the output is wired to every parameter that reads it, :meth:`block_wires`)."""
+        loc = self.block_locs.get(key, "")
+        params: Dict[str, Param] = {}
+        outputs: List[Socket] = []
+        for sub, value in mapping.items():
+            sub = str(sub)
+            schema = _value_schema(value)
+            kind = ANY if value is None or value == [] else _param_type(schema)
+            params[sub] = Param(sub, _param_type(schema), value, value, f"{key}.{sub}", schema, spelled=True)
+            outputs.append(Socket(sub, kind, doc=f"!ref:{key}.{sub}"))
+        node = Node(key, "", "values", params, [], outputs, loc, self.file_of(loc) if loc else "")
+        self.model.nodes.append(node)
+        return node
+
+    def block_wires(self) -> None:
+        """A wire from each ``values`` card's key to every parameter that reads it with ``!ref:<card>.<key>`` — the
+        field keeps the value (it was described and built with it); the wire says where it comes from. No meet test:
+        the constructor took the value, and a refusal of it is already the card's problem."""
+        names = set(self.model.names())
+        for block, key, card, param in self.block_reads:
+            if block not in names or card not in names:
+                continue
+            output = self.model.node(block).output(key)
+            if output is not None:
+                self.model.wires.append(Wire(block, key, card, param, "ref", output.type))
 
     def wire_value(self, node: Node, key: str, value: Any, kind: NodeKind, members: List[str]) -> None:
         """A nested marker, a reference, or a container of them under ``key`` → child nodes and wires."""
@@ -1441,10 +1529,12 @@ class _Builder:
         for target_name, socket, ref, kind in self.pending:
             target = self.model.node(target_name)
             wanted = str(ref.target)
+            if self.read_from_card(target, socket, wanted):
+                continue
             if wanted not in names:
                 what = (
                     f"names the top-level value {wanted}, and a card is wired here"
-                    if wanted in self.values
+                    if self.has_value(wanted)
                     else "names no node and no top-level value"
                 )
                 self.problem(
@@ -1453,6 +1543,21 @@ class _Builder:
                 )
                 continue
             self.wire_into(self.model.node(wanted), target, socket, kind)
+
+    def read_from_card(self, target: Node, socket: str, wanted: str) -> bool:
+        """Wire ``!ref:<card>.<key>`` — written where no field reads it (an entry of a mapping, a slot) — from the
+        ``values`` card's output ``key``; answer whether it did. Only on the top level: a card is a top-level key."""
+        head, _dot, rest = wanted.partition(".")
+        if not rest or SEPARATOR in target.name or head not in self.model.names():
+            return False
+        card = self.model.node(head)
+        output = card.output(rest.partition(".")[0]) if card.kind == "values" else None
+        if output is None:
+            return False
+        if target.input(socket) is None and socket not in target.params:
+            target.inputs.append(Socket(socket, ANY))
+        self.model.wires.append(Wire(card.name, output.name, target.name, socket, "ref", output.type))
+        return True
 
     def record_entry_wires(self) -> None:
         """A root's record entry read from a KEY (``delivered: {input: image}``) is drawn as a wire from the card that
@@ -2016,6 +2121,48 @@ def _entry(path: Path, texts: Mapping[Path, str], settings: Optional[Path]) -> T
     return wrapper, {**texts, wrapper: text}
 
 
+def passed_over(
+    graph: Path, entry: Path, texts: Mapping[Path, str], passed: Mapping[str, Any]
+) -> Tuple[Path, Mapping[Path, str]]:  # passed: a setting's value of any YAML type
+    """What confluid loads for ``entry`` (the graph, or the graph with its settings) with ``passed`` laid over it: the
+    settings a workflow step runs the graph with (``recordstream run <graph> key=value``), as a HELD text included
+    after ``entry`` — a line each, ``runnable.workers: auto`` reaching the node as a settings file's line does — so a
+    passed value wins over the graph's, a scope's included, as a command-line key does (measured 2026-12-02 on a
+    dataset conversion: the same values both ways, with and without its scope). Nothing is written; each value is
+    spelled as JSON, so its type is the one the step holds."""
+    folder = Path(graph).resolve().parent
+    stem = Path(graph).stem
+    held = folder / f".{stem}.passed.yaml"
+    wrapper = folder / f".{stem}.run.yaml"
+    lines = "".join(f"{json.dumps(str(key))}: {json.dumps(_jsonable(value))}\n" for key, value in passed.items())
+    including = f"include: [{json.dumps(str(Path(entry).resolve()))}, {json.dumps(str(held))}]\n"
+    return wrapper, {**texts, held: lines, wrapper: including}
+
+
+def _jsonable(value: Any) -> Any:  # a passed setting's value → what json can spell: a Path or another object as text
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item) for item in value]
+    if isinstance(value, Mapping):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    return str(value)
+
+
+@functools.lru_cache(maxsize=1)
+def _config_parameters() -> Dict[str, str]:
+    """``{class path: parameter}`` of every class an installed package registers as starting another config
+    (liquifai's ``liquifai.config_refs`` entry points — a workflow step that runs a config), read once per process."""
+    from liquifai.completion.config_refs import reference_names  # stdlib-only at import
+
+    return {owner: sorted(parameters)[0] for owner, parameters in reference_names().items() if parameters}
+
+
+def config_parameter(class_path: str) -> str:
+    """The parameter of ``class_path`` that names a config it starts, or ``""`` (:func:`_config_parameters`)."""
+    return _config_parameters().get(class_path, "") if class_path else ""
+
+
 def _settings_texts(graph: Path) -> Dict[Path, str]:
     """The settings file beside ``graph`` as a held text — ``{}`` when there is none (under :data:`_DISK_LOCK`)."""
     beside = settings_path_of(graph)
@@ -2070,7 +2217,8 @@ def derive(path: Path, texts: Mapping[Path, str], settings: Optional[Path] = Non
     except Exception as exc:  # noqa: BLE001 — every failure to load is reported as a problem
         problem = _load_problem(path, exc, texts=loaded)
         return _Derivation(Model(problems=[problem]), {}, None, [], None, (), [path.resolve()], {})
-    derivation = _Builder(path).derive(doc)
+    derivation = _Builder(path, block_locs=_block_locs(path, texts)).derive(doc)
+    _interpolation_wires(derivation.model, path, texts)
     aside = {path.resolve(), entry.resolve()} | ({settings} if settings is not None else set())
     files = [path.resolve()] + [p for p in included if p not in aside]
     if settings is not None:
@@ -2092,6 +2240,82 @@ def derive(path: Path, texts: Mapping[Path, str], settings: Optional[Path] = Non
 # ================================================================================================
 # the check
 # ================================================================================================
+
+
+def _block_locs(path: Path, texts: Mapping[Path, str]) -> Dict[str, str]:
+    """Where each top-level MAPPING of the main file starts (``file:line:col``, 1-based, at its first key or its
+    ``{``) — a ``values`` card's location; empty for a text that does not compose."""
+    key = path.resolve()
+    try:
+        text = texts[key] if key in texts else key.read_text(encoding="utf-8")
+        root = YamlText(text).root
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return {}
+    if not isinstance(root, yaml.MappingNode):
+        return {}
+    return {
+        str(name.value): f"{key}:{value.start_mark.line + 1}:{value.start_mark.column + 1}"
+        for name, value in root.value
+        if isinstance(name, yaml.ScalarNode) and isinstance(value, yaml.MappingNode)
+    }
+
+
+#: ``${<card>.<key>`` inside a value: what :func:`_interpolation_wires` draws from a ``values`` card.
+_INTERPOLATION = re.compile(r"\$\{([A-Za-z_]\w*)\.([A-Za-z_]\w*)")
+
+
+def _plain_scalars(node: yaml.Node) -> List[yaml.ScalarNode]:
+    """The untagged scalars of ``node`` — never inside a marker, a ``!ref:`` or any other tagged node (a nested
+    marker is a card of its own, with its own wires)."""
+    if str(node.tag).startswith("!"):
+        return []
+    if isinstance(node, yaml.ScalarNode):
+        return [node]
+    if isinstance(node, yaml.MappingNode):
+        return [scalar for _key, value in node.value for scalar in _plain_scalars(value)]
+    if isinstance(node, yaml.SequenceNode):
+        return [scalar for item in node.value for scalar in _plain_scalars(item)]
+    return []
+
+
+def _interpolation_wires(model: Model, path: Path, texts: Mapping[Path, str]) -> None:
+    """A ``text`` wire from a ``values`` card's key to every parameter of a top-level card whose value spells
+    ``${<card>.<key>}`` (``settings: {runnable.workers: "${standardize.workers}"}``) — read from the main file's text,
+    since the document stage has already put the value in its place."""
+    cards = {node.name: node for node in model.nodes if node.kind == "values"}
+    key = path.resolve()
+    if not cards:
+        return
+    try:
+        text = YamlText(texts[key] if key in texts else key.read_text(encoding="utf-8"))
+        text.root
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return
+    drawn = _wire_ends(model)
+    for node in list(model.nodes):
+        if not node.loc or node.kind in ("values", "alias", "host", "boundary"):
+            continue
+        file, line, col = _split_loc(node.loc)
+        if Path(file).resolve() != key:
+            continue
+        try:
+            marker = text.node_at(line, col)
+        except (LookupError, ValueError):
+            continue
+        if not isinstance(marker, yaml.MappingNode):
+            continue
+        for name, value in marker.value:
+            param = str(name.value) if isinstance(name, yaml.ScalarNode) else ""
+            if param not in node.params and node.input(param) is None:
+                continue
+            for scalar in _plain_scalars(value):
+                for found in _INTERPOLATION.finditer(scalar.value):
+                    card = cards.get(found.group(1))
+                    output = card.output(found.group(2)) if card is not None else None
+                    ends = (found.group(1), found.group(2), node.name, param)
+                    if output is not None and ends not in drawn:
+                        model.wires.append(Wire(*ends, "text", output.type))
+                        drawn.add(ends)
 
 
 def check(derivation: _Derivation, path: Path) -> List[Problem]:
@@ -2867,13 +3091,18 @@ class Document:
         logger.debug(f"{key} changed on disk and the editor held nothing unsaved of it — read again")
         return True
 
-    def load(self, scopes: Optional[List[str]] = None) -> Any:  # the built document: a mapping of top-level
-        # objects, or the root object itself
+    def load(
+        self, scopes: Optional[List[str]] = None, passed: Optional[Mapping[str, Any]] = None
+    ) -> Any:  # the built document: a mapping of top-level objects, or the root object itself
         """The document BUILT from the texts the editor holds — saved or not, what the canvas shows — to
         the objects stage, solidified: what a run executes. Every call builds fresh objects (a run's ops
         keep state), and a document that does not build raises confluid's own located error. ``scopes`` are the
-        scopes a full run is asked under (``recordstream run --scope``'s); the canvas and the trace run under none."""
+        scopes a run is asked under (``recordstream run --scope``'s); the canvas runs under none. ``passed`` are the
+        settings a workflow step hands this config (``recordstream run <config> key=value``'s, :func:`passed_over`):
+        laid over the graph and its settings file, so each wins over what they spell, a scope's value included."""
         entry, texts = _entry(self.path, self._texts, self._settings_in(self._texts))
+        if passed:
+            entry, texts = passed_over(self.path, entry, texts, passed)
         built, _paths = _load_document(entry, texts, build=True, solidify=True, scopes=scopes)
         return built
 
@@ -2978,9 +3207,9 @@ class Document:
             raise ValueError(f"{node} has no parameter {param!r} (its parameters are: {list(found.params)})")
         knob = found.params[param].ref
         if knob:
-            raise ValueError(
-                f"{node}.{param} is the value of the top-level key {knob} (!ref:{knob}) — change {knob} in the text tab"
-            )
+            card, dot, entry = knob.partition(".")
+            where = f"set {entry} on the {card} card" if dot else f"change {knob} in the text tab"
+            raise ValueError(f"{node}.{param} is the value of the top-level key {knob} (!ref:{knob}) — {where}")
         settings = self.declared()
         setting = settings.field(node, param)
         if setting is not None:
@@ -2998,6 +3227,73 @@ class Document:
         key = Path(file).resolve()
         patched = YamlText(self._text_of(key)).set_kwarg(line, col, param, value)
         self._commit({key: patched}, f"{node}.{param} = {value!r}", found.loc)
+
+    def _map_of(self, node: str, param: str) -> Tuple[Node, Path, int, int, YamlText, Optional[yaml.MappingNode]]:
+        """The card, its file and location, the file's text and the mapping its ``param`` spells (``None`` when the
+        parameter is not written, or written empty) — or the refusal saying why the parameter is no map to edit."""
+        found = self.model.node(node)
+        if param not in found.params:
+            raise ValueError(f"{node} has no parameter {param!r} (its parameters are: {list(found.params)})")
+        if found.params[param].ref:
+            raise ValueError(f"{node}.{param} is read from {found.params[param].ref} — change it there")
+        if not found.loc:
+            raise ValueError(f"{node} has no location in the document — nothing to patch")
+        file, line, col = _split_loc(found.loc)
+        path = Path(file).resolve()
+        text = YamlText(self._text_of(path))
+        marker = text.node_at(line, col)
+        held = text.pair(marker, param) if isinstance(marker, yaml.MappingNode) else None
+        if held is None or (isinstance(held[1], yaml.ScalarNode) and held[1].tag == _NULL_TAG):
+            return found, path, line, col, text, None
+        if not isinstance(held[1], yaml.MappingNode) or str(held[1].tag).startswith("!"):
+            raise ValueError(f"{found.loc}: {node}.{param} is not written as a map — change it in the text tab")
+        return found, path, line, col, text, held[1]
+
+    def map_entries(self, node: str, param: str) -> List[Dict[str, Any]]:  # JSON: key, text, lines
+        """The entries of the map ``node.param`` as the TEXT spells them — ``{key, text, lines}`` each, ``text`` the
+        value verbatim (``"${standardize.workers}"``, ``!ref:knobs.stop`` stay what they are), ``lines`` true for a
+        value written over several lines (shown, not edited). Empty when the parameter is not written."""
+        _found, _path, _line, _col, text, mapping = self._map_of(node, param)
+        out: List[Dict[str, Any]] = []
+        for key_node, value in mapping.value if mapping is not None else []:
+            spelled = text.text[value.start_mark.index : value.end_mark.index].rstrip()
+            out.append({"key": str(key_node.value), "text": spelled, "lines": "\n" in spelled})
+        return out
+
+    @_structural
+    def set_map(self, node: str, param: str, entries: Sequence[Tuple[str, str]]) -> None:
+        """Make the map ``node.param`` hold ``entries`` — ``(key, text)`` each, the value as YAML text — as ONE edit
+        held until Save: an entry no longer there is cut, a changed one rewritten in place, a new one appended; one
+        left as it was is not touched, nor are its comments. No entry left takes the parameter out (back to its
+        default). Refused, nothing changed: a key twice or empty, a value that is no one-line YAML, a parameter written
+        as something else than a map."""
+        found, path, line, col, text, _mapping = self._map_of(node, param)
+        keys = [key for key, _text in entries]
+        if any(not key.strip() for key in keys):
+            raise ValueError(f"{node}.{param}: every entry needs a name")
+        twice = sorted({key for key in keys if keys.count(key) > 1})
+        if twice:
+            raise ValueError(f"{node}.{param}: {', '.join(twice)} is written twice")
+        for key, spelled in entries:
+            if "\n" in spelled.strip():
+                continue  # a value over several lines is handed back as it is (map_entries' ``lines``)
+            try:
+                yaml.compose(f"x: {spelled}", Loader=yaml.SafeLoader)
+            except yaml.YAMLError as exc:
+                said = getattr(exc, "problem", None) or str(exc).splitlines()[0]
+                raise ValueError(f"{node}.{param}.{key}: {spelled!r} is no YAML value — {said}") from None
+        before = {entry["key"]: entry["text"] for entry in self.map_entries(node, param)}
+        wanted = dict(entries)
+        current = text
+        for key in before:
+            if key not in wanted:
+                current = YamlText(current.apply([current.cut_entry_edit(line, col, param, key)]))
+        for key, spelled in wanted.items():
+            if before.get(key) != spelled.rstrip():
+                current = YamlText(current.apply(current.set_entry_edits(line, col, param, key, spelled.strip())))
+        if current.text == text.text:
+            return
+        self._commit({path: current.text}, f"{node}.{param} = {{{', '.join(wanted)}}}", found.loc)
 
     def reset_settings(self) -> bool:
         """Every setting back to the value the graph itself gives its node: the settings file emptied as ONE edit,
@@ -3080,6 +3376,13 @@ class Document:
         if output is None:
             shown = ", ".join(s.name for s in producer.outputs)
             raise ValueError(f"{source} has no output {source_socket!r} (its outputs are: {shown})")
+        origin = model.node(producer.alias_of) if producer.kind == "alias" else producer
+        held_map, dot, entry = target_socket.partition(".")
+        if origin.kind == "values" and dot and held_map in taker.params and taker.kind not in ("contract", "values"):
+            self._refuse_wire_place(derivation, source, target)
+            if (source, source_socket, target, target_socket) in _wire_ends(model):
+                raise ValueError(f"{source}.{source_socket} is already wired into {target}.{target_socket}.")
+            return self._wire_into_entry(origin, source_socket, taker, held_map, entry)
         socket = taker.input(target_socket)
         if socket is None and target_socket not in taker.params:
             shown = ", ".join([s.name for s in taker.inputs] + [n for n in taker.params if taker.input(n) is None])
@@ -3113,17 +3416,18 @@ class Document:
                 f"The editor can't save this wire yet: {target}.{target_socket} reads the record entry "
                 f"'{socket.entry}' from the record it is handed."
             )
-        origin = model.node(producer.alias_of) if producer.kind == "alias" else producer
         under = (origin.name, f"{origin.name}.", f"{origin.name}/", f"{origin.name}[")
         if (
             origin.kind == "host"  # the host card is never written: where it puts an input is the host's own rule
-            or taker.kind in ("alias", "host", "boundary", "subgraph")
+            or taker.kind in ("alias", "host", "boundary", "subgraph", "values")
             or not taker.loc
             or target.startswith(under)
         ):
             raise ValueError(WIRE_NOT_YET)
         if taker.kind == "contract" and socket is None:
             raise ValueError(WIRE_NOT_YET)  # the root's own declaration (name, outputs …) is typed, never wired
+        if origin.kind == "values":  # each key is an output of its own: !ref:<card>.<key>
+            return self._wire_from_card(origin, source_socket, taker, target_socket)
         moving = origin.name not in self._top_keys()
         owner, slot = self._movable(origin, model) if moving else ("", "")
         first = _Builder.choose_output(origin, accepted)
@@ -3168,6 +3472,44 @@ class Document:
             self._rekey(*rename)
             self._pin(before, *rename)
         return name
+
+    def _wire_from_card(self, card: Node, key: str, taker: Node, target_socket: str) -> str:
+        """:meth:`add_wire` from a ``values`` card: ``<slot>: !ref:<card>.<key>`` on the taker, ONE edit."""
+        file, line, col = _split_loc(taker.loc)
+        path = Path(file).resolve()
+        text = YamlText(self._text_of(path))
+        reference = f"!ref:{card.name}.{key}"
+        if taker.kind == "contract":
+            taking = text.set_entry_edits(line, col, "delivered", target_socket, reference)
+        else:
+            taking = [text.set_marker_edit(line, col, target_socket, reference)]
+        edits = _Edits()
+        edits.add(path, text, taking)
+        self._commit(
+            edits.texts(),
+            f"the wire {card.name}.{key} → {taker.name}.{target_socket}",
+            taker.loc,
+            verify=_drawn((card.name, key, taker.name, target_socket)),
+        )
+        return card.name
+
+    def _wire_into_entry(self, card: Node, key: str, taker: Node, mapping: str, entry: str) -> str:
+        """:meth:`add_wire` from a ``values`` card into the ENTRY ``entry`` of the map parameter ``mapping``
+        (``settings``): ``<entry>: "${<card>.<key>}"`` in that map, ONE edit — spelled as the map's other entries read
+        a card, and drawn as their dotted ``text`` wire into the map itself, not into an input of the entry's own. The
+        entry is replaced when it is written, else appended, and the map written when the parameter holds none.
+        Refused like :meth:`set_map`: a parameter that is no map, or is read from a key."""
+        if not entry.strip() or entry != entry.strip():
+            raise ValueError(f"{taker.name}.{mapping}: the entry needs a name without spaces around it")
+        _found, path, line, col, text, _held = self._map_of(taker.name, mapping)
+        spelled = f'"${{{card.name}.{key}}}"'
+        self._commit(
+            {path: text.apply(text.set_entry_edits(line, col, mapping, entry, spelled))},
+            f"the wire {card.name}.{key} → {taker.name}.{mapping}.{entry}",
+            taker.loc,
+            verify=_drawn((card.name, key, taker.name, mapping)),
+        )
+        return card.name
 
     @_structural
     def remove_wires(self, wires: Sequence[WireEnds]) -> None:
@@ -3223,6 +3565,9 @@ class Document:
             raise ValueError(f"{source}.{source_socket} → {target}.{target_socket} is not a wire of this graph")
         if wire.kind == "host":
             raise ValueError(WIRE_FROM_THE_HOST)
+        if wire.kind == "text":
+            self._unspell_interpolation(model, source, source_socket, target, target_socket)
+            return None
         self._refuse_wire_place(derivation, source, target)
         if wire.kind in ("record", "list"):
             raise ValueError(WIRE_CHANGES_ORDER)
@@ -3245,6 +3590,10 @@ class Document:
         found = text.pair(marker, "delivered") if delivered and isinstance(marker, yaml.MappingNode) else None
         mapping = found[1] if found is not None else marker
         held = text.pair(mapping, target_socket) if isinstance(mapping, yaml.MappingNode) else None
+        entry = self._map_entry(text, marker, target_socket) if held is None and not delivered else None
+        if entry is not None:  # a reference written as an entry of a mapping setting (settings: {deep: !ref:…})
+            self._commit({key: text.apply([text.cut_entry_edit(line, col, *entry)])}, what, taker.loc, allow=allow)
+            return None
         if held is None or not isinstance(mapping, yaml.MappingNode):
             raise ValueError(WIRE_NOT_YET)
         if source != (f"{target}.delivered.{target_socket}" if delivered else f"{target}.{target_socket}"):
@@ -3270,6 +3619,51 @@ class Document:
         self._rekey(source, name)
         self._pin(before, source, name)
         return source, name
+
+    @staticmethod
+    def _map_entry(text: YamlText, marker: yaml.Node, socket: str) -> Optional[Tuple[str, str]]:
+        """``(parameter, entry)`` when ``socket`` (``settings.deep``) is a ``!ref:`` entry of a mapping the marker
+        spells under one of its parameters, else ``None``."""
+        if not isinstance(marker, yaml.MappingNode):
+            return None
+        for param, _dot, entry in (socket.partition("."),):
+            found = text.pair(marker, param) if entry else None
+            if found is not None and isinstance(found[1], yaml.MappingNode):
+                held = text.pair(found[1], entry)
+                if held is not None and str(held[1].tag).startswith("!ref:"):
+                    return param, entry
+        return None
+
+    def _unspell_interpolation(self, model: Model, card: str, key: str, target: str, param: str) -> None:
+        """Take out a ``text`` wire: every ``${<card>.<key>}`` in the parameter's value is replaced by the key's value
+        as the card holds it — the setting keeps what it was, and no longer reads the card. ONE edit."""
+        value = model.node(card).params[key].value
+        taker = model.node(target)
+        file, line, col = _split_loc(taker.loc)
+        path = Path(file).resolve()
+        text = YamlText(self._text_of(path))
+        marker = text.node_at(line, col)
+        found = text.pair(marker, param) if isinstance(marker, yaml.MappingNode) else None
+        spelled = f"${{{card}.{key}}}"
+        edits: List[Edit] = []
+        for scalar in _plain_scalars(found[1]) if found is not None else []:
+            if spelled not in scalar.value:
+                continue
+            if scalar.value == spelled:  # the whole value: the key's value in its own spelling
+                edits.append(text.replace_scalar_edit(scalar, spell(value)))
+                continue
+            if isinstance(value, (dict, list, tuple)) or value is None:
+                raise ValueError(
+                    f"{target}.{param} spells {spelled} inside a text, and {card}.{key} is no text or number — change "
+                    "it in the text tab."
+                )
+            replaced = scalar.value.replace(spelled, str(value))
+            edits.append(text.replace_scalar_edit(scalar, spell(replaced)))
+        if not edits:
+            raise ValueError(
+                f"{target}.{param} spells no {spelled} the editor can take out — change it in the text tab."
+            )
+        self._commit({path: text.apply(edits)}, f"removing the wire {card}.{key} → {target}.{param}", taker.loc)
 
     def _refuse_wire_place(self, derivation: _Derivation, *names: str) -> None:
         """Refuse, in one plain line, a wire between ``names`` the editor has no spelling for by WHERE they are:

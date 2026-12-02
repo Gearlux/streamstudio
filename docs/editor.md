@@ -172,6 +172,7 @@ value into the editor; a refused value puts the old one back. What the field is 
 | names with a number or a text each (`mapping: Dict[str, int]`) | in the settings tab, one row per name: a name box, a value box and ✕ to remove it; **+ add a name** adds a row. The rows are written together as one map, the names in the order of the rows. A row with a name and no value yet (or the reverse) waits, marked, and nothing is written. A card shows the map and does not edit it. |
 | anything else (a list of lists, a map of lists, a list whose names hold a comma) | shown, not typed: edit it in the graph's YAML file |
 | read from a key at the top of the graph (`stop: !ref:limit` under `limit: 3`) | the key and its value, `limit = 3`, shown and not typed: the key may feed several settings, so change it in the text tab. Setting it through the editor is refused: `source.stop is the value of the top-level key limit (!ref:limit) — change limit in the text tab`. A key that is not there is a problem at the node's line: `source.stop: !ref:nowhere names no node and no top-level value`. |
+| read from a key of a block of values at the top (`only: !ref:standardize.only` under `standardize: {only: []}`) | the key and its value, `standardize.only = []`, wired from the block's card; change it on that card. Setting it through the editor is refused: `runnable.only is the value of the top-level key standardize.only (!ref:standardize.only) — set only on the standardize card`. |
 
 | menu | items (shortcut; on a Mac ⌘ for Ctrl) |
 | --- | --- |
@@ -510,6 +511,53 @@ and **Check graph** finds nothing.
   flow graph yet — pick an op.` — `an engine card` for a `Stream`), the inside of a subgraph (`The editor can't add a
   value card inside a subgraph yet — pick an op.`), a file that is one object.
 
+## A block of values — one card, wired to every setting that reads it
+
+A graph often keeps its knobs together at the top and hands each to the settings that use it:
+
+```yaml
+standardize:
+  only: []
+  workers: auto
+  min_free_gb: 180
+
+runnable: !class:recordstream.workflow.Sequence()
+  only: !ref:standardize.only
+  steps:
+    - !class:recordstream.workflow.RunConfig()
+      settings:
+        runnable.workers: "${standardize.workers}"
+```
+
+Such a mapping of plain values (nothing of a class inside) is drawn as ONE card of kind **values**, a row per key:
+the key's field and, on the right, its output.
+
+- **Every setting that reads a key is wired from it.** `only: !ref:standardize.only` draws a wire from the card's
+  `only` into the setting, which shows `standardize.only = []` and is not typed in. A value that spells the key
+  inside it (`"${standardize.workers}"`) is wired from it too, dotted.
+- **The card's field is the key.** Change `min_free_gb` on the card and every setting that reads it follows — one edit,
+  held until Save, the line's comment kept.
+- **Drawing a wire** from a key onto a map setting (`settings`) asks for the ENTRY it goes into — the key's own name
+  is offered — and writes `<entry>: "${<card>.<key>}"` in that map, drawn dotted into the map like its other entries
+  (an entry of that name is replaced; a map not written yet is written). Any key goes into a map, whatever its type,
+  and the entry holds the key's value as it is typed (`180` stays a number).
+- **Drawing a wire** from a key into a setting of another card writes `<setting>: !ref:<card>.<key>`; removing it gives
+  the setting back its default, and removing one into an entry of a map (`settings: {deep: !ref:knobs.stop}`) takes
+  that entry out. Removing a dotted wire writes the value it read in place of `${<card>.<key>}` (`"${standardize.
+  workers}"` → `auto`): the setting keeps its value and no longer follows the card.
+- **Renaming the card** renames every `!ref:<card>.<key>` and `${<card>.<key>}` with it.
+- A single value at the top (`limit: 3`) draws no card: a setting reading it shows `limit = 3`.
+
+## A map setting — the map editor
+
+A setting that is a map of names to values (a `RunConfig`'s `settings`, an `environment`) shows **edit…** on its row.
+It opens the map editor: a row per entry, its name and its value as the graph spells it — a word, a number,
+`"${standardize.workers}"`, `!ref:knobs.stop` — so a reference stays a reference. Add an entry with **+ add an entry**,
+take one out with **×**, change a name or a value, then **OK**: ONE edit, held until Save; the entries you left as they
+were keep their lines and comments. No entry left takes the setting out (back to its default). A name twice, a row
+without a name or a value that is no YAML is said in the dialog, and nothing is written. A value written over several
+lines is shown and kept, never edited there — change it in the text tab.
+
 ## Wiring — a drawn wire is saved
 
 Drag from an output to an input whose type meets it. The editor writes the wire into the document as ONE edit — held
@@ -686,8 +734,10 @@ an op into the source slot       stream.source = !class:recordstream.ops.numpy.T
 | empty canvas | Add Node ▸ (by kind, with a search) · Add Group · Paste · Insert template ▸ · Insert steps file… · Arrange left to right · Arrange diagonally · Arrange top to bottom |
 | a node | Rename… · Delete · Copy · Group · Convert to subgraph · Save as template… · Run to here — on a `Stream` also Set source… ([above](#set-source--putting-a-source-into-a-stream)), and on a subgraph node also Open · Move to its own file… |
 | a group's title bar | Rename… · Colour ▸ · Ungroup · Convert group to subgraph |
+| a wire | Delete wire — and, for a wire into a map setting (`settings`), Edit settings… ([the map editor](#a-map-setting--the-map-editor)) |
 
-A right-click on a node that is not selected selects it first, so the node menu acts on what you see highlighted.
+A right-click on a node that is not selected selects it first, so the node menu acts on what you see highlighted; a
+right-click on a wire selects that wire alone.
 Run to here runs one record and pauses before the node. On the host card Rename… and Delete are greyed — it is the
 host's side of the graph, not a node of the document.
 

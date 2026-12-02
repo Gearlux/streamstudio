@@ -2127,3 +2127,41 @@ and a card is wired here`. A root's `delivered:` and a subgraph marker are read 
 **What you may change.** The label's wording. What must hold: the parameter stays a field and is never drawn as a
 wire; the editor never replaces the reference by a literal. Pins: `tests/test_value_references.py`,
 `tests/test_canvas.py::TestAValueReadFromATopLevelKey`.
+
+## A top-level mapping of plain values is one card, wired to its readers (`values` kind, `_Builder.add_block`, 2026-12-02)
+
+**Context.** A graph keeps related knobs in ONE top-level mapping and hands each key on: `standardize: {only: [],
+workers: auto, folder: …, min_free_gb: 180}` read as `only: !ref:standardize.only` and as `"${standardize.workers}"`
+inside a `RunConfig`'s `settings`. The 2026-11-25 record read only a reference to a WHOLE top-level key, so every
+`!ref:<key>.<sub>` became an open socket and a problem. Measured 2026-12-02 on the 33 workspace graphs that spell such
+a reference: 176 problems `!ref:<key>.<sub> names no node and no top-level value`, no card for any mapping, no wire;
+one such graph of a domain package alone (four dataset conversions in a row): 7 problems, 9 cards; the mapping, the one place the run's knobs
+are set, showed nowhere on the canvas.
+
+**Decision** (chosen over extending the 2026-11-25 field to dotted keys with no card). A top-level mapping that holds nothing of a class, is not empty and is no loader key (`flow`,
+`app`, …) is ONE node of kind `values` (no class path, no inputs): a field (`Param`) and an output (`Socket`) per key,
+its location the mapping's first key (`_block_locs`, read from the main file's text). A parameter reading
+`!ref:<card>.<key>[.<deeper>]` is described and built with the value and carries `Param.ref = "<card>.<key>"`, as a
+reference to a top-level plain value does, AND gets a `ref` wire from the card's output `<key>` (`block_wires`, no meet
+test: the constructor took the value). A dotted reference where no field reads it (an entry of a mapping, a slot) is
+wired from the card into that socket (`read_from_card`). A value spelling `${<card>.<key>}` inside a top-level card's
+parameter is a `text` wire (`_interpolation_wires`, from the TEXT: the document stage has already put the value in).
+Edits: the card's field patches the key (`set_param` at the card's location), so every reader follows; a reader's field
+is refused naming the card; `add_wire` from the card writes `<param>: !ref:<card>.<key>` (`_wire_from_card`); a wire
+into the card is refused; removing a `ref` wire cuts the pair, a `text` wire writes the value in its place; a rename rewrites
+every `!ref:<card>.…` and `${<card>.…}` (`YamlText.rename_edits`). Removing a `text` wire writes the key's value in place of
+`${<card>.<key>}` (`_unspell_interpolation`: the whole scalar in the value's own spelling, else the text with it put
+in) — the setting keeps what it ran with; a ref wire into an entry of a map setting cuts that entry
+(`_map_entry`, `cut_entry_edit`). A map setting is edited by entry as the TEXT spells it (`map_entries`, `set_map`:
+a value is YAML text, so a `${…}` or a `!ref:` in it survives an edit of another entry, which a value round-tripped
+through the model would not — the document stage has already put the key's value in its place). Measured after: the 33 graphs 176 → 6 such problems
+(the six are `!ref:recordstream.collate_records` / `collate_list`, a function, not a mapping), 38 cards, 343 → 716
+wires; `config/standardize.yaml` 0 problems, 7 `ref` and 8 `text` wires.
+
+**Rejected.** A card for a top-level SCALAR (`limit: 3`): the 2026-11-25 record stands — no card, a field showing
+`limit = 3`. Wires from cards inside a subgraph's inside: a card is a top-level key, so a reader inside a subgraph keeps
+its field and draws no wire across the level.
+
+**What you may change.** The card's look. What must hold: the card is derived from the mapping, never written; a
+reader's parameter stays a field; the editor never replaces a reference by a literal. Pins:
+`tests/test_values_cards.py`, `tests/test_canvas.py::TestAValuesCard`, `frontend/src/__tests__/model.test.ts`.

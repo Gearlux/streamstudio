@@ -57,6 +57,8 @@ export interface EditorApi {
   browse: (picker: "directory" | "file", start?: string) => Promise<string | null>;
   /** Set source…: the class picker and form for the slot `slot` of the node `node` (`slots.ts`). */
   chooseSlot: (node: string, slot: string) => void;
+  /** The map editor for the map parameter `param` of the node `node` (`dialogs/MapDialog.tsx`). */
+  editMap: (node: string, param: string) => void;
 }
 
 const refused = async () => false;
@@ -78,6 +80,7 @@ export const EditorContext = createContext<EditorApi>({
   innerSteps: () => [],
   browse: async () => null,
   chooseSlot: () => undefined,
+  editMap: () => undefined,
 });
 
 export const useEditor = (): EditorApi => useContext(EditorContext);

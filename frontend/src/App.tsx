@@ -91,6 +91,8 @@ import {
   removeSteps,
   removeWires,
   renameNode,
+  getMap,
+  setMap,
   rerun as postRerun,
   restoreRecovery,
   revertGraph,
@@ -124,6 +126,8 @@ import { FileDialog, type FileAnswer, type FileRequest } from "./dialogs/FileDia
 import { NewDialog, type NewAnswer } from "./dialogs/NewDialog";
 import { RecoveryDialog } from "./dialogs/RecoveryDialog";
 import { SetSlotDialog } from "./dialogs/SetSlotDialog";
+import { MapDialog, type MapAsk } from "./dialogs/MapDialog";
+import { editsAsMap, entryNames } from "./maps";
 import { anyDirty, fileTitle, markDirty, pageTitle, pickerLabel } from "./dirty";
 import { baseName, dirName, stepsFileName } from "./files";
 import {
@@ -190,7 +194,7 @@ import { AddNodeMenu } from "./menu/AddNodeMenu";
 import { ContextMenu } from "./menu/ContextMenu";
 import type { Entry } from "./menu/entries";
 import { MenuBar } from "./menu/MenuBar";
-import { barMenus, groupMenu, nodeMenu, paneMenu, type MenuContext } from "./menus";
+import { barMenus, groupMenu, nodeMenu, paneMenu, wireMenu, type MenuContext } from "./menus";
 import type { CanvasNode, Form, Graph, GraphSummary, Json, Model, NewGraphKind, Positions, Problem, Supertypes } from "./model";
 import { NodesSidebar } from "./panels/NodesSidebar";
 import { RunPanel } from "./panels/RunPanel";
@@ -353,6 +357,8 @@ function Editor() {
   const [missing, setMissing] = useState<string | null>(null);
   /** Set source…: the slot whose class picker and form are up (`slots.ts`). */
   const [slotAsked, setSlotAsked] = useState<Slot | null>(null);
+  /** The map editor's parameter while it is open (`dialogs/MapDialog.tsx`). */
+  const [mapAsked, setMapAsked] = useState<MapAsk | null>(null);
   /** A Restore or a discard the server refused, in its words — shown in the dialog, which stays up. */
   const [recoveryRefused, setRecoveryRefused] = useState<string | null>(null);
   const [recoveryBusy, setRecoveryBusy] = useState(false);
@@ -1390,16 +1396,33 @@ function Editor() {
    * or its one plain line is a warning and nothing is drawn (`wires.ts`).
    */
   const onWire = useCallback(
-    (connection: Connected) => {
+    async (connection: Connected, map?: string) => {
       const current = graphRef.current;
       if (current === null) return;
-      void drawWire(connectionEnds(connection), {
+      let ends = connectionEnds(connection);
+      if (ends !== undefined && map !== undefined) {
+        // a values card's key dropped on a map: the person names the entry it goes into
+        const taker = viewNow().nodes.find((node) => node.name === connection.target);
+        const held = entryNames(taker?.params[map]);
+        const answer = await ask({
+          title: `Wire ${ends.source}.${ends.source_socket} into ${map}`,
+          message:
+            `The entry of ${ends.target}.${map} that reads ${ends.source}.${ends.source_socket}.` +
+            (held.length > 0 ? ` It holds ${held.join(", ")}; naming one of them replaces it.` : ""),
+          label: "Entry",
+          value: ends.source_socket,
+          confirm: "Wire",
+        });
+        if (answer === null) return;
+        ends = { ...ends, target_socket: `${map}.${answer.value}` };
+      }
+      void drawWire(ends, {
         add: (wire) => addWire(current.name, wire),
         accept: (next) => accept(next, { kind: "document" }),
         refuse: (message) => push("warning", message),
       });
     },
-    [accept, push],
+    [accept, ask, push, viewNow],
   );
 
   /**
@@ -1805,6 +1828,34 @@ function Editor() {
     [slotOf],
   );
 
+  /** Open the map editor for a map parameter (its card's `edit…`, a wire's Edit <map>…). */
+  const editMap = useCallback((node: string, param: string) => {
+    setContext(null);
+    setPalette(null);
+    setMapAsked({ node, param });
+  }, []);
+
+  const loadMap = useCallback(async () => {
+    const current = graphRef.current;
+    if (current === null || mapAsked === null) return [];
+    return getMap(current.name, mapAsked.node, mapAsked.param);
+  }, [mapAsked]);
+
+  /** OK of the map editor: ONE edit (`POST …/map`); a refusal stays in the dialog. */
+  const writeMap = useCallback(
+    async (entries: { key: string; text: string }[]): Promise<string | null> => {
+      const current = graphRef.current;
+      if (current === null || mapAsked === null) return "no graph is open";
+      try {
+        accept(await setMap(current.name, mapAsked.node, mapAsked.param, entries), { kind: "document" });
+        return null;
+      } catch (exc) {
+        return errorMessage(exc);
+      }
+    },
+    [accept, mapAsked],
+  );
+
   /** Set: ONE edit (`POST …/slot`), one undo entry; a refusal goes back to the dialog, which shows it. */
   const writeSlot = useCallback(
     async (classPath: string, params: Record<string, Json>): Promise<string | null> => {
@@ -2180,6 +2231,28 @@ function Editor() {
         convert: () => void convertGroup(request.group),
       });
     }
+    if (request.kind === "wire") {
+      const { wire } = request;
+      const taker = graph ? findNode(graph.model, wire.target) : undefined;
+      const head = wire.target_socket.split(".")[0];
+      const param = taker?.params[head];
+      const map = param && editsAsMap(param, { ...param.schema, ...(form[taker.name]?.[head] ?? {}) }) ? head : undefined;
+      return wireMenu({
+        ends: `${wire.source}.${wire.source_socket} → ${wire.target}.${wire.target_socket}`,
+        map,
+        editMap: () => map && taker && editMap(taker.name, map),
+        remove: () => {
+          const current = graphRef.current;
+          setContext(null);
+          if (current === null) return;
+          void deleteWires([wire], {
+            remove: (wires) => removeWires(current.name, wires),
+            accept: (next) => accept(next, { kind: "document" }),
+            refuse: (message) => push("warning", message),
+          });
+        },
+      });
+    }
     const node = graph ? findNode(graph.model, request.node) : undefined;
     if (!node) return [];
     // the right-clicked node was made the selection a moment ago: the commands see it through the state below
@@ -2224,8 +2297,9 @@ function Editor() {
       innerSteps: (name: string) => (model === undefined ? [] : innerStepsOf(model, name)),
       browse,
       chooseSlot,
+      editMap,
     }),
-    [shownGraph, host, form, types, run, commitParam, rename, updateGroup, ungroup, resizeGroup, editing, openSubgraph, model, browse, chooseSlot],
+    [shownGraph, host, form, types, run, commitParam, rename, updateGroup, ungroup, resizeGroup, editing, openSubgraph, model, browse, chooseSlot, editMap],
   );
 
   const inspectedNode = graph !== null && inspected !== undefined ? findNode(graph.model, inspected) : undefined;
@@ -2564,6 +2638,9 @@ function Editor() {
             onSet={writeSlot}
             onCancel={() => setSlotAsked(null)}
           />
+        )}
+        {mapAsked !== null && graph !== null && (
+          <MapDialog ask={mapAsked} load={loadMap} save={writeMap} onClose={() => setMapAsked(null)} />
         )}
         {dialog?.kind === "file" && (
           <FileDialog

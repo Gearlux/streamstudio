@@ -6,6 +6,21 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- **A block of values at the top of the graph is a card.** A top-level mapping of plain values (`standardize: {only:
+  [], workers: auto}`) is drawn as ONE card with a row per key: the key's field and, on the right, its output. Every
+  setting that reads a key (`only: !ref:standardize.only`) is wired from that output and shows
+  `standardize.only = []`; a value that spells the key inside it (`"${standardize.workers}"`) is wired dotted. Such a
+  reference was a problem before (`names no node`). Changing a field on the card changes the key for every setting
+  that reads it; a wire drawn from the card is saved as `!ref:<card>.<key>` — onto a map setting (`settings`) it asks for the entry's name and writes
+  `<entry>: "${<card>.<key>}"` in the map, drawn dotted; renaming the card renames every
+  `!ref:<card>.…` and `${<card>.…}`. A single value at the top (`limit: 3`) stays a field, as before.
+- **A right-click on a wire opens its menu:** Delete wire, and Edit <map>… for a wire into a map setting. A dotted
+  `${…}` wire can be deleted too: the value it read is written in its place.
+- **The map editor.** A map setting (a `RunConfig`'s `settings`) shows **edit…** on its card: its entries as rows of a
+  name and a value as the graph spells it, added, changed and removed as one edit. New routes:
+  `GET /api/graphs/<name>/map`, `POST /api/graphs/<name>/map`.
+
 ## [0.1.0a2] — 2026-11-27
 
 ### Added

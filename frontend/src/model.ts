@@ -13,18 +13,21 @@ import type { Group } from "./groups";
 
 /**
  * `subgraph` is a `recordstream.flow.subgraph.Subgraph` step drawn as ONE node (its inside is `Model.inside[name]`);
- * `boundary` is the `<in>` / `<out>` node drawn inside a subgraph (DESIGN §2.6).
+ * `boundary` is the `<in>` / `<out>` node drawn inside a subgraph (DESIGN §2.6); `values` is a top-level mapping of
+ * plain values (`standardize: {only: [], workers: auto}`), a row per key: its field and its output.
  */
 export const NODE_KINDS = [
   "source", "op", "algorithm", "engine", "sink", "runnable", "value", "contract", "host", "alias", "subgraph", "boundary",
+  "values",
 ] as const;
 export type NodeKind = (typeof NODE_KINDS)[number];
 
 /**
  * `host` is the one wire no text spells: where the host puts what it hands a rooted graph (the host card's `files` into a
  * `FilesSource`'s `files`) — drawn dashed, never saved, and its removal is the server's refusal (`document.host_wires`).
+ * `text` is a `${<card>.<key>}` written inside a value, from a values card — drawn dotted, changed in the text tab.
  */
-export const WIRE_KINDS = ["record", "entry", "gate", "bind", "ref", "delivered", "list", "host"] as const;
+export const WIRE_KINDS = ["record", "entry", "gate", "bind", "ref", "delivered", "list", "host", "text"] as const;
 export type WireKind = (typeof WIRE_KINDS)[number];
 
 export const GRAPH_KINDS = ["flow", "graph", "contract"] as const;
@@ -71,9 +74,16 @@ export interface Param {
 export const refLabel = (param: Param): string =>
   `${param.ref} = ${typeof param.value === "string" ? param.value : JSON.stringify(param.value ?? null)}`;
 
-/** Why such a field is not typed in, and where its value is changed. */
-export const refTitle = (param: Param): string =>
-  `set by the top-level key ${param.ref} — change it in the text tab`;
+/** Why such a field is not typed in, and where its value is changed: a key of a values card on that card. */
+export const refTitle = (param: Param): string => {
+  const [card, ...key] = (param.ref ?? "").split(".");
+  return key.length > 0
+    ? `set by ${param.ref} — change ${key.join(".")} on the ${card} card`
+    : `set by the top-level key ${param.ref} — change it in the text tab`;
+};
+
+/** A values card: a top-level mapping of plain values, each key a field and an output on one row. */
+export const isValuesCard = (node: { kind: string }): boolean => node.kind === "values";
 
 export interface ModelNode {
   name: string;

@@ -13,6 +13,7 @@
  * with `dirty`; only `save` / `save-as` write files. A node name in a URL may be QUALIFIED (`prep/grey`, a node
  * inside a subgraph): the routes take it as `<path:node>`, so each segment is encoded on its own (`nodePath`).
  */
+import type { MapRow } from "./maps";
 import { oncePerClass } from "./catalogue";
 import type { Group } from "./groups";
 import type { HostRun } from "./host";
@@ -312,6 +313,14 @@ export const addWire = (name: string, wire: WireEnds): Promise<Graph & { wired?:
 /** `POST api/graphs/<name>/wires/remove` `{wires}` — take every wire listed out as ONE edit (Delete on selected wires). */
 export const removeWires = (name: string, wires: WireEnds[]): Promise<Graph> =>
   call("POST", `${graphPath(name)}/wires/remove`, { wires });
+
+/** `GET api/graphs/<name>/map?node&param` — the entries of a map parameter as the graph's text spells them. */
+export const getMap = (name: string, node: string, param: string): Promise<MapRow[]> =>
+  call("GET", `${graphPath(name)}/map?node=${encodeURIComponent(node)}&param=${encodeURIComponent(param)}`);
+
+/** `POST api/graphs/<name>/map` `{node, param, entries}` — the map editor's OK: the map holds `entries`, ONE edit. */
+export const setMap = (name: string, node: string, param: string, entries: { key: string; text: string }[]): Promise<Graph> =>
+  call("POST", `${graphPath(name)}/map`, { node, param, entries });
 
 /** `POST api/graphs/<name>/rename` `{node, new}` — the key, every reference to it, and the sidecar entry. */
 export const renameNode = (name: string, node: string, newName: string): Promise<Graph> =>

@@ -613,8 +613,11 @@ def edge(page: Any, source: str, source_socket: str, target: str, target_socket:
     return page.locator(f'.react-flow__edge[data-id="wire:{source}.{source_socket}->{target}.{target_socket}"]')
 
 
-def click_wire(page: Any, source: str, source_socket: str, target: str, target_socket: str) -> None:
-    """Click ON the wire: a point of its path that no card covers (a wire may run under a card), found in the page."""
+def click_wire(
+    page: Any, source: str, source_socket: str, target: str, target_socket: str, button: str = "left"
+) -> None:
+    """Click ON the wire: a point of its path that no card covers (a wire may run under a card), found in the page. A
+    right-click selects it too, and opens its menu."""
     wanted = f"wire:{source}.{source_socket}->{target}.{target_socket}"
     point = page.evaluate(
         """(id) => {
@@ -634,7 +637,7 @@ def click_wire(page: Any, source: str, source_socket: str, target: str, target_s
         wanted,
     )
     assert point is not None, f"no point of {wanted} is uncovered"
-    page.mouse.click(*point)
+    page.mouse.click(*point, button=button)
     page.wait_for_selector(f'.react-flow__edge.selected[data-id="{wanted}"]')
 
 
@@ -5968,6 +5971,135 @@ class TestAValueReadFromATopLevelKey:
         page.wait_for_selector('[data-settings][data-settings-mode="all"]')
         assert page.locator('[data-form-node="mask"] code[data-param="low_level"]').inner_text() == "level = 0.25"
         assert api_get(server, "api/graphs/knob")["model"]["problems"] == []
+        assert opened.errors == []
+
+
+BLOCK_TEXT = """\
+knobs:
+  level: 0.25
+  workers: auto
+mask: !class:recordstream.ops.numpy.Threshold
+  low_level: !ref:knobs.level
+run: !class:recordstream.workflow.RunConfig
+  config: other.yaml
+  settings:
+    runnable.workers: "${knobs.workers}"
+"""
+
+
+class TestAValuesCard:
+    """A top-level mapping of plain values is ONE card, a row per key — its field, and on the right the output every
+    reader of the key is wired from; a value spelling ``${knobs.workers}`` is wired dotted. Measured before: no card,
+    no wire, and ``names no node`` for each reference."""
+
+    def test_each_key_is_a_row_with_its_field_and_its_output_and_the_readers_are_wired(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        (graph_dir / "block.yaml").write_text(BLOCK_TEXT)
+        opened = open_graph("block")
+        page = opened.page
+        card = page.locator('.react-flow__node[data-id="knobs"]')
+        assert card.locator(".gnode").get_attribute("data-kind") == "values"
+        assert card.locator(".row.param").count() == 2
+        assert card.locator(".row.out").count() == 0  # the outputs ride the rows of their keys
+        assert card.locator('.react-flow__handle[data-kind="out"]').evaluate_all(
+            "hs => hs.map(h => h.dataset.socket)"
+        ) == [
+            "level",
+            "workers",
+        ]
+        assert card.locator('.react-flow__handle[data-kind="in"]').count() == 0
+        edge(page, "knobs", "level", "mask", "low_level").wait_for()
+        dotted = edge(page, "knobs", "workers", "run", "settings")
+        dotted.wait_for()
+        assert "wire-text" in (dotted.get_attribute("class") or "")
+        on_card = page.locator('.react-flow__node[data-id="mask"] code[data-param="low_level"]')
+        assert on_card.inner_text() == "knobs.level = 0.25"
+        assert on_card.get_attribute("title") == "set by knobs.level — change level on the knobs card"
+        assert api_get(server, "api/graphs/block")["model"]["problems"] == []
+        assert opened.errors == []
+
+    def test_a_right_click_on_a_wire_offers_delete_and_the_wire_goes(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        (graph_dir / "block.yaml").write_text(BLOCK_TEXT)
+        opened = open_graph("block")
+        page = opened.page
+        click_wire(page, "knobs", "level", "mask", "low_level", button="right")
+        page.locator('[data-command="delete-wire"]').click()
+        edge(page, "knobs", "level", "mask", "low_level").wait_for(state="detached")
+        assert "!ref:knobs.level" not in api_get(server, "api/graphs/block")["text"]
+        assert opened.errors == []
+
+    def test_a_dotted_wire_is_deleted_and_the_value_it_read_is_written_in_its_place(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        (graph_dir / "block.yaml").write_text(BLOCK_TEXT)
+        opened = open_graph("block")
+        page = opened.page
+        click_wire(page, "knobs", "workers", "run", "settings", button="right")
+        assert page.locator('[data-command="edit-map"]').inner_text().startswith("Edit settings…")
+        page.locator('[data-command="delete-wire"]').click()
+        edge(page, "knobs", "workers", "run", "settings").wait_for(state="detached")
+        assert "    runnable.workers: auto\n" in api_get(server, "api/graphs/block")["text"]
+        assert opened.errors == []
+
+    def test_the_map_editor_adds_an_entry_and_keeps_the_reference_beside_it(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        (graph_dir / "block.yaml").write_text(BLOCK_TEXT)
+        opened = open_graph("block")
+        page = opened.page
+        page.locator('.react-flow__node[data-id="run"] [data-edit-map="settings"]').click()
+        dialog = page.locator('[data-dialog="map"]')
+        dialog.locator('[data-map-rows="1"]').wait_for()
+        assert dialog.locator('[data-map-value="0"]').input_value() == '"${knobs.workers}"'
+        dialog.locator("[data-map-add]").click()
+        dialog.locator('[data-map-key="1"]').fill("store_root")
+        dialog.locator('[data-map-value="1"]').fill("/elsewhere")
+        dialog.locator("[data-map-ok]").click()
+        dialog.wait_for(state="detached")
+        text = api_get(server, "api/graphs/block")["text"]
+        assert '    runnable.workers: "${knobs.workers}"\n    store_root: /elsewhere\n' in text
+        edge(page, "knobs", "workers", "run", "settings").wait_for()
+        assert opened.errors == []
+
+    def test_a_map_the_editor_cannot_write_is_said_in_the_dialog(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        (graph_dir / "block.yaml").write_text(BLOCK_TEXT)
+        opened = open_graph("block")
+        page = opened.page
+        page.locator('.react-flow__node[data-id="run"] [data-edit-map="settings"]').click()
+        dialog = page.locator('[data-dialog="map"]')
+        dialog.locator('[data-map-rows="1"]').wait_for()
+        dialog.locator("[data-map-add]").click()
+        dialog.locator('[data-map-key="1"]').fill("broken")
+        dialog.locator('[data-map-value="1"]').fill("[1, 2")
+        dialog.locator("[data-map-ok]").click()
+        assert "is no YAML value" in dialog.locator("[data-map-problem]").inner_text()
+        assert api_get(server, "api/graphs/block")["text"] == BLOCK_TEXT
+        assert opened.errors == [REFUSED_400]
+
+    def test_a_key_dropped_on_a_map_asks_for_the_entry_and_wires_it(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        """A map's entries take any value, so the drop meets no type: it asks the entry's name (measured before: the
+        drop was refused while dragging, nothing said)."""
+        (graph_dir / "block.yaml").write_text(BLOCK_TEXT)
+        opened = open_graph("block")
+        page = opened.page
+        drag_wire(page, "knobs", "level", "run", "settings")
+        dialog = page.locator('[data-dialog="ask"]')
+        assert "It holds runnable.workers" in dialog.inner_text()
+        assert dialog.locator("[data-ask-input]").input_value() == "level"
+        dialog.locator("[data-ask-input]").fill("runnable.level")
+        dialog.locator("[data-ask-confirm]").click()
+        dotted = edge(page, "knobs", "level", "run", "settings")
+        dotted.wait_for()
+        assert "wire-text" in (dotted.get_attribute("class") or "")  # into the map, as its other entries read the card
+        text = api_get(server, "api/graphs/block")["text"]
+        assert '    runnable.workers: "${knobs.workers}"\n    runnable.level: "${knobs.level}"\n' in text
         assert opened.errors == []
 
 

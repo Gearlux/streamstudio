@@ -93,7 +93,7 @@ import { runsDown } from "../layout";
 import { EMPTY_MODEL, breadcrumb, isBoundary, levelModel, levelPositions } from "../levels";
 import { CLASS_MIME } from "../panels/NodesSidebar";
 import { addToSelection, shiftAddsCard } from "../selection";
-import type { Connected } from "../wires";
+import type { Connected, WireEnds } from "../wires";
 import {
   compatible,
   modelToFlow,
@@ -107,7 +107,9 @@ import {
   type Positions,
   type SocketType,
   type Supertypes,
+  type WireKind,
 } from "../model";
+import { entryDropMap } from "../maps";
 import { GenericNodeView } from "./GenericNode";
 import { GroupNodeView } from "./GroupNode";
 
@@ -141,6 +143,7 @@ export type CanvasMenuRequest = { screen: XY; flow: XY } & (
   | { kind: "pane" }
   | { kind: "node"; node: string }
   | { kind: "group"; group: string }
+  | { kind: "wire"; wire: WireEnds; wireKind: WireKind }
 );
 
 export interface CanvasProps {
@@ -158,7 +161,8 @@ export interface CanvasProps {
   /** A drag changed the layout — the app writes it (positions and, when they changed, groups) as one gesture. */
   onLayout: (change: LayoutChange) => void;
   /** A wire was drawn between sockets whose types meet: the app asks the server to save it and draws the answer. */
-  onWire: (connection: Connected) => void;
+  /** `map`: the wire comes from a values card and was dropped on that map parameter (`maps.entryDropMap`). */
+  onWire: (connection: Connected, map?: string) => void;
   /**
    * The selected DOCUMENT nodes (a group box is not one), in the model's order, the selected group ids, and how many
    * wires are selected.
@@ -330,18 +334,32 @@ export function Canvas({
     return node && node.type === "generic" ? socketType(node.data.node, handle) : undefined;
   }, []);
 
+  const modelOf = useCallback((nodeId: string) => {
+    const node = nodesRef.current.find((candidate) => candidate.id === nodeId);
+    return node && node.type === "generic" ? node.data.node : undefined;
+  }, []);
+  const mapDroppedOn = useCallback(
+    (connection: Connected | CanvasEdge) =>
+      entryDropMap(modelOf(connection.source), connection.sourceHandle, modelOf(connection.target), connection.targetHandle),
+    [modelOf],
+  );
+
   const isValidConnection = useCallback(
     (connection: Connected | CanvasEdge) => {
       if (connection.source === connection.target) return false;
+      if (mapDroppedOn(connection) !== undefined) return true; // a values card's key into a map: an entry of it
       const source = typeOf(connection.source, connection.sourceHandle);
       const target = typeOf(connection.target, connection.targetHandle);
       return source !== undefined && target !== undefined && compatible(source, target, types);
     },
-    [typeOf, types],
+    [mapDroppedOn, typeOf, types],
   );
 
   // the server saves it, or refuses it in one line; either way the canvas draws only what the document holds
-  const onConnect = useCallback((connection: Connected) => onWire(connection), [onWire]);
+  const onConnect = useCallback(
+    (connection: Connected) => onWire(connection, mapDroppedOn(connection)),
+    [mapDroppedOn, onWire],
+  );
 
   // A wire released over NOTHING (no handle within reach: `isValid` is null) opens the palette; a release on a
   // handle whose type does not meet is simply refused, as it was while dragging.
@@ -530,6 +548,19 @@ export function Canvas({
             if (!node.selected)
               flow.setNodes((all) => all.map((other) => (other.selected !== (other.id === node.id) ? { ...other, selected: other.id === node.id } : other)));
             onContextMenu({ kind: "node", node: node.id, ...menuAt(event) });
+          }}
+          onEdgeContextMenu={(event, edge) => {
+            event.preventDefault();
+            // a right-click acts on that wire alone: it becomes the selection, as a node's does
+            flow.setNodes((all) => all.map((other) => (other.selected ? { ...other, selected: false } : other)));
+            flow.setEdges((all) => all.map((other) => (other.selected !== (other.id === edge.id) ? { ...other, selected: other.id === edge.id } : other)));
+            const wire: WireEnds = {
+              source: edge.source,
+              source_socket: parseHandle(edge.sourceHandle)?.socket ?? "",
+              target: edge.target,
+              target_socket: parseHandle(edge.targetHandle)?.socket ?? "",
+            };
+            onContextMenu({ kind: "wire", wire, wireKind: edge.data?.kind ?? "ref", ...menuAt(event) });
           }}
           onSelectionContextMenu={(event, picked) => {
             event.preventDefault();

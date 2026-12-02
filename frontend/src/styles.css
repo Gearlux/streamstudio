@@ -151,6 +151,7 @@ button { font: inherit; }
 .kind-sink { --kind: #a1887f; }
 .kind-runnable { --kind: #e57373; }
 .kind-value { --kind: #78909c; }
+.kind-values { --kind: #ffb74d; }
 .kind-contract { --kind: #bcaaa4; }
 .kind-subgraph { --kind: #4fc3f7; }
 .kind-pip { background: var(--kind, #666); }
@@ -228,6 +229,8 @@ button { font: inherit; }
 .gnode.kind-source .badge, .gnode.kind-engine .badge { background: #00897b; }
 .gnode.kind-sink .badge { background: #6d4c41; }
 .gnode.kind-value .badge { background: #546e7a; }
+.gnode.kind-values .badge { background: #ef6c00; }
+.gnode.kind-values { border-color: #ffb74d80; }
 .gnode.kind-contract .badge, .gnode.kind-host .badge { background: #8d6e63; }
 .gnode.kind-runnable .badge { background: #c62828; }
 .gnode.kind-subgraph .badge { background: #0277bd; }
@@ -251,6 +254,7 @@ button { font: inherit; }
 .react-flow__edge.wire .react-flow__edge-path { stroke: #9aa0b4; stroke-width: 1.6; }
 .react-flow__edge.wire-record .react-flow__edge-path { stroke: #ffd54f; stroke-width: 2; }
 .react-flow__edge.wire-gate .react-flow__edge-path { stroke: #ff8a65; }
+.react-flow__edge.wire-text .react-flow__edge-path { stroke-dasharray: 2 4; }
 .react-flow__edge.wire-bind .react-flow__edge-path { stroke: #80cbc4; }
 /* where the host puts what it hands the graph: derived, never written — dashed (`document.host_wires`) */
 .react-flow__edge.wire-host .react-flow__edge-path { stroke: #b39ddb; stroke-dasharray: 6 4; }
@@ -544,3 +548,14 @@ button { font: inherit; }
 .run-nodes tr[data-run-row] { cursor: pointer; }
 .run-nodes tr[data-run-row]:hover td, .run-nodes tr[data-run-row]:focus-visible td { background: #26263a; }
 .run-nodes tr[data-inspected] td { background: #2a2a44; }
+
+/* the map editor (dialogs/MapDialog.tsx) and a map row's edit… on a card */
+.modal-problem { margin: 10px 0 0; color: #ff8a80; }
+.map-rows { display: flex; flex-direction: column; gap: 6px; }
+.map-row { display: flex; gap: 6px; align-items: center; }
+.map-row .map-key { flex: 0 0 34%; min-width: 0; }
+.map-row .map-value { flex: 1; min-width: 0; font-family: ui-monospace, Menlo, monospace; }
+.map-row pre.map-value { margin: 0; padding: 4px 6px; white-space: pre-wrap; opacity: .75; }
+.map-remove { background: none; border: none; color: #cfcfdc; cursor: pointer; font-size: 16px; }
+.map-add { align-self: flex-start; margin-top: 4px; }
+.gnode .edit-map { margin-left: 4px; font-size: 11px; background: #2c2c3c; color: #cfcfdc; border: 1px solid #44445a; border-radius: 3px; cursor: pointer; }
