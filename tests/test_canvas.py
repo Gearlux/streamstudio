@@ -6319,6 +6319,53 @@ class TestTheSidebarsAreSizable:
         assert opened.errors == []
 
 
+class TestTheSidePanelCollapses:
+    """The right panel collapses and the canvas takes its room; the browser remembers it, and what shows a tab opens
+    it again (user request 2026-12-03)."""
+
+    @staticmethod
+    def _canvas_width(page: Any) -> int:
+        return int(round(page.locator(".canvas").bounding_box()["width"]))
+
+    def test_the_button_the_key_and_the_panels_own_arrow_collapse_it_and_a_reload_keeps_it(
+        self, open_graph: Callable[[str], Opened]
+    ) -> None:
+        opened = open_graph("pets")
+        page = opened.page
+        side, button = page.locator("aside.side"), page.locator('button[data-command="toggle-side"]')
+        full = page.viewport_size["width"]
+        assert side.is_visible() and button.get_attribute("aria-pressed") == "true"
+
+        page.locator("[data-side-collapse]").click()
+        side.wait_for(state="hidden")
+        assert self._canvas_width(page) == full
+        assert page.locator('[data-size-edge="side"]').count() == 0
+        assert button.get_attribute("aria-pressed") == "false"
+
+        page.reload()
+        page.locator('.app[data-ready="true"]').wait_for()
+        assert not side.is_visible() and self._canvas_width(page) == full
+
+        button.click()
+        side.wait_for()
+        assert self._canvas_width(page) == full - 380
+        page.keyboard.press("p")
+        side.wait_for(state="hidden")
+        page.keyboard.press("p")
+        side.wait_for()
+        assert opened.errors == []
+
+    def test_a_run_opens_the_collapsed_panel_on_the_run_tab(self, open_graph: Callable[[str], Opened]) -> None:
+        opened = open_graph("pets")
+        page = opened.page
+        page.keyboard.press("p")
+        page.locator("aside.side").wait_for(state="hidden")
+        page.locator('button[data-command="run"]').click()
+        page.locator("aside.side").wait_for()
+        assert page.locator('button[data-tab="run"]').get_attribute("aria-selected") == "true"
+        assert opened.errors == []
+
+
 #: Lets a `TinyGatedSink`'s writes through — a test holds a full run at its first record with it.
 RUN_GATE = threading.Event()
 

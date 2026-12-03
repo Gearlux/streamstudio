@@ -179,13 +179,19 @@ value into the editor; a refused value puts the old one back. What the field is 
 | **New** | Flow graph… · Pipeline… · Source graph (with its contract)… |
 | **File** | Open… `Ctrl+O` · Save `Ctrl+S` · Save As… `Ctrl+Shift+S` · Revert |
 | **Edit** | Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` (or `Ctrl+Y`) · Cut `Ctrl+X` · Copy `Ctrl+C` · Paste `Ctrl+V` · Delete `Delete`/`Backspace` · Select all `Ctrl+A` · Rename… `F2` |
-| **View** | Nodes sidebar `N` · Fit to view · Arrange left to right · Arrange diagonally · Arrange top to bottom · Arrange in columns · Minimap |
+| **View** | Nodes sidebar `N` · Side panel `P` · Fit to view · Arrange left to right · Arrange diagonally · Arrange top to bottom · Arrange in columns · Minimap |
 | **Graph** | Add group · Group selection `G` · Convert selection to subgraph · Insert template ▸ · Save selection as template… · Delete template ▸ · Check graph |
 | **Run** | Run `Ctrl+Enter` · Step · Rerun selected node |
 
 An item that cannot act is greyed — Save while nothing changed, Copy with nothing selected. Keys are ignored
 while you type in a field. `Escape` closes an open menu; with none open, it goes up one subgraph level. The bar
-also has a **Nodes** button (the sidebar) and a green **▶ Run**.
+also has a **Nodes** button (the sidebar), a **Panel** button (the side panel on the right) and a green **▶ Run**.
+
+**The side panel collapses.** **View ▸ Side panel**, `P`, the **Panel** button or the **»** beside the panel's tabs
+hide it, and the canvas takes its room; the same button, key or menu item brings it back, with whatever you typed or
+unfolded in it. Run, Step, Run to here and Run all… open it on the run tab; clicking a card leaves it collapsed. Your
+browser remembers whether it is collapsed. In a host's panel, a link or a request from the host that names a tab opens
+it.
 
 **The sidebars are sizable.** Drag the edge of the Nodes sidebar or of the side panel that faces the canvas to
 change its width — the pointer turns into a resize arrow over it. A sidebar is never narrower than 200 px and the

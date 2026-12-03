@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **The side panel on the right collapses.** View ▸ Side panel, `P`, the bar's **Panel** button or the **»** beside
+  its tabs hide it and give the canvas its room; the browser remembers it. Run, Step, Run to here, Run all… and a
+  host's request for a tab open it again.
 - **A stream is drawn as a box from source to sink.** A `Stream` is one box, left to right the way its records flow:
   the runnable holding it (a `DatasetProcessor`) with the Stream's card under it, then the source, each op in list
   order (badged `op 1`, `op 2`, …) and the sink, joined by the records' wires. The sink is no longer drawn as an input

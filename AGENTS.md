@@ -393,6 +393,9 @@ arch: "A host mounts the editor through three methods"; pins `tests/test_host.py
   stands (a host's panel has its own), so an undragged page is laid out as before. A double click forgets the width.
   Nothing of it goes into the sidecar or a graph's file. (`frontend/src/__tests__/widths.test.ts`,
   `tests/test_canvas.py::TestTheSidebarsAreSizable`)
+- **The side panel collapses** (View ▸ Side panel, `P`): remembered the same way, hidden and never unmounted, and
+  whatever shows the person a tab goes through `App.showTab`, which opens it; `?only=settings` is the panel and never
+  collapses. (`tests/test_canvas.py::TestTheSidePanelCollapses`)
 - Shift+click ADDS a card to the selection (user answer "match", §6c), handled by a capture listener in
   `Canvas.tsx`. (`tests/test_canvas.py::TestShiftClickAdds`, `::TestShiftHeldWhileDragging`)
 - **A FULL run is one of the serving framework's jobs over recordstream's own hooks** (user approvals 2026-11-26):

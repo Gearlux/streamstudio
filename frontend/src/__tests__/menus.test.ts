@@ -22,6 +22,7 @@ const state: CommandState = {
   busy: false,
   traced: false,
   sidebar: false,
+  side: true,
   minimap: true,
 };
 
@@ -97,6 +98,7 @@ describe("barMenus", () => {
     const view = barMenus(context()).find((menu) => menu.id === "view")!.entries;
     expect(item(view, "Minimap").checked).toBe(true);
     expect(item(view, "Nodes sidebar").checked).toBe(false);
+    expect(item(view, "Side panel").checked).toBe(true);
   });
 
   it("fills the template slots from GET api/templates: insert one, delete one", () => {

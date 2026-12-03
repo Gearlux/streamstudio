@@ -11,6 +11,10 @@
  * document edit is undone by the SERVER's text history, a layout change (a move, an arrange, a group) by the page,
  * which wrote it; one Ctrl/Cmd+Z reverses whichever came last.
  *
+ * The side panel collapses (View ▸ Side panel, P, the bar's Panel button, the » beside its tabs) and the canvas takes
+ * its room; the browser remembers it. Whatever shows the person a tab (Run, Step, Run to here, Run all…, the host's
+ * `open` with a `tab`) opens it again; a click on a card does not.
+ *
  * One command table (`commands.ts`) drives the menu bar, the right-click menus and the keyboard, so a shortcut and a
  * menu item always do the same thing and are greyed together; keys are ignored while typing in a field.
  *
@@ -194,6 +198,7 @@ import {
   onlyFromSearch,
   pageHref,
   pickGraph,
+  TAB_PARAM,
   tabFromSearch,
   type SideTab,
 } from "./link";
@@ -249,7 +254,7 @@ import { sourceSlots, type Slot } from "./slots";
 import { selectedAnchor, spotBeside, stepName, uniqueName } from "./steps";
 import { useToasts } from "./toast";
 import { changedUnderUnsavedMessage, differs, openedMessage, readAgainMessage, saveFirstQuestion } from "./vscode";
-import { clampWidth, initialWidth, MIN_WIDTH, readWidth, writeWidth, type Sidebar } from "./widths";
+import { clampWidth, initialWidth, MIN_WIDTH, readSideOpen, readWidth, writeSideOpen, writeWidth, type Sidebar } from "./widths";
 import { Toasts } from "./Toasts";
 import { connectionEnds, deleteWires, drawWire, selectedWires, type Connected, type WireEnds } from "./wires";
 import "./styles.css";
@@ -341,6 +346,22 @@ function Editor() {
   const [running, setRunning] = useState(false);
   const [inspected, setInspected] = useState<string | undefined>(undefined);
   const [sidebar, setSidebar] = useState(readSidebar);
+  // the side panel, shown or collapsed; a host linking its panel to a tab gets that tab shown
+  const [sideOpen, setSideOpen] = useState(
+    () => readSideOpen() || (embedFromSearch(window.location.search) && new URLSearchParams(window.location.search).has(TAB_PARAM)),
+  );
+  const openSide = useCallback((open: boolean) => {
+    writeSideOpen(open);
+    setSideOpen(open);
+  }, []);
+  /** Show the person a tab: pick it, and open the panel when it is collapsed. */
+  const showTab = useCallback(
+    (name: SideTab) => {
+      setTab(name);
+      if (!settingsOnly) openSide(true); // a settings sheet has no panel to open, and says nothing about the editor's
+    },
+    [openSide, settingsOnly],
+  );
   // a sidebar's width once the person dragged its edge (`null`: where it starts), and the page's width they fit in
   const [widths, setWidths] = useState<Record<Sidebar, number | null>>(() => ({
     nodes: readWidth("nodes"),
@@ -994,7 +1015,7 @@ function Editor() {
       // same name in the next graph kept the typed value and committed it THERE when the field was left.
       const typing = document.activeElement;
       if (typing instanceof HTMLElement && typing !== document.body) typing.blur();
-      if (command.tab !== undefined) setTab(command.tab);
+      if (command.tab !== undefined) showTab(command.tab);
       // the link names what is asked for at once: a reload, or the load after the recovery question, opens it
       window.history.replaceState(null, "", pageHref(window.location.href, command.graph, command.level ?? "", command.tab ?? tab));
       if (!recoveryAnswered(recoveryPhase)) return;
@@ -1037,7 +1058,7 @@ function Editor() {
       linkedLevel.current = command.level ?? "";
       await load(command.graph);
     },
-    [goTo, graphs, load, present, push, recoveryPhase, refreshFolder, tab],
+    [goTo, graphs, load, present, push, recoveryPhase, refreshFolder, showTab, tab],
   );
   const openAskedRef = useRef(openAsked);
   openAskedRef.current = openAsked;
@@ -2373,6 +2394,8 @@ function Editor() {
           return renameSelected();
         case "toggle-nodes":
           return toggleSidebar();
+        case "toggle-side":
+          return settingsOnly ? undefined : openSide(!sideOpen);
         case "fit":
           return void flow.fitView({ padding: 0.15, duration: 200 });
         case "arrange":
@@ -2396,10 +2419,10 @@ function Editor() {
         case "check":
           return void check();
         case "run":
-          setTab("run");
+          showTab("run");
           return onRun();
         case "step":
-          setTab("run");
+          showTab("run");
           return onStep();
         case "rerun": {
           const selected = selectedNow();
@@ -2432,6 +2455,10 @@ function Editor() {
       saveAsTemplate,
       selectAll,
       selectedNow,
+      showTab,
+      openSide,
+      settingsOnly,
+      sideOpen,
       step,
       toSubgraph,
       toggleSidebar,
@@ -2457,6 +2484,7 @@ function Editor() {
     busy: running,
     traced: run !== null && until !== undefined && run.trace.nodes.some((node) => node.node === until),
     sidebar,
+    side: sideOpen,
     minimap,
   };
 
@@ -2627,7 +2655,7 @@ function Editor() {
       },
       runTo: () => {
         setContext(null);
-        setTab("run");
+        showTab("run");
         void startRun(node.name);
       },
       extract: () => void extract(node.name),
@@ -2712,14 +2740,15 @@ function Editor() {
   // The sidebars' widths: a dragged one stays within the limits beside the other; one nobody dragged is the
   // stylesheet's (a host's panel has its own), so nothing of the layout changes until an edge is dragged.
   const nodesOpen = sidebar && !settingsOnly;
+  const sideShown = sideOpen || settingsOnly; // a settings-only page IS the side panel
   const sideWidth =
     widths.side === null
       ? initialWidth("side", embed)
       : clampWidth(widths.side, pageWidth, nodesOpen ? MIN_WIDTH : 0);
   const nodesWidth =
-    widths.nodes === null ? initialWidth("nodes", embed) : clampWidth(widths.nodes, pageWidth, sideWidth);
+    widths.nodes === null ? initialWidth("nodes", embed) : clampWidth(widths.nodes, pageWidth, sideShown ? sideWidth : 0);
   const dragWidth = (which: Sidebar, wanted: number): void => {
-    const other = which === "nodes" ? sideWidth : nodesOpen ? nodesWidth : 0;
+    const other = which === "nodes" ? (sideShown ? sideWidth : 0) : nodesOpen ? nodesWidth : 0;
     setWidths((held) => ({ ...held, [which]: clampWidth(wanted, pageWidth, other) }));
   };
   const keepWidth = (which: Sidebar): void => writeWidth(which, which === "nodes" ? nodesWidth : sideWidth);
@@ -2746,7 +2775,11 @@ function Editor() {
         data-recovery={recoveryPhase}
         style={{
           ["--nodes-width" as string]: nodesOpen ? `${nodesWidth}px` : "0px",
-          ...(widths.side === null ? {} : { ["--side-width" as string]: `${sideWidth}px` }),
+          ...(!sideShown
+            ? { ["--side-width" as string]: "0px" }
+            : widths.side === null
+              ? {}
+              : { ["--side-width" as string]: `${sideWidth}px` }),
         }}
       >
         {!settingsOnly && <header className="bar" ref={bar}>
@@ -2809,6 +2842,20 @@ function Editor() {
             </button>
             <button
               type="button"
+              className={`bar-button${sideOpen ? " on" : ""}`}
+              data-command="toggle-side"
+              aria-pressed={sideOpen}
+              title="the side panel: text, settings, run (P)"
+              onClick={() => openSide(!sideOpen)}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="1.5" y="2" width="13" height="12" rx="2" fill="none" stroke="currentColor" strokeWidth="1.3" />
+                <path d="M10 2v12" stroke="currentColor" strokeWidth="1.3" />
+              </svg>
+              Panel
+            </button>
+            <button
+              type="button"
               className="bar-button run"
               data-command="run"
               disabled={!enabled("run", commandState)}
@@ -2828,7 +2875,7 @@ function Editor() {
                 disabled={graph === null || noRunnable !== "" || anyRunning}
                 title={noRunnable || "run every record of the saved graph — the plan is shown first"}
                 onClick={() => {
-                  setTab("run");
+                  showTab("run");
                   setPlanAsked(true);
                 }}
               >
@@ -2854,7 +2901,7 @@ function Editor() {
               onReset={() => resetWidth("nodes")}
             />
           )}
-          {!settingsOnly && (
+          {!settingsOnly && sideShown && (
             <SizeEdge
               sidebar="side"
               width={sideWidth}
@@ -2982,7 +3029,8 @@ function Editor() {
               )}
             </div>
           )}
-          <aside className="side">
+          {/* collapsed, the panel is hidden and not unmounted: what was typed or unfolded in a tab is still there */}
+          <aside className="side" hidden={!sideShown}>
             {!settingsOnly && (
               <nav className="tabs">
                 {SIDE_TABS.map((name) => (
@@ -2990,6 +3038,9 @@ function Editor() {
                     {name}
                   </button>
                 ))}
+                <button type="button" className="side-collapse" data-side-collapse title="collapse the panel (P)" onClick={() => openSide(false)}>
+                  »
+                </button>
               </nav>
             )}
             {settingsOnly && graph === null && (

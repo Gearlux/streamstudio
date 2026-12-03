@@ -3,7 +3,7 @@
  * browser remembers. The drag itself is measured under playwright in `tests/test_canvas.py`.
  */
 import { describe, expect, it } from "vitest";
-import { MIN_CANVAS, MIN_WIDTH, clampWidth, draggedWidth, initialWidth, readWidth, writeWidth } from "../widths";
+import { MIN_CANVAS, MIN_WIDTH, clampWidth, draggedWidth, initialWidth, readSideOpen, readWidth, writeSideOpen, writeWidth } from "../widths";
 
 const storage = (held: Record<string, string> = {}) => ({
   held,
@@ -98,5 +98,29 @@ describe("what the browser remembers", () => {
     };
     expect(readWidth("nodes", refusing)).toBeNull();
     expect(() => writeWidth("nodes", 400, refusing)).not.toThrow();
+  });
+});
+
+describe("the right panel collapsed", () => {
+  it("is shown until this browser remembers it collapsed", () => {
+    const kept = storage();
+    expect(readSideOpen(kept)).toBe(true);
+    writeSideOpen(false, kept);
+    expect(readSideOpen(kept)).toBe(false);
+    writeSideOpen(true, kept);
+    expect(readSideOpen(kept)).toBe(true);
+  });
+
+  it("is shown when the storage refuses", () => {
+    const refusing = {
+      getItem: (): string | null => {
+        throw new Error("blocked");
+      },
+      setItem: (): void => {
+        throw new Error("blocked");
+      },
+    };
+    expect(readSideOpen(refusing)).toBe(true);
+    expect(() => writeSideOpen(false, refusing)).not.toThrow();
   });
 });
