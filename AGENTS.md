@@ -155,6 +155,16 @@ Invariants:
   through `POST …/steps/move` (`Document.move_member`); the canvas places everything in a box itself, and the sidecar
   keeps only the outer holder's position. (`tests/test_sequences.py`, `frontend/src/__tests__/sequences.test.ts`)
   arch: "A sequence is a box".
+- **Stream boxes** (`document.StreamBox`, `Model.streams`, derived — a Stream that spells an `ops` list, all written in
+  place, and holds an op or a source in place; its holder is the runnable holding it with at most one sink beside it, else
+  the Stream): drawn as a box source → ops → sink, joined by the ops' `record` wires and derived `feed` wires (source
+  → first op, last op → sink; a `record` output on the source and input on the sink) that are never saved —
+  removing one is refused (`WIRE_IS_THE_STREAM`). The page leaves out the wires that only say what holds what and the
+  sockets only they use (`sequences.boxShape`) — but the Stream's `source` row, for its set… button; the document
+  keeps them. Ops move through `POST …/steps/move` as a
+  sequence's members do. (`tests/test_stream_boxes.py`, `frontend/src/__tests__/streamboxes.test.ts`,
+  `tests/test_canvas.py::TestLoading::test_every_wire_of_the_model_is_an_edge_but_what_a_stream_box_holds`) arch: "A
+  stream is a box from source to sink".
 
 ## The app and its routes
 

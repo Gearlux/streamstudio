@@ -2335,6 +2335,39 @@ written; a `then` wire is never saved; a move is one edit that leaves every othe
 anything but runnables written in place is drawn as before. Pins: `tests/test_sequences.py`,
 `frontend/src/__tests__/sequences.test.ts`.
 
+## A stream is a box from source to sink, and the sink is no input of the runnable (`StreamBox`, the `feed` wire, `sequences.boxShape`, 2026-12-03)
+
+**Context.** Measured 2026-12-03 on a `DatasetProcessor` holding a `Stream` (a `FilesSource`, three ops) and an
+`HDF5Sink`: 7 cards and 8 wires. Every wire but two pointed into a holder — the source into `stream.source`, each op
+into `stream.ops[i]`, the Stream and the sink into the runnable's `stream` and `sink` — and only the two `record`
+wires between the ops followed the records; nothing joined the source to the first op or the last op to the sink. The
+user asked, the same day the sequence box landed, for "something similar for a stream", and found it "weird for a
+runnable to have the sink as an input since it consumes the records".
+
+**Decision** (the user's approval 2026-12-03 of the drawn proposal). A Stream whose every `ops` item is an op written
+in place, holding an op or a source written in place, is a STREAM BOX (`StreamBox(holder, stream, slot, members,
+source, sink)`, `Model.streams`). A runnable holding ONE such stream in place and at most one sink in place (and no
+sequence) is its holder and the sink ends it; else the Stream holds itself and has no sink. A stream read in another
+node's `source` slot is no box (it stays a card in that stream's source column). Derived `feed` wires (type `Record`)
+join the source to the first op and the last op to the sink (the source straight to the sink without ops), on a
+`record` output added to the source and a `record` input added to the sink; they are never saved, and removing or
+drawing one is refused (`WIRE_IS_THE_STREAM`, the `Record` type refusal). The page draws the box with the sequence
+box's machinery (`sequences.ts`: a stream box is one more list, `isStream`): the holder's column holds the holder and
+the Stream's card, then the source, the ops (moved by a drag through `move_member`, as members are) and the sink. The
+`ref`/`list` wires from the box's parts into its holder or its Stream are left out on the page with the handles only
+they use (`boxShape`) — the model keeps them, so every route, trace and wire edit reads the document as before.
+
+**Rejected.** Moving the sink into the stream's `ops` in the text (a `RecordSinkOp`): it changes what runs, and the
+YAML is the truth. Turning the runnable's `sink` wire round (sink as a reader of the runnable): the wire would no
+longer be the `sink:` line it stands for. A new socket kind for the sink: sockets come from recordstream, and
+`Record` is what flows.
+
+**What you may change.** The box's colour and its badges. What must hold: a box is derived from the text, never
+written; a `feed` wire is never saved; the holding wires stay in the model; an op's move is one edit that leaves every
+other line byte for byte; a stream that holds an op by `!ref:` is drawn as before. Pins: `tests/test_stream_boxes.py`,
+`frontend/src/__tests__/streamboxes.test.ts`,
+`tests/test_canvas.py::TestLoading::test_every_wire_of_the_model_is_an_edge_but_what_a_stream_box_holds`.
+
 ## An empty `steps` list is a sequence with no member, by the parameter's name (`RUNNABLE_LISTS`, `_open_for_steps`, 2026-12-03)
 
 **Context.** The sequence box (record above) recognised a sequence only by its members: a list whose every item is a

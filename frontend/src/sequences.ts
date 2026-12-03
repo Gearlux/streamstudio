@@ -15,12 +15,26 @@
  * of its own in its column (a `Sequence` of a `Sequence`). Each box is a React Flow node (`sequence`) and every card
  * in it a child (`parentId`), positioned RELATIVE to its box — so dragging a box by its title moves it whole.
  *
- * Nothing here is invented: the lists, their holders and members are the server's (`Model.sequences`); a card belongs
- * to the column of the longest member or holder name it is written under (`runnable.steps[1].condition` →
- * `runnable.steps[1]`), the node-name scheme of the document.
+ * A STREAM is drawn the same way (`Model.streams`, the server's `StreamBox`): the box is its holder's — the runnable that
+ * holds it (a `DatasetProcessor`), else the stream itself — and its columns run the way the records do: the holder's
+ * card with the Stream's card under it, then the source, each op in list order, and the sink, joined by the op chain's
+ * `record` wires and the box's `feed` wires. An op is moved by dragging it, as a sequence's member is.
+ *
+ *     ┌ runnable · DatasetProcessor · 3 ops ─────────────────────────────────────────────┐
+ *     │ [runnable]   [source] ─feed→ [ops[0]] ─record→ [ops[1]] ─record→ [ops[2]] ─feed→ [sink] │
+ *     │ [stream  ]                                                                        │
+ *     └──────────────────────────────────────────────────────────────────────────────────┘
+ *
+ * The wires that only say what holds what — the ops into the Stream's `ops[…]`, the source into its `source`, the Stream
+ * and the sink into the runnable — are the box itself, so they are not drawn, nor are the sockets only they use
+ * (`boxShape`).
+ *
+ * Nothing here is invented: the lists, their holders and members are the server's (`Model.sequences`,
+ * `Model.streams`); a card belongs to the column of the longest member or holder name it is written under
+ * (`runnable.steps[1].condition` → `runnable.steps[1]`), the node-name scheme of the document.
  */
 import type { Size, XY } from "./groups";
-import type { CanvasEdge, CanvasNode, GenericNode, Model, SequenceList, SequenceNode } from "./model";
+import type { CanvasEdge, CanvasNode, GenericNode, Model, SequenceList, SequenceNode, StreamList } from "./model";
 
 /** Room around a box's columns, in canvas pixels. */
 export const SEQ_PAD = 24;
@@ -38,8 +52,11 @@ const ASSUMED: Size = { width: 240, height: 120 };
 /** The React Flow id of a sequence's box — prefixed so it can never collide with a document node name. */
 export const sequenceNodeId = (holder: string): string => `sequence:${holder}`;
 
-/** The list a request names: `runnable.steps`. */
-export const listName = (list: SequenceList): string => `${list.holder}.${list.slot}`;
+/** The list a request names: `runnable.steps`, a stream box's `runnable.stream.ops`. */
+export const listName = (list: SequenceList): string => `${list.stream ?? list.holder}.${list.slot}`;
+
+/** Is `list` a stream box's (`Model.streams`)? */
+export const isStream = (list: SequenceList): boolean => list.stream !== undefined;
 
 /** One column of a box: its head (a card, or the box of a member that holds a sequence) and the cards below it. */
 interface Column {
@@ -54,11 +71,37 @@ export interface Plan {
   columns: Column[];
 }
 
-/** The level's sequences, as the server listed them (none on a server without them). */
-export const sequencesOf = (view: Model): SequenceList[] => view.sequences ?? [];
-
 /** Is `name` written under `owner` — a slot (`owner.condition`) or a list item (`owner[2]`) of it, at any depth? */
 const under = (name: string, owner: string): boolean => name.startsWith(`${owner}.`) || name.startsWith(`${owner}[`);
+
+/** A stream box as a box's list: its ops are the members, the source and sink its first and last columns. */
+const streamList = (each: StreamList): SequenceList => ({
+  holder: each.holder,
+  slot: each.slot,
+  members: each.members,
+  stream: each.stream,
+  source: each.source,
+  sink: each.sink,
+});
+
+/**
+ * The level's boxes' lists, as the server listed them (none on a server without them): its sequences, then its stream
+ * boxes — but for a stream box whose holder is written inside a sequence without being one of its members (it stays a
+ * card of the column it is written in); one held by a member is a box in that member's column.
+ */
+export const sequencesOf = (view: Model): SequenceList[] => {
+  const sequences = view.sequences ?? [];
+  const members = new Set(sequences.flatMap((list) => list.members));
+  const heads = sequences.flatMap((list) => [list.holder, ...list.members]);
+  const streams = (view.streams ?? []).filter(
+    (each) => members.has(each.holder) || !heads.some((head) => under(each.holder, head)),
+  );
+  return [...sequences, ...streams.map(streamList)];
+};
+
+/** The cards of a box that are not its members: its holder, a stream box's stream, source and sink. */
+const fixedOf = (list: SequenceList): string[] =>
+  [list.holder, list.stream, list.source, list.sink].filter((name): name is string => typeof name === "string");
 
 /**
  * The boxes of a level: one plan per OUTER sequence (one whose holder is no member of another), each holding the plans
@@ -70,26 +113,39 @@ export function sequencePlans(view: Model): Plan[] {
   const names = new Set(view.nodes.map((node) => node.name));
   const byHolder = new Map(lists.map((list) => [list.holder, list]));
   const members = new Set(lists.flatMap((list) => list.members));
-  // the heads of columns: every holder and every member; every other card goes under the longest head it is written in
-  const heads = [...new Set([...lists.map((list) => list.holder), ...members])].sort((a, b) => b.length - a.length);
+  // the heads of columns: every holder and member, and a stream box's stream, source and sink; every other card goes
+  // under the longest head it is written in
+  const heads = [...new Set([...lists.flatMap(fixedOf), ...members])].sort((a, b) => b.length - a.length);
   const cards = new Map<string, string[]>();
   for (const node of view.nodes) {
     if (heads.includes(node.name)) continue;
     const owner = heads.find((head) => under(node.name, head));
     if (owner !== undefined) cards.set(owner, [...(cards.get(owner) ?? []), node.name]);
   }
-  const build = (list: SequenceList): Plan => ({
-    list,
-    columns: [
-      { node: list.holder, cards: cards.get(list.holder) ?? [] },
-      ...list.members
-        .filter((member) => names.has(member))
-        .map((member): Column => {
-          const inner = byHolder.get(member);
-          return inner ? { node: member, box: build(inner), cards: [] } : { node: member, cards: cards.get(member) ?? [] };
-        }),
-    ],
-  });
+  const column = (name: string): Column => ({ node: name, cards: cards.get(name) ?? [] });
+  const build = (list: SequenceList): Plan => {
+    // a stream box: the Stream's card (and what is written in it) under its runnable's
+    const stream = list.stream !== undefined && list.stream !== list.holder && names.has(list.stream) ? [list.stream] : [];
+    const holder: Column = {
+      node: list.holder,
+      cards: [...stream, ...stream.flatMap((name) => cards.get(name) ?? []), ...(cards.get(list.holder) ?? [])],
+    };
+    const end = (name: string | null | undefined): Column[] => (name && names.has(name) ? [column(name)] : []);
+    return {
+      list,
+      columns: [
+        holder,
+        ...end(list.source),
+        ...list.members
+          .filter((member) => names.has(member))
+          .map((member): Column => {
+            const inner = byHolder.get(member);
+            return inner ? { node: member, box: build(inner), cards: [] } : column(member);
+          }),
+        ...end(list.sink),
+      ],
+    };
+  };
   return lists.filter((list) => !members.has(list.holder) && names.has(list.holder)).map(build);
 }
 
@@ -144,7 +200,7 @@ export function placeBox(plan: Plan, sizeOf: (name: string) => Size): Placed {
     bottom = Math.max(bottom, y);
     x += width + SEQ_GAP;
   }
-  if (plan.list.members.length === 0) x += SEQ_EMPTY + SEQ_GAP; // the place of the first step
+  if (!isStream(plan.list) && plan.list.members.length === 0) x += SEQ_EMPTY + SEQ_GAP; // the place of the first step
   return { size: { width: x - SEQ_GAP + SEQ_PAD, height: bottom + SEQ_PAD }, cards, boxes };
 }
 
@@ -161,7 +217,8 @@ function titleOf(plan: Plan, view: Model): string {
   const own = param("title") || param("name") || plan.list.holder;
   const cls = holder?.class_path.split(".").pop() ?? "";
   const count = plan.list.members.length;
-  const steps = count === 0 ? "no steps yet" : `${count} step${count === 1 ? "" : "s"}`;
+  const word = isStream(plan.list) ? "op" : "step";
+  const steps = count === 0 ? `no ${word}s yet` : `${count} ${word}${count === 1 ? "" : "s"}`;
   return `${own} · ${cls ? `${cls} · ` : ""}${steps}`;
 }
 
@@ -201,8 +258,8 @@ function draw(
       position: card.at,
       data: {
         ...node.data,
-        ...(card.name === plan.list.holder ? { sequenceSlot: plan.list.slot } : {}),
-        ...(step !== undefined ? { step } : {}),
+        ...(card.name === plan.list.holder && !isStream(plan.list) ? { sequenceSlot: plan.list.slot } : {}),
+        ...(step !== undefined ? { step, ...(isStream(plan.list) ? { stepWord: "op" } : {}) } : {}),
       },
     });
   }
@@ -318,4 +375,41 @@ export function dropIndex(view: Model, nodes: CanvasNode[], member: string, at: 
     const node = drawn(other);
     return node !== undefined && centre(node, node.position) < mine;
   }).length;
+}
+
+/**
+ * A stream box's SHAPE: the wires that only say what holds what — each op into the Stream's `ops[…]`, the source into
+ * its `source`, the Stream and the sink into the runnable — are the box itself, so they are left out of `edges`; and
+ * per card the handles (`in:ops[0]`, `out:stream`) only those wires use, which the card does not draw (`hidden`). A
+ * socket another drawn wire also uses stays, and so does the Stream's `source` row: its **set…** button replaces the
+ * source.
+ */
+export function boxShape(edges: CanvasEdge[], view: Model): { edges: CanvasEdge[]; hidden: Map<string, string[]> } {
+  const streams = sequencesOf(view).filter(isStream);
+  if (streams.length === 0) return { edges, hidden: new Map() };
+  const shaped = (edge: CanvasEdge): boolean => {
+    const kind = edge.data?.kind;
+    if (kind !== "ref" && kind !== "list") return false;
+    return streams.some((list) => {
+      const parts = new Set([list.stream, list.source, list.sink, ...list.members]);
+      return (edge.target === list.holder || edge.target === list.stream) && edge.source !== edge.target && parts.has(edge.source);
+    });
+  };
+  const kept: CanvasEdge[] = [];
+  const dropped: CanvasEdge[] = [];
+  for (const edge of edges) (shaped(edge) ? dropped : kept).push(edge);
+  if (dropped.length === 0) return { edges, hidden: new Map() };
+  const used = new Set(kept.flatMap((edge) => [`${edge.source}\u0000${edge.sourceHandle}`, `${edge.target}\u0000${edge.targetHandle}`]));
+  const hidden = new Map<string, string[]>();
+  const hide = (node: string, handle: string | null | undefined): void => {
+    if (!handle || used.has(`${node}\u0000${handle}`)) return;
+    const own = hidden.get(node) ?? [];
+    if (!own.includes(handle)) hidden.set(node, [...own, handle]);
+  };
+  const streamsOf = new Set(streams.map((list) => list.stream));
+  for (const edge of dropped) {
+    hide(edge.source, edge.sourceHandle);
+    if (!(streamsOf.has(edge.target) && edge.targetHandle === "in:source")) hide(edge.target, edge.targetHandle);
+  }
+  return { edges: kept, hidden };
 }

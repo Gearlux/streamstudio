@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **A stream is drawn as a box from source to sink.** A `Stream` is one box, left to right the way its records flow:
+  the runnable holding it (a `DatasetProcessor`) with the Stream's card under it, then the source, each op in list
+  order (badged `op 1`, `op 2`, …) and the sink, joined by the records' wires. The sink is no longer drawn as an input
+  of the runnable, nor the ops as inputs of the Stream. Drag an op to another place in the box to move it in `ops:`.
+  The model lists the boxes (`streams`), and its wires carry a new kind, `feed` (source → first op, last op → sink),
+  which is never saved: removing one is refused.
 - **A node's connectors can be put on any side of its card.** Right-click a node ▸ **Inputs on ▸** / **Outputs on ▸**:
   Left, Right, Top, Bottom or Automatic; on a selection, every selected node moves. Saved in the layout sidecar's new
   `sides:` block (an earlier streamstudio refuses a sidecar that has one). New route: `PUT /api/graphs/<name>/sides`;

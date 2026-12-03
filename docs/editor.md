@@ -573,6 +573,52 @@ picture.
   as before (one card per item, wired into the holder's `steps[i]`). Dragging several cards at once moves them, but
   reorders nothing.
 
+## Streams — a box from source to sink
+
+A `Stream` is drawn the way its records flow: ONE box, left to right — the source, each op in list order, and the sink
+its records are written to. A runnable that holds the stream and one sink beside it (a `DatasetProcessor`'s `stream`
+and `sink`) is the box's holder:
+
+```yaml
+# convert — files through three ops into an HDF5 file
+runnable: !class:recordstream.processing.DatasetProcessor
+  stream: !class:recordstream.core.stream.Stream
+    source: !class:recordstream.sources.files.FilesSource {root: /data/captures}
+    ops:
+      - !class:recordstream.ops.numpy.Scale {}
+      # the mask
+      - !class:recordstream.ops.numpy.Threshold {}
+      - !class:recordstream.ops.structure.DropField {}
+  sink: !class:recordstream.storage.hdf5.HDF5Sink {path: out.h5}
+```
+
+is drawn as a box titled `runnable · DatasetProcessor · 3 ops`: the `DatasetProcessor` card first with the `Stream`
+card under it (their own settings — `workers`, `start`, `chunk_size`, …), then `FilesSource`, the three ops badged
+`op 1`, `op 2`, `op 3`, and `HDF5Sink`, joined by the records' wires: source → first op, op → op, last op → sink. A
+card written inside one of them (a source's `receiver`) sits under it. The wires that only say what holds what — the
+source into the Stream's `source`, each op into its `ops[…]`, the Stream and the sink into the runnable's `stream`
+and `sink` — are not drawn, nor are the sockets only they use: the box says it. The Stream's `source` row stays, for
+its **set…** button. A `Stream` no runnable holds is a box
+of its own, the `Stream` card first and no sink. The box is placed where its holder's card is (drag it by its title
+bar); everything inside it is placed by the canvas.
+
+| you do | what changes in the text (in the editor, until Save) |
+| --- | --- |
+| drag `op 2` (Threshold) right of `op 3` and let go | its two lines — the comment above it with them — move below `DropField`: ONE edit, every other line byte for byte; one Ctrl+Z puts it back |
+| select `op 1`, click an op in the Nodes sidebar | one line after the first op: the new `op 2`; the others renumber |
+| select an op, press `Delete` | its lines go, the comment above it with them |
+| **set…** on the `Stream` card's `source` row (or right-click ▸ **Set source…**) | the `source:` line, as on any Stream ([Set source…](#set-source--putting-a-source-into-a-stream)) |
+
+- **The records' wires are the stream.** Deleting one, or drawing one, is refused: `This wire is how the stream's
+  records flow — set its source with Set source…, drag an op to another place in its box, or change the sink on its
+  card.`
+- **Dragging the source, the sink or the Stream card** puts it back: their places are the stream's.
+- **What is not a box:** a Stream that spells no `ops:` list (a `Pipeline`'s `transforms`), a Stream holding an op by
+  `!ref:`, a Stream read as another Stream's `source` (it stays a
+  card in that stream's source column), and a runnable holding several streams or sinks are drawn as before. A
+  runnable that is a step of a [sequence](#sequences--a-box-of-runnables-run-in-order) and holds a stream is a stream
+  box inside the sequence's box.
+
 ## A class that is not an op — a card of its own
 
 An op goes after a step or into an op list. Any other class — a value like `ClassNamesScan`, a source, an engine, a
@@ -651,6 +697,39 @@ the key's field and, on the right, its output.
   workers}"` → `auto`): the setting keeps its value and no longer follows the card.
 - **Renaming the card** renames every `!ref:<card>.<key>` and `${<card>.<key>}` with it.
 - A single value at the top (`limit: 3`) draws no card: a setting reading it shows `limit = 3`.
+
+## A top-level key a card does not spell — handed over by its name
+
+A key at the top of the graph reaches every setting of the same name that its card leaves out. A file selection often
+gets its settings that way:
+
+```yaml
+sets:
+  - !class:my_package.DatasetFolder
+    dataset: images
+pattern: ["**/*.png"]
+max_files_per_folder: 0
+
+files: !class:recordstream.sources.selection.FileSelection
+  formats: []
+```
+
+The editor shows what the run is handed:
+
+- **A card handed over is wired**, dashed blue, from the card into the setting: `sets[0]` → `files.sets`, and the
+  setting reads `← sets[0]`. Into a slot that takes a list (`sources` of a `ConcatSource`), each card gets a socket
+  of its own: `sources[0]`, `sources[1]`.
+- **A value handed over is shown on the card**, in the same blue: `pattern` reads `["**/*.png"]`, not the class's
+  default.
+- **Neither is changed on the card.** The key may reach several cards, and a scope that sets the key would no longer
+  reach a card that spells its own value. Change the key in the text tab. Removing the wire is refused the same way.
+  A setting the graph's `app:` block names stays a setting, set from the form as usual.
+- **Under a scope**, what the scope hands over is shown and marked as the scope's: with `quick: !scope:quick
+  {max_files_per_folder: 20}` ticked, `files.max_files_per_folder` reads `20`. A scope that makes the key read
+  another key (`sets: [!ref:folder]`) shows both on the setting — `[!ref:folder] = ["/data/elsewhere"]` — and the card
+  it replaces is named among the cards left out. A key that reads another one without a scope shows the same way.
+- A setting the card spells keeps its own value, and a key confluid does not hand over (a single card at the top
+  beside another card's slot of that name) draws nothing.
 
 ## A map setting — the map editor
 
@@ -852,6 +931,10 @@ step of the chain, left to right along the wires, the nodes of a column stacked 
 the card above it — 200 px below that card's top when it is up to 183 px tall, further when it is taller: its
 height plus 17 px, on the canvas's 10-px grid. 183 px is six rows under the title (one row per input, parameter and
 output), or five on a subgraph card, whose bar of inner steps adds 26 px. A tall card never hides the card below it.
+
+A box — a sequence's or a stream's — is one block of this layout: it takes the column of the runnable holding it, the
+cards it holds take no column of their own, and a card it feeds starts past its last column. Only the holder's place
+is written to the positions file; the box places what it holds.
 
 A node the positions file does not name yet — a step added through the API — is laid out the same way, starting below the
 lowest card already placed. **View ▸ Arrange in columns** lays the whole graph out this way again. The other three

@@ -175,9 +175,16 @@ NodeKind = Literal[
 #: (:func:`_interpolation_wires`) — the text tab changes it, never a wire edit.
 #: ``then`` joins two consecutive runnables of a SEQUENCE (:class:`RunnableList`): the one on the left runs first —
 #: the list's order, drawn as a chain like a Stream's ``record`` wires (:meth:`_Builder.then_chain`).
-WireKind = Literal["record", "entry", "gate", "bind", "ref", "delivered", "list", "host", "text", "then"]
+#: ``feed`` carries a STREAM's records where no op wire does (:class:`StreamBox`): from its source into its first op, and
+#: from its last op into the sink the runnable holding it writes to — the stream's own shape, derived, never saved
+#: (:meth:`_Builder.feed_chain`).
+WireKind = Literal[
+    "record", "entry", "gate", "bind", "ref", "delivered", "list", "host", "text", "then", "feed"
+]
 
 RECORD: SocketType = "Record"
+#: A socket naming a source slot: ``source``, or an item of ``sources``.
+_SOURCE_SLOT = re.compile(r"^(source|sources\[\d+\])$")
 STREAM: SocketType = "Stream"
 SOURCE: SocketType = "Source"
 OP: SocketType = "Op"
@@ -421,6 +428,36 @@ class RunnableList:
         return f"{self.holder}.{self.slot}"
 
 
+@dataclass(frozen=True)
+class StreamBox:
+    """A STREAM drawn as one box: its source, its ops in list order and the sink its records go to, left to right — the
+    way the records flow. A Stream whose ops are all written in place (and that holds at least an op or a source written
+    in place) is one; when a runnable holds it in a slot and holds ONE sink beside it (a ``DatasetProcessor``'s
+    ``stream`` and ``sink``), the box is the runnable's and the sink ends the chain. ``feed`` wires join the source to
+    the first op and the last op to the sink; the ops are named, added, removed and moved as any op list's members.
+
+    Args:
+        holder: The node the box is titled by and placed at: the runnable holding the stream, else the stream.
+        stream: The Stream node (``runnable.stream``).
+        slot: Its op list's parameter (``ops``).
+        members: The ops in list order (``runnable.stream.ops[0]``, …).
+        source: The source written in the stream's ``source`` slot; ``None`` when it is not written in place.
+        sink: The sink written in the holder's sink slot; ``None`` when the holder is the stream or holds none.
+    """
+
+    holder: str
+    stream: str
+    slot: str
+    members: Tuple[str, ...]
+    source: Optional[str] = None
+    sink: Optional[str] = None
+
+    @property
+    def name(self) -> str:
+        """The op list as a request names it: ``runnable.stream.ops``."""
+        return f"{self.stream}.{self.slot}"
+
+
 @dataclass
 class Model:
     """The drawing: nodes, wires, and what the document gets wrong.
@@ -436,6 +473,7 @@ class Model:
             the top model's problems are every problem of the document.
         sequences: The :class:`RunnableList` of THIS level, an inner one before the one that holds it (each is listed
             once its members are built).
+        streams: The :class:`StreamBox` of THIS level, in document order.
     """
 
     nodes: List[Node] = field(default_factory=list)
@@ -444,6 +482,7 @@ class Model:
     outputs: List[str] = field(default_factory=list)
     inside: Dict[str, "Model"] = field(default_factory=dict)
     sequences: List[RunnableList] = field(default_factory=list)
+    streams: List[StreamBox] = field(default_factory=list)
 
     def node(self, name: str) -> Node:
         """The node named ``name`` on this level or inside any subgraph (a qualified name); a miss names the
@@ -1288,6 +1327,10 @@ class _Builder:
         self.flow: Optional[_Flow] = None
         self.subflows: Dict[str, _Flow] = {}
         self.streams: List[Tuple[str, List[str]]] = []
+        #: per Stream that can be a box (:meth:`stream_candidate`): its source written in place, else ``None``
+        self.boxable: Dict[str, Optional[str]] = {}
+        #: per such Stream a runnable holds with a sink beside it: ``(the runnable, the sink)``
+        self.box_holders: Dict[str, Tuple[str, Optional[str]]] = {}
         self.contract: Optional[str] = None
         self.host: Optional[Node] = None
         self.provided: Tuple[str, ...] = ()
@@ -1326,6 +1369,7 @@ class _Builder:
                             self.add_marker(f"{key}[{index}]", item)
             if isinstance(doc.get("flow"), dict):
                 self.derive_flow(doc["flow"], str(doc.get("outputs", "") or ""))
+        self.stream_boxes()
         self.resolve_references()
         self.block_wires()
         self.record_entry_wires()
@@ -1452,9 +1496,86 @@ class _Builder:
         if kind == "engine" and members:
             self.streams.append((name, members))
             self.chain(members)
+        if kind == "engine":
+            self.stream_candidate(node, kwargs, members)
         if kind == "runnable":
             self.add_sequences(node, kwargs, cls)
+            self.hold_stream(node, kwargs)
         return node
+
+    # -- stream boxes ------------------------------------------------------------------------
+
+    def in_place(self, value: Any, name: str) -> bool:
+        """Is ``value`` a marker written in place as the node ``name`` (not an alias of one written elsewhere)?"""
+        return isinstance(value, Target) and self.seen.get(id(value)) == name
+
+    def stream_candidate(self, node: Node, kwargs: Dict[str, Any], members: Sequence[str]) -> None:
+        """Note the Stream ``node`` as a box (:class:`StreamBox`) when it spells an ``ops`` list whose every item is an
+        op written in place, and holds an op or a source written in place; anything else (a ``Pipeline``'s
+        ``transforms``) is drawn as before."""
+        ops = kwargs.get("ops")
+        if not isinstance(ops, (list, tuple)):
+            return
+        items = list(ops)
+        if not all(self.in_place(item, f"{node.name}.ops[{index}]") for index, item in enumerate(items)):
+            return
+        if len(members) != len(items):
+            return
+        source_name = f"{node.name}.source"
+        source = source_name if self.in_place(kwargs.get("source"), source_name) else None
+        if source is None and not members:
+            return
+        self.boxable[node.name] = source
+
+    def hold_stream(self, node: Node, kwargs: Dict[str, Any]) -> None:
+        """A runnable holding ONE boxable Stream written in place, and at most one sink written in place beside it
+        (``DatasetProcessor``'s ``stream`` and ``sink``), is the stream box's holder: the sink ends its chain. A
+        runnable that holds a sequence, or several streams or sinks, leaves its streams to themselves."""
+        if any(each.holder == node.name for each in self.model.sequences):
+            return
+        written = {key: f"{node.name}.{key}" for key, value in kwargs.items() if self.in_place(value, f"{node.name}.{key}")}
+        streams = [name for name in written.values() if name in self.boxable]
+        sinks = [name for name in written.values() if self.model.node(name).kind == "sink"]
+        if len(streams) == 1 and len(sinks) <= 1:
+            self.box_holders[streams[0]] = (node.name, sinks[0] if sinks else None)
+
+    def stream_boxes(self) -> None:
+        """Every boxable Stream of the level as a :class:`StreamBox`, its ``feed`` wires drawn — except one written
+        in another node's source slot (a stream read by a stream), which stays a card in that node's column."""
+        read_as_source = {
+            wire.source for wire in self.model.wires if wire.kind == "ref" and _SOURCE_SLOT.match(wire.target_socket)
+        }
+        for stream, source in self.boxable.items():
+            if stream in read_as_source:
+                continue
+            holder, sink = self.box_holders.get(stream, (stream, None))
+            members = next((tuple(names) for name, names in self.streams if name == stream), ())
+            box = StreamBox(holder, stream, "ops", members, source, sink)
+            self.model.streams.append(box)
+            self.feed_chain(box)
+
+    def feed_chain(self, box: StreamBox) -> None:
+        """The ``feed`` wires of a stream box: its source's records into its first op (straight into the sink when it
+        has no op), and its last op's into the sink. The source gets a ``record`` output and the sink a ``record``
+        input for them — the records a stream reads and writes, never a slot."""
+        ends: List[str] = [name for name in (box.source, *box.members, box.sink) if name is not None]
+        if box.source is not None:
+            source = self.model.node(box.source)
+            if source.output("record") is None:
+                source.outputs.append(Socket("record", RECORD, doc="the records it reads, into the stream's first op"))
+        if box.sink is not None:
+            sink = self.model.node(box.sink)
+            if sink.input("record") is None:
+                sink.inputs.insert(0, Socket("record", RECORD, doc="the records the stream ends with, written here"))
+        pairs = list(zip(ends, ends[1:]))
+        members = set(box.members)
+        for previous, current in pairs:
+            if previous in members and current in members:
+                continue  # two ops: their record wire is the op chain's (:meth:`chain`)
+            source, target = self.model.node(previous), self.model.node(current)
+            if source.output("record") is None or target.input("record") is None:
+                continue
+            self.model.wires.append(Wire(previous, "record", current, "record", "feed", RECORD))
 
     def add_sequences(self, node: Node, kwargs: Dict[str, Any], cls: type) -> None:
         """Each list parameter of the runnable ``node`` whose every item is a runnable written in place is a SEQUENCE
@@ -2777,6 +2898,11 @@ ALREADY_EXISTS = "{path} already exists — pick another name, or open it with F
 WIRE_CHANGES_ORDER = "This wire would change the order of the steps — the editor can't save that yet."
 #: A ``then`` wire IS a sequence's order (:class:`RunnableList`): it changes when a member is moved, never as a wire.
 WIRE_IS_THE_ORDER = "This wire is the order of the sequence — drag a runnable to another place in its box to change it."
+#: A ``feed`` wire IS a stream's shape (:class:`StreamBox`): its source, its ops' order and its sink say where it runs.
+WIRE_IS_THE_STREAM = (
+    "This wire is how the stream's records flow — set its source with Set source…, drag an op to another place in its "
+    "box, or change the sink on its card."
+)
 #: A flow's wires are its steps' ``from:`` / ``bind:`` / gates, which no route writes yet.
 WIRE_IN_A_FLOW = "The editor can't save wires in this kind of graph yet."
 #: Any other wire there is no spelling for yet.
@@ -3949,6 +4075,8 @@ class Document:
         self._refuse_wire_place(derivation, source, target)
         if wire.kind == "then":
             raise ValueError(WIRE_IS_THE_ORDER)
+        if wire.kind == "feed":
+            raise ValueError(WIRE_IS_THE_STREAM)
         if wire.kind in ("record", "list"):
             raise ValueError(WIRE_CHANGES_ORDER)
         if wire.kind in ("bind", "gate"):

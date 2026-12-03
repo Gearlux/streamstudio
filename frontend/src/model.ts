@@ -29,8 +29,10 @@ export type NodeKind = (typeof NODE_KINDS)[number];
  * `text` is a `${<card>.<key>}` written inside a value, from a values card — drawn dotted, changed in the text tab.
  * `then` joins two consecutive runnables of a sequence (`sequences.ts`): the left one runs first — never saved as a wire,
  * a member is MOVED to change the order.
+ * `feed` carries a stream box's records where no op wire does (`sequences.ts`): from its source into its first op, and from
+ * its last op into the sink — the stream's own shape, never saved (`document._Builder.feed_chain`).
  */
-export const WIRE_KINDS = ["record", "entry", "gate", "bind", "ref", "delivered", "list", "host", "text", "then"] as const;
+export const WIRE_KINDS = ["record", "entry", "gate", "bind", "ref", "delivered", "list", "host", "text", "then", "feed"] as const;
 export type WireKind = (typeof WIRE_KINDS)[number];
 
 export const GRAPH_KINDS = ["flow", "graph", "contract"] as const;
@@ -132,13 +134,37 @@ export interface Model {
    * box around its members (`sequences.ts`); absent on a server without them.
    */
   sequences?: SequenceList[];
+  /**
+   * The level's STREAM BOXES — a Stream drawn as its source, its ops in list order and the sink its runnable writes to,
+   * left to right (`sequences.ts`); absent on a server without them.
+   */
+  streams?: StreamList[];
 }
 
-/** One sequence: the node holding the list, its slot, and its members in list order (`runnable.steps[0]`, …). */
+/**
+ * One box's list: the node holding it, its slot, and its members in list order (`runnable.steps[0]`, …). A stream box
+ * (`StreamList`, as `sequences.ts` reads it) also carries its stream, source and sink.
+ */
 export interface SequenceList {
   holder: string;
   slot: string;
   members: string[];
+  /** A stream box: the Stream node holding the op list (`runnable.stream`) — the holder is the runnable holding it. */
+  stream?: string;
+  /** A stream box: the source written in the stream's `source` slot, before the first op. */
+  source?: string | null;
+  /** A stream box: the sink its holder writes the records to, after the last op. */
+  sink?: string | null;
+}
+
+/** One stream box as the server lists it (`document.StreamBox`): the holder is the stream itself when no runnable holds it. */
+export interface StreamList {
+  holder: string;
+  stream: string;
+  slot: string;
+  members: string[];
+  source: string | null;
+  sink: string | null;
 }
 
 /** `{node name: [x, y]}` — the sidecar's shape. */
@@ -220,9 +246,14 @@ export function socketType(node: ModelNode, handle: string | null | undefined): 
 /**
  * A document node on the canvas — every class through the ONE component (`canvas/GenericNode.tsx`). In a sequence's box
  * (`sequences.ts`) the holder carries `sequenceSlot` (its list's item inputs are not drawn: the box shows them) and a
- * member its place, `step` (0-based).
+ * member its place, `step` (0-based). In a stream box a member's badge says `op` (`stepWord`), and the sockets whose
+ * every wire the box draws as its shape (the Stream's `source` and `ops[…]`, the runnable's `stream` and `sink`) are not
+ * drawn (`hidden`, `in:<name>` / `out:<name>`).
  */
-export type GenericNode = Node<{ node: ModelNode; sequenceSlot?: string; step?: number }, "generic">;
+export type GenericNode = Node<
+  { node: ModelNode; sequenceSlot?: string; step?: number; stepWord?: string; hidden?: string[] },
+  "generic"
+>;
 
 /** A group's box: the sidecar's group and the members it draws (a member the model no longer has is left out). */
 export type GroupNode = Node<{ group: Group; members: string[] }, "group">;

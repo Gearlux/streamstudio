@@ -100,12 +100,16 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
   const { graph, form, run, scoped, setParam, chooseSlot, editMap } = useEditor();
   const node = data.node;
   const step = data.step;
-  const label = step === undefined ? "" : stepLabel(node);
+  // a stream box's op is named by its place (`op 2`); an op's `name` is no title of its own
+  const stepWord = data.stepWord ?? "step";
+  const label = step === undefined || data.stepWord !== undefined ? "" : stepLabel(node);
+  // a stream box draws what holds what: the sockets only those wires used are not drawn (`sequences.boxShape`)
+  const hidden = new Set(data.hidden ?? []);
   // a sequence's holder: its list's items are the box's members, not inputs of this card
   const slot = data.sequenceSlot;
   const isItem = (name: string): boolean => slot !== undefined && name.startsWith(`${slot}[`) && /\[\d+\]$/.test(name);
-  const inputs = node.inputs.filter((socket) => socket.type !== RUN && !isItem(socket.name));
-  const outputs = node.outputs.filter((socket) => socket.type !== RUN);
+  const inputs = node.inputs.filter((socket) => socket.type !== RUN && !isItem(socket.name) && !hidden.has(`in:${socket.name}`));
+  const outputs = node.outputs.filter((socket) => socket.type !== RUN && !hidden.has(`out:${socket.name}`));
   // a member that holds a sequence of its own: its box's title bar carries its place in the outer order
   const runIn = slot === undefined ? node.inputs.find((socket) => socket.type === RUN) : undefined;
   const runOut = slot === undefined ? node.outputs.find((socket) => socket.type === RUN) : undefined;
@@ -157,13 +161,13 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
         {node.opens ? (
           <span className="title-end">
             <span className="badge" data-step={step === undefined ? undefined : String(step + 1)}>
-              {step === undefined ? node.kind : `step ${step + 1}`}
+              {step === undefined ? node.kind : `${stepWord} ${step + 1}`}
             </span>
             <ConfigOpen node={node} />
           </span>
         ) : (
           <span className="badge" data-step={step === undefined ? undefined : String(step + 1)}>
-            {step === undefined ? node.kind : `step ${step + 1}`}
+            {step === undefined ? node.kind : `${stepWord} ${step + 1}`}
           </span>
         )}
         <div className="cls" data-subtitle>

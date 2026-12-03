@@ -256,6 +256,8 @@ button { font: inherit; }
 /* wires: every edge is a wire of the document, coloured by its kind; a selected one (Delete takes it out) is bright */
 .react-flow__edge.wire .react-flow__edge-path { stroke: #9aa0b4; stroke-width: 1.6; }
 .react-flow__edge.wire-record .react-flow__edge-path { stroke: #ffd54f; stroke-width: 2; }
+/* a stream box's source → first op and last op → sink: the same records, drawn as the op chain is */
+.react-flow__edge.wire-feed .react-flow__edge-path { stroke: #ffd54f; stroke-width: 2; }
 .react-flow__edge.wire-gate .react-flow__edge-path { stroke: #ff8a65; }
 .react-flow__edge.wire-text .react-flow__edge-path { stroke-dasharray: 2 4; }
 .react-flow__edge.wire-bind .react-flow__edge-path { stroke: #80cbc4; }
@@ -602,6 +604,9 @@ button { font: inherit; }
 .seq-empty { position: absolute; display: flex; align-items: center; justify-content: center; box-sizing: border-box; padding: 10px; border: 2px dashed #c6282880; border-radius: 8px; color: #ef9a9a; font-size: 12px; line-height: 1.4; text-align: center; }
 .seq-empty b { color: #fff; font-weight: 600; }
 .react-flow__edge.wire-then .react-flow__edge-path { stroke: #ef9a9a; stroke-width: 2.5; }
+/* a stream box: a Stream's source, ops and sink — framed in the stream's colour */
+.seq-box.stream-box { border-color: #26a69a99; background: #26a69a0f; }
+.seq-box.stream-box .seq-title { background: #26a69a66; }
 .gnode .title .socket-run { top: 13px; }
 .gnode .title .step-no { font-size: 9px; font-weight: 600; padding: 1px 5px; border-radius: 8px; background: #c62828; margin-right: 6px; }
 .gnode .title { position: relative; }

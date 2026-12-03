@@ -169,8 +169,50 @@ def sidecar_path(document: Path) -> Path:
 # ----------------------------------------------------------------------------------------------
 # layering
 # ----------------------------------------------------------------------------------------------
+#: What the page leaves round a box's columns (``frontend/src/sequences.ts``: ``SEQ_HEAD`` + 2 × ``SEQ_PAD``) and
+#: between a box's holder card and the Stream card under it (``SEQ_STACK``).
+BOX_FRAME = 82
+BOX_STACK = 24
+#: How far right of a box's column the next one starts, for a card of the page's usual width (242 px, its min-width
+#: and a typical op's) and the page's gap between columns (``SEQ_GAP``, 90 px).
+BOX_COLUMN_DX = 332
+
+
+def _under(name: str, owner: str) -> bool:
+    """Is ``name`` written under ``owner`` — a slot (``owner.source``) or a list item (``owner[2]``), at any depth?"""
+    return name.startswith(f"{owner}.") or name.startswith(f"{owner}[")
+
+
+def _box_spans(model: GraphLike) -> Dict[str, int]:
+    """The OUTER boxes the page draws (a sequence's, ``Model.sequences``; a stream's, ``Model.streams`` — read by
+    attribute, so this module still needs only names and wires): per holder, how many columns its box draws. A box
+    whose holder is written under another box's holder is that box's."""
+    spans: Dict[str, int] = {}
+    for box in getattr(model, "sequences", ()) or ():
+        spans[box.holder] = 1 + len(box.members)
+    for box in getattr(model, "streams", ()) or ():
+        ends = (getattr(box, "source", None) is not None) + (getattr(box, "sink", None) is not None)
+        spans.setdefault(box.holder, 1 + ends + len(box.members))
+    return {holder: span for holder, span in spans.items() if not any(_under(holder, other) for other in spans)}
+
+
+def _boxed(model: GraphLike, spans: Mapping[str, int]) -> Dict[str, str]:
+    """Per node a box places, its outer box's holder (a holder maps to itself)."""
+    owners: Dict[str, str] = {}
+    for node in model.nodes:
+        holder = next((h for h in spans if node.name == h or _under(node.name, h)), None)
+        if holder is not None:
+            owners[node.name] = holder
+    return owners
+
+
 def _layers(model: GraphLike) -> Dict[str, int]:
     """Longest-path layer per node name.
+
+    A box the page draws (:func:`_box_spans`) is ONE block at its holder: every card written under the holder takes
+    the holder's layer, a wire into or out of one is the holder's, and a node the box feeds sits past every column
+    the box draws (measured 2026-12-03: with the holding wires counted, a Stream's box opened at x = 1400 on a
+    1020-px canvas — every op wired into the Stream put it in the last layer).
 
     Nodes are placed in rounds: a node whose feeders are all placed takes the layer one past the
     deepest of them (layer 0 when nothing feeds it). When no node is free the wires hold a cycle, and
@@ -178,12 +220,16 @@ def _layers(model: GraphLike) -> Dict[str, int]:
     order the document lists its nodes, and the walk always ends. A wire naming a node the model does
     not list is ignored: it cannot be drawn. Nothing here depends on hashing, so two calls agree.
     """
-    order = [node.name for node in model.nodes]
+    spans = _box_spans(model)
+    owner = _boxed(model, spans)
+    block = lambda name: owner.get(name, name)  # noqa: E731 - one name per drawn block
+    order = list(dict.fromkeys(block(node.name) for node in model.nodes))
     known = set(order)
     feeds: Dict[str, List[str]] = {name: [] for name in order}
     for wire in model.wires:
-        if wire.source in known and wire.target in known and wire.source != wire.target:
-            feeds[wire.target].append(wire.source)
+        source, target = block(wire.source), block(wire.target)
+        if source in known and target in known and source != target:
+            feeds[target].append(source)
 
     layer: Dict[str, int] = {}
     waiting = list(order)
@@ -192,9 +238,9 @@ def _layers(model: GraphLike) -> Dict[str, int]:
         if not ready:
             ready = [waiting[0]]
         for name in ready:
-            layer[name] = 1 + max((layer[parent] for parent in feeds[name] if parent in layer), default=-1)
+            layer[name] = max((layer[parent] + spans.get(parent, 1) for parent in feeds[name] if parent in layer), default=0)
         waiting = [name for name in waiting if name not in layer]
-    return layer
+    return {node.name: layer[block(node.name)] for node in model.nodes}
 
 
 def card_height(node: Named) -> int:
@@ -221,18 +267,78 @@ def _pitch(node: Named) -> float:
     return float(max(ROW_DY, math.ceil((card_height(node) + CARD_GAP) / GRID) * GRID))
 
 
+def _box_pitch(model: GraphLike, holder: str) -> float:
+    """How far below a box's holder the next card of its column starts: the box's estimated height — its tallest
+    column (the holder's: the holder's card and the Stream's under it) and its frame — plus ``CARD_GAP``, on the
+    grid."""
+    nodes = {node.name: node for node in model.nodes}
+    stream = next((box.stream for box in getattr(model, "streams", ()) or () if box.holder == holder), holder)
+    column = card_height(nodes[holder]) + (card_height(nodes[stream]) + BOX_STACK if stream in nodes and stream != holder else 0)
+    parts = [card_height(node) for node in model.nodes if _under(node.name, holder) and node.name != stream]
+    height = max([column, *parts]) + BOX_FRAME
+    return float(max(ROW_DY, math.ceil((height + CARD_GAP) / GRID) * GRID))
+
+
+def _box_places(model: GraphLike, holder: str, at: Position) -> Dict[str, Position]:
+    """Where the page draws what the box of ``holder`` holds, estimated from its holder's place ``at``: its columns
+    left to right (``frontend/src/sequences.ts``'s ``placeBox`` — the holder's, a stream's source, the members, a
+    stream's sink) :data:`BOX_COLUMN_DX` apart with their heads on the holder's row, and each card written under a
+    head stacked below it (a stream box's Stream card under its runnable). Only an estimate: the page places a box's
+    cards from their measured sizes — this is where a card that LEAVES the box (moved out to a key of its own) is
+    put, near where it was drawn, never on top of the holder."""
+    stream = next((box for box in getattr(model, "streams", ()) or () if box.holder == holder), None)
+    sequence = next((box for box in getattr(model, "sequences", ()) or () if box.holder == holder), None)
+    if sequence is not None:
+        columns: List[List[str]] = [[holder], *[[member] for member in sequence.members]]
+    elif stream is not None:
+        first = [holder] + ([stream.stream] if stream.stream != holder else [])
+        ends = lambda name: [[name]] if name is not None else []  # noqa: E731
+        columns = [first, *ends(stream.source), *[[member] for member in stream.members], *ends(stream.sink)]
+    else:
+        return {}
+    heads = sorted((name for column in columns for name in column), key=len, reverse=True)
+    column_of = {name: index for index, column in enumerate(columns) for name in column}
+    for node in model.nodes:
+        if node.name in column_of or not _under(node.name, holder):
+            continue
+        head = next((each for each in heads if _under(node.name, each)), holder)
+        column_of[node.name] = column_of[head]
+        columns[column_of[head]].append(node.name)
+    nodes = {node.name: node for node in model.nodes}
+    places: Dict[str, Position] = {}
+    for index, column in enumerate(columns):
+        y = at[1]
+        for name in column:
+            places[name] = (at[0] + index * BOX_COLUMN_DX, y)
+            y += card_height(nodes[name]) + BOX_STACK if name in nodes else 0
+    return places
+
+
 def _stack(model: GraphLike, names: List[str], top: float) -> Dict[str, Position]:
     """``names`` laid out from ``top`` down: each in its layer's column, taking the column's rows in the ONE row
-    order (:func:`_row_order`), each card below the one above it by that card's pitch (:func:`_pitch`)."""
+    order (:func:`_row_order`), each card below the one above it by that card's pitch (:func:`_pitch`). A box's
+    holder takes one row as tall as its box (:func:`_box_pitch`); what the box places takes none — it is given where
+    the page draws it (:func:`_box_places`; the page places it in the box, never from the sidecar)."""
     layers = _layers(model)
+    spans = _box_spans(model)
+    owner = _boxed(model, spans)
     nodes = {node.name: node for node in model.nodes}
     tops: Dict[int, float] = {}
     placed: Dict[str, Position] = {}
+    inside: List[str] = []
     for name in _row_order(model, names):
+        if owner.get(name, name) != name:
+            inside.append(name)
+            continue
         depth = layers[name]
         y = tops.get(depth, top)
         placed[name] = (float(MARGIN + depth * COLUMN_DX), y)
-        tops[depth] = y + _pitch(nodes[name])
+        tops[depth] = y + (_box_pitch(model, name) if name in spans else _pitch(nodes[name]))
+    if inside:
+        boxes = {holder: _box_places(model, holder, placed[holder]) for holder in spans if holder in placed}
+        for name in inside:
+            places = boxes.get(owner[name], {})
+            placed[name] = places.get(name, placed.get(owner[name], (float(MARGIN + layers[name] * COLUMN_DX), top)))
     return placed
 
 
@@ -477,8 +583,19 @@ def positions(model: GraphLike, sidecar: Path, *, kept: Optional[Mapping[str, Po
     fresh = [name for name in names if name not in kept]
     placed: Dict[str, Position] = {}
     if fresh:
-        bottoms = (kept[node.name][1] + _pitch(node) for node in model.nodes if node.name in kept)
+        spans = _box_spans(model)
+        bottoms = (
+            kept[node.name][1] + (_box_pitch(model, node.name) if node.name in spans else _pitch(node))
+            for node in model.nodes
+            if node.name in kept
+        )
         placed = _stack(model, fresh, max(bottoms, default=float(MARGIN)))
+        # a fresh card in the box of a KEPT holder: where the page draws it in that box
+        owner = _boxed(model, spans)
+        for holder in {owner[name] for name in fresh if name in owner and owner[name] in kept}:
+            for name, at in _box_places(model, holder, kept[holder]).items():
+                if name in placed:
+                    placed[name] = at
     return {name: kept[name] if name in kept else placed[name] for name in names}
 
 

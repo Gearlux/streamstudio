@@ -429,7 +429,8 @@ def open_graph(browser: Any, server: str) -> Iterator[Callable[[str], Opened]]:
     pages: List[Any] = []
 
     def _open(name: str) -> Opened:
-        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        # wide enough for a stream's box at zoom 1 (a source and three ops, left to right, are 1,700 px)
+        page = browser.new_page(viewport={"width": 2200, "height": 900})
         errors: List[str] = []
         page.on("pageerror", lambda exc: errors.append(f"pageerror: {exc}"))
         page.on("console", lambda msg: errors.append(f"console.error: {msg.text}") if msg.type == "error" else None)
@@ -563,10 +564,19 @@ class TestLoading:
             assert node["class_path"].rsplit(".", 1)[-1] in element.inner_text()  # the class short name
         assert opened.errors == []
 
-    def test_every_wire_of_the_model_is_an_edge(self, open_graph: Callable[[str], Opened], server: str) -> None:
+    def test_every_wire_of_the_model_is_an_edge_but_what_a_stream_box_holds(
+        self, open_graph: Callable[[str], Opened], server: str
+    ) -> None:
+        # a Stream is a box (`sequences.boxShape`): the wires that only say what holds what — the source into
+        # `source`, each op into `ops[…]` — are the box, so the records' path is what is drawn
         opened = open_graph("pets")
         model = api_get(server, "api/graphs/pets")["model"]
-        assert edge_count(opened.page) == len(model["wires"]) == 6
+        held = [wire for wire in model["wires"] if wire["kind"] in ("ref", "list") and wire["target"] == "stream"]
+        flowing = [wire for wire in model["wires"] if wire["kind"] in ("record", "feed")]
+        assert len(model["wires"]) == 7 and len(held) == 4 and len(flowing) == 3
+        wait_edges(opened.page, len(model["wires"]) - len(held))
+        assert opened.page.locator(".react-flow__edge.wire-feed").count() == 1
+        assert opened.errors == []
 
     def test_a_handles_data_type_is_the_sockets_type_from_the_model(
         self, open_graph: Callable[[str], Opened], server: str
@@ -639,7 +649,9 @@ def click_wire(
     )
     assert point is not None, f"no point of {wanted} is uncovered"
     page.mouse.click(*point, button=button)
-    page.wait_for_selector(f'.react-flow__edge.selected[data-id="{wanted}"]')
+    # attached, not visible: a level wire's group has a zero-height client rect (Chromium leaves the stroke out), which
+    # Playwright reads as hidden though it is drawn — the stream box's first layout puts a source level with its host
+    page.wait_for_selector(f'.react-flow__edge.selected[data-id="{wanted}"]', state="attached")
 
 
 def warning(page: Any) -> str:
@@ -795,7 +807,8 @@ class TestWiringTheSourceGraph:
         outputs = opened.page.locator('.react-flow__handle[data-node="stream.source"][data-kind="out"]').evaluate_all(
             "hs => hs.map(h => [h.dataset.socket, h.dataset.type])"
         )
-        assert outputs == [["stream", "Source"], ["image", "Image"], ["class", "Label"], ["class_names", "List[str]"]]
+        # in its stream box the source's `stream` output is the box's own (not drawn), and its records feed the first op
+        assert outputs == [["image", "Image"], ["class", "Label"], ["class_names", "List[str]"], ["record", "Record"]]
         assert opened.errors == []
 
     def test_a_record_entry_read_from_a_key_no_card_writes_shows_the_key_on_its_row(
@@ -1358,13 +1371,14 @@ class TestUndoRedo:
     ) -> None:
         """The split, pinned: the MOVE is the page's (the editor gets its old position back, the document is not
         touched), the EDIT is the server's (the text comes back from the document's own history, the positions are
-        not touched) — and one Ctrl+Z reverses whichever came last. Nothing reaches the disk without Save."""
+        not touched) — and one Ctrl+Z reverses whichever came last. Nothing reaches the disk without Save. The card
+        moved is the Stream's, its box's holder: the one card of the box whose place is the sidecar's."""
         opened = open_graph("pets")
         page = opened.page
 
         def served() -> Tuple[str, Tuple[float, float]]:
             body = api_get(server, "api/graphs/pets")
-            x, y = body["positions"]["stream.ops[2]"]
+            x, y = body["positions"]["stream"]
             return body["text"], (x, y)
 
         widget = page.locator(f'{node_root("stream.ops[1]")} input[data-param="low_level"]')
@@ -1373,7 +1387,7 @@ class TestUndoRedo:
         wait_saves(page, 1)
         edited, before = served()
         assert "low_level: 0.9}   # the mask" in edited
-        start = centre(page.locator(f'{node_root("stream.ops[2]")} .title').bounding_box())
+        start = centre(page.locator(f'{node_root("stream")} .title').bounding_box())
         drag(page, start, (start[0] + DRAG[0], start[1] + DRAG[1]))
         wait_saves(page, 2)
         moved = (before[0] + DRAG[0], before[1] + DRAG[1])
@@ -1382,7 +1396,7 @@ class TestUndoRedo:
         page.keyboard.press("Control+z")  # the move came last: the page writes the old position back
         wait_saves(page, 3)
         assert served() == (edited, before)
-        assert node_translate(page, "stream.ops[2]") == before
+        assert node_translate(page, "stream") == before
 
         page.keyboard.press("Control+z")  # then the edit: the server's history gives the old text back
         wait_saves(page, 4)
@@ -1396,7 +1410,7 @@ class TestUndoRedo:
         page.keyboard.press("Control+Shift+z")
         wait_saves(page, 6)
         assert served() == (edited, moved)
-        assert node_translate(page, "stream.ops[2]") == moved
+        assert node_translate(page, "stream") == moved
         assert (graph_dir / "pets.yaml").read_text() == PETS_TEXT and not (graph_dir / "pets.layout.yaml").exists()
         assert opened.errors == []
 
@@ -3740,7 +3754,15 @@ class TestOpListsAreEditable:
         for index in (2, 3, 4):
             assert positions[f"stream.ops[{index + 1}]"] == before[f"stream.ops[{index}]"], index
         assert positions["stream.ops[2]"] not in [before[f"stream.ops[{index}]"] for index in range(5)]
-        assert node_translate(page, "stream.ops[3]") == tuple(before["stream.ops[2]"])
+        # in the stream's box the canvas draws the members in list order, the new one between its neighbours
+        page.wait_for_function(
+            """() => {
+                const x = (n) => document.querySelector(`.react-flow__node[data-id="stream.ops[${n}]"]`)
+                    ?.getBoundingClientRect().x ?? NaN;
+                const xs = [0, 1, 2, 3, 4, 5].map(x);
+                return xs.every((v, i) => i === 0 || v > xs[i - 1]);
+            }"""
+        )
         assert (graph_dir / "demo.yaml").read_text() == demo  # held by the editor until Save
 
         # 2. two members selected, Delete: ONE request, and one undo brings both back
@@ -4195,7 +4217,8 @@ class TestShiftHeldWhileDragging:
 class TestAnUndoDrawsTheMembersWhereTheEditorHoldsThem:
     """Found while re-running the review's page scripts: an undo that renamed members (an add undone) left a card drawn
     at the place of the member that had held its name, and the next plain click wrote that stale place back — a
-    Threshold card moved onto the undone member's spot. Every member is drawn where the answer puts it."""
+    Threshold card moved onto the undone member's spot. Every member is drawn where the answer puts it — in the
+    stream's box, at its place in the list: left to right in list order, the sidecar's places untouched by the click."""
 
     def test_after_an_add_is_undone_every_card_is_at_its_answered_place(
         self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
@@ -4217,12 +4240,16 @@ class TestAnUndoDrawsTheMembersWhereTheEditorHoldsThem:
         answered = api_get(server, "api/graphs/demo")["positions"]
         members = [f"stream.ops[{index}]" for index in range(5)]
         page.wait_for_function(
-            """places => Object.entries(places).every(([n, [x, y]]) => {
-                const style = document.querySelector(`.react-flow__node[data-id="${n}"]`)?.getAttribute("style") ?? "";
-                return style.includes(`translate(${x}px, ${y}px)`);
-            })""",
-            arg={name: answered[name] for name in members},
+            """names => {
+                const xs = names.map((n) => document.querySelector(`.react-flow__node[data-id="${n}"]`)
+                    ?.getBoundingClientRect().x ?? NaN);
+                return xs.every((x, i) => i === 0 || x > xs[i - 1]);
+            }""",
+            arg=members,
         )
+        page.locator(f'{node_root("stream.ops[2]")} .title .cls').click()  # a plain click writes no place
+        page.wait_for_selector('.app[data-selection="stream.ops[2]"]')
+        assert api_get(server, "api/graphs/demo")["positions"] == answered
         assert opened.errors == []
 
 
@@ -5762,12 +5789,11 @@ class TestTheFilesGraphsHostCard:
         (graph_dir / "files.yaml").write_text(FILES_GRAPH_TEXT)
         opened = open_graph("files")
         page = opened.page
-        wait_edges(page, 5)
+        wait_edges(page, 4)
         assert sorted(page.locator(".react-flow__edge").evaluate_all("es => es.map(e => e.dataset.id)")) == sorted(
             [
                 "wire:<host>.files->file_source.files",
                 "wire:file_source.stream->stream.source",
-                "wire:stream.ops[0].op->stream.ops[0]",
                 "wire:stream.stream->contract.stream",
                 "wire:stream.ops[0].image->contract.input",
             ]
@@ -5796,12 +5822,12 @@ class TestTheFilesGraphsHostCard:
         (graph_dir / "files.yaml").write_text(FILES_GRAPH_TEXT)
         opened = open_graph("files")
         page = opened.page
-        wait_edges(page, 5)
+        wait_edges(page, 4)
         click_wire(page, *FILES_HOST_WIRE)
         page.keyboard.press("Delete")
         assert warning(page) == "The host fills this when it runs the graph — it isn't a wire you can remove."
         assert edge(page, *FILES_HOST_WIRE).count() == 1
-        assert edge_count(page) == 5
+        assert edge_count(page) == 4
         body = api_get(server, "api/graphs/files")
         assert body["text"] == FILES_GRAPH_TEXT and body["dirty"] is False
         assert page.locator(".app").get_attribute("data-dirty") == "false"
@@ -5835,8 +5861,8 @@ FILES_PLACES = {
     "<host>": (40.0, 40.0),
     "file_source": (40.0, 200.0),
     "stream": (380.0, 40.0),
-    "stream.ops[0]": (380.0, 300.0),
-    "contract": (720.0, 40.0),
+    "stream.ops[0]": (380.0, 300.0),  # placed by the stream's box, right of the Stream's card
+    "contract": (380.0, 330.0),  # under the stream's box
 }
 
 
@@ -5870,7 +5896,7 @@ class TestACardOfItsOwn:
         (graph_dir / "files.yaml").write_text(FILES_TEMPLATE_TEXT)
         layout.write_sidecar(graph_dir / "files.layout.yaml", FILES_PLACES)
         opened = open_graph("files")
-        wait_edges(opened.page, 5)
+        wait_edges(opened.page, 4)
         return opened
 
     def _add_node(self, page: Any, point: Tuple[float, float], class_path: str, search: str) -> None:
@@ -5929,7 +5955,7 @@ class TestACardOfItsOwn:
         page.locator("[data-palette-search]").fill("ClassNamesOutput")
         page.locator(f'[data-palette-list] [data-class="{NAMES_CLASS}"]').click()
         wait_saves(page, 1)
-        wait_edges(page, 6)
+        wait_edges(page, 5)
         assert edge(page, "class_names_output", "class_names", "contract", "classes").count() == 1
         body = api_get(server, "api/graphs/files")
         wired = with_card_above_the_root(FILES_TEMPLATE_TEXT, f"class_names_output: !class:{NAMES_CLASS} {{}}")
@@ -5939,7 +5965,7 @@ class TestACardOfItsOwn:
         assert page.locator("[data-toast]").count() == 0
         page.keyboard.press("Control+z")  # ONE undo takes the card and its wire
         wait_saves(page, 2)
-        wait_edges(page, 5)
+        wait_edges(page, 4)
         assert api_get(server, "api/graphs/files")["text"] == FILES_TEMPLATE_TEXT
         assert opened.errors == []
 
@@ -6263,7 +6289,7 @@ class TestTheSidebarsAreSizable:
         self._drag(page, "nodes", 120)
         self._drag(page, "side", -200)
         assert (self._width(page, "[data-nodes-sidebar]"), self._width(page, "aside.side")) == (420, 580)
-        assert self._width(page, ".canvas") == 1400 - 420 - 580  # the canvas takes the rest
+        assert self._width(page, ".canvas") == page.viewport_size["width"] - 420 - 580  # the canvas takes the rest
 
         page.reload()
         page.locator('.app[data-ready="true"]').wait_for()
@@ -6281,8 +6307,8 @@ class TestTheSidebarsAreSizable:
         page = opened.page
         self._drag(page, "side", 350)  # narrower than a sidebar may be
         assert self._width(page, "aside.side") == 200
-        self._drag(page, "side", -1300)  # wider than the canvas allows
-        assert self._width(page, "aside.side") == 1400 - 240
+        self._drag(page, "side", -page.viewport_size["width"])  # wider than the canvas allows
+        assert self._width(page, "aside.side") == page.viewport_size["width"] - 240
         assert self._width(page, ".canvas") == 240
         assert opened.errors == []
 

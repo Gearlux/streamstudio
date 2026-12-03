@@ -500,7 +500,9 @@ def _plain(value: Any) -> Any:  # any Python value the model holds → what JSON
 def _model_dict(model: Model) -> Dict[str, Any]:
     """The model as plain dicts — nodes (with their params and sockets), wires, problems, outputs,
     ``inside``: per subgraph node of the level, the same shape for its inside (recursive), and ``sequences``: the
-    level's runnable lists, ``{holder, slot, members}`` each (:class:`~streamstudio.document.RunnableList`)."""
+    level's runnable lists, ``{holder, slot, members}`` each (:class:`~streamstudio.document.RunnableList`), and
+    ``streams``: its stream boxes, ``{holder, stream, slot, members, source, sink}`` each
+    (:class:`~streamstudio.document.StreamBox`)."""
     return {
         "nodes": [_plain(asdict(node)) for node in model.nodes],
         "wires": [asdict(wire) for wire in model.wires],
@@ -509,6 +511,17 @@ def _model_dict(model: Model) -> Dict[str, Any]:
         "inside": {name: _model_dict(inner) for name, inner in model.inside.items()},
         "sequences": [
             {"holder": each.holder, "slot": each.slot, "members": list(each.members)} for each in model.sequences
+        ],
+        "streams": [
+            {
+                "holder": each.holder,
+                "stream": each.stream,
+                "slot": each.slot,
+                "members": list(each.members),
+                "source": each.source,
+                "sink": each.sink,
+            }
+            for each in model.streams
         ],
     }
 

@@ -402,7 +402,7 @@ class TestUsingOneStepsFileTwice:
 class TestTheJson:
     def test_the_model_json_carries_the_inside_recursively(self, tmp_path: Path) -> None:
         body: Dict[str, Any] = _model_dict(_doc(tmp_path, NESTED_TEXT).model)
-        assert set(body) == {"nodes", "wires", "problems", "outputs", "sequences", "inside"}
+        assert set(body) == {"nodes", "wires", "problems", "outputs", "sequences", "streams", "inside"}
         assert list(body["inside"]) == ["prep"]
         prep = body["inside"]["prep"]
         assert [node["name"] for node in prep["nodes"]] == ["prep/<in>", "prep/grey", "prep/inner", "prep/<out>"]
