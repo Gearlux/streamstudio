@@ -2264,6 +2264,23 @@ parameters by reference, interpolation and broadcast, which is confluid's rule, 
 shows as the step's. Pins: `tests/test_scoped.py::TestTheDrawingWithAStepsSettings`,
 `tests/test_canvas.py::TestTheCanvasOfAConfigAStepOpened`, `frontend/src/__tests__/scopes.test.ts`.
 
+## A node's connectors can be put on any side (`layout.Sides`, `sides.ts`, `PUT /api/graphs/<name>/sides`, 2026-12-03)
+
+**Context.** Where sockets sat was read from the drawing alone, a whole level at a time (`layout.runsDown`). User
+request 2026-12-03: "it must be possible to put the connectors to the top/bottom/left/right of an individual node".
+
+**Decision.** A node holds a side for its inputs and one for its outputs, each optional, chosen from its right-click
+menu. It is how a person arranged the drawing, so it lives in the layout sidecar (`sides:`) beside the groups, never
+in the YAML. Without a choice the level's direction decides, as before. A parameter's socket stays on its row: spread
+along an edge, a card's many parameters would be unlabelled dots.
+
+**Rejected.** One orientation per node (four presets): it cannot say "in from the top, out to the right", which a chain
+that turns a corner needs. A side per socket: a menu per dot, for a need nobody named.
+
+**What you may change.** The menu's wording, how sockets share an edge. A sidecar with a `sides:` block is refused by
+an earlier streamstudio, which knows no such block. Pins: `tests/test_connector_sides.py`,
+`tests/test_canvas.py::TestConnectorSides`, `frontend/src/__tests__/sides.test.ts`.
+
 ## VS Code shows the files, the editor reads them back (`vscode.py`, `Studio.open_in_vscode`, `App.followDisk`, 2026-12-03)
 
 **Asked.** Launch VS Code from the editor and view or edit a graph's YAML there.

@@ -476,13 +476,19 @@ def fake_layout(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
         return {str(k): (float(v[0]), float(v[1])) for k, v in loaded.items()}
 
     def write_sidecar(
-        path: Path, positions: Dict[str, Tuple[float, float]], groups: Optional[List[Any]] = None
+        path: Path,
+        positions: Dict[str, Tuple[float, float]],
+        groups: Optional[List[Any]] = None,
+        sides: Optional[Dict[str, Any]] = None,
     ) -> None:
-        assert not groups, "the stand-in's sidecar holds positions only"
+        assert not groups and not sides, "the stand-in's sidecar holds positions only"
         path.write_text(yaml.safe_dump({k: [x, y] for k, (x, y) in positions.items()}, sort_keys=False))
 
     def read_groups(path: Path) -> List[Any]:  # the stand-in's sidecar has no groups block
         return []
+
+    def read_sides(path: Path) -> Dict[str, Any]:  # nor a sides block
+        return {}
 
     def rename_member(groups: List[Any], old: str, new: str) -> List[Any]:
         return list(groups)
@@ -502,6 +508,7 @@ def fake_layout(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     mod.write_sidecar = write_sidecar  # type: ignore[attr-defined]
     mod.positions = positions  # type: ignore[attr-defined]
     mod.read_groups = read_groups  # type: ignore[attr-defined]
+    mod.read_sides = read_sides  # type: ignore[attr-defined]
     mod.rename_member = rename_member  # type: ignore[attr-defined]
     mod.rename_key = rename_key  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "streamstudio.layout", mod)

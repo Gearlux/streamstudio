@@ -7,6 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **A node's connectors can be put on any side of its card.** Right-click a node ▸ **Inputs on ▸** / **Outputs on ▸**:
+  Left, Right, Top, Bottom or Automatic; on a selection, every selected node moves. Saved in the layout sidecar's new
+  `sides:` block (an earlier streamstudio refuses a sidecar that has one). New route: `PUT /api/graphs/<name>/sides`;
+  the graph answer carries `sides`.
 - **Open in VS Code** — view or edit a graph's YAML there: File ▸ Open in VS Code and the button on the text tab open
   the graph's file; a card's right-click menu opens the file that spells it, at its line. Unsaved changes are asked
   about first, and coming back to the page reads a graph whose files changed again. VS Code starts on the editor's

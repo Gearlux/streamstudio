@@ -16,6 +16,7 @@
 import type { MapRow } from "./maps";
 import { oncePerClass } from "./catalogue";
 import type { Group } from "./groups";
+import type { SidesMap } from "./sides";
 import type { HostRun } from "./host";
 import type { Form, Graph, GraphSummary, Json, Model, NewGraphKind, Positions, Problem, Supertypes } from "./model";
 import type { NameShift } from "./levels";
@@ -445,6 +446,10 @@ export const relayout = (name: string): Promise<Positions> => call("POST", `${gr
  */
 export const putGroups = (name: string, groups: Group[]): Promise<{ groups: Group[]; dirty?: boolean }> =>
   call("PUT", `${graphPath(name)}/groups`, { groups });
+
+/** `PUT api/graphs/<name>/sides` `{sides}` — the sidecar's `sides:` block, replaced whole and held until Save. */
+export const putSides = (name: string, sides: SidesMap): Promise<{ sides: SidesMap; dirty?: boolean }> =>
+  call("PUT", `${graphPath(name)}/sides`, { sides });
 
 // ---------------------------------------------------------------------------------------------------
 // the palette, the form, the types

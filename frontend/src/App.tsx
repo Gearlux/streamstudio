@@ -88,6 +88,7 @@ import {
   pasteText,
   putGroups,
   putPositions,
+  putSides,
   redo as postRedo,
   relayout,
   removeSteps,
@@ -201,6 +202,7 @@ import { ContextMenu } from "./menu/ContextMenu";
 import type { Entry } from "./menu/entries";
 import { MenuBar } from "./menu/MenuBar";
 import { barMenus, groupMenu, nodeMenu, paneMenu, wireMenu, type MenuContext } from "./menus";
+import { commonSide, patchSides, sidePatch, type SidesPatch } from "./sides";
 import type { CanvasNode, Form, Graph, GraphSummary, Json, Model, NewGraphKind, Positions, Problem, Supertypes } from "./model";
 import { NodesSidebar } from "./panels/NodesSidebar";
 import { RunPanel } from "./panels/RunPanel";
@@ -1316,6 +1318,28 @@ function Editor() {
 
   const writeGroups = useCallback((groups: Group[], record = true) => writeLayout(undefined, groups, record), [writeLayout]);
 
+  /** Put connectors on other sides of their cards (`sides.ts`): the sidecar's third block, one timeline entry. */
+  const writeSides = useCallback(
+    async (patch: SidesPatch, record: boolean): Promise<boolean> => {
+      const current = graphRef.current;
+      if (current === null) return false;
+      const held = current.sides ?? {};
+      const before: SidesPatch = Object.fromEntries(Object.keys(patch).map((name) => [name, held[name] ?? null]));
+      try {
+        const answer = await putSides(current.name, patchSides(held, patch));
+        accept(
+          { ...(graphRef.current ?? current), sides: answer.sides, dirty: answer.dirty ?? true },
+          record ? { kind: "sides", before, after: patch } : undefined,
+        );
+        return true;
+      } catch (exc) {
+        push("error", errorMessage(exc));
+        return false;
+      }
+    },
+    [accept, push],
+  );
+
   const onLayout = useCallback((change: LayoutChange) => void writeLayout(change.positions, change.groups, true), [writeLayout]);
 
   const groupSelection = useCallback(() => {
@@ -1458,6 +1482,10 @@ function Editor() {
       const entry = direction === "undo" ? timeline.current.nextUndo() : timeline.current.nextRedo();
       const done = () => (direction === "undo" ? timeline.current.undone() : timeline.current.redone());
       const side = direction === "undo" ? "before" : "after";
+      if (entry.kind === "sides") {
+        if (await writeSides(entry[side], false)) done();
+        return;
+      }
       if (entry.kind === "positions" || entry.kind === "groups" || entry.kind === "layout") {
         const ok =
           entry.kind === "positions"
@@ -1506,7 +1534,7 @@ function Editor() {
         push("error", errorMessage(exc));
       }
     },
-    [accept, push, writeLayout],
+    [accept, push, writeLayout, writeSides],
   );
 
   // ---- copy / cut / paste as TEXT (§2.4), delete, select all, rename ---------------------------------------------
@@ -2584,10 +2612,19 @@ function Editor() {
     if (!node) return [];
     // the right-clicked node was made the selection a moment ago: the commands see it through the state below
     const state = selection.includes(node.name) ? commandState : { ...commandState, selected: 1, hostSelected: isHostCard(node) };
+    // the connectors of the whole selection the node is part of move together
+    const moved = selection.includes(node.name) ? [...new Set([node.name, ...selectedNow()])] : [node.name];
     return nodeMenu({
       ...menuContext,
       state,
       node,
+      connectors: {
+        chosen: (which) => commonSide(graph?.sides ?? {}, moved, which),
+        choose: (which, side) => {
+          setContext(null);
+          void writeSides(sidePatch(graphRef.current?.sides ?? {}, moved, which, side), true);
+        },
+      },
       runTo: () => {
         setContext(null);
         setTab("run");

@@ -18,6 +18,7 @@
 import type { Group } from "./groups";
 import { rekeyName } from "./levels";
 import type { Positions } from "./model";
+import type { SidesPatch } from "./sides";
 
 /** How many entries the page keeps — the server's own depth is `history_depth` (50 by default). */
 export const HISTORY_DEPTH = 100;
@@ -37,7 +38,9 @@ export type TimelineEntry =
   | { kind: "document"; groups?: { before: Group[]; after: Group[] } }
   | { kind: "positions"; before: Positions; after: Positions }
   | { kind: "groups"; before: Group[]; after: Group[] }
-  | { kind: "layout"; before: Layout; after: Layout };
+  | { kind: "layout"; before: Layout; after: Layout }
+  /** Connectors put on another side of their cards: the changed nodes' sides, before and after (`sides.ts`). */
+  | { kind: "sides"; before: SidesPatch; after: SidesPatch };
 
 const DOCUMENT: TimelineEntry = { kind: "document" };
 
@@ -53,7 +56,12 @@ const rekeyGroups = (groups: Group[], old: string, name: string): Group[] =>
     return { ...group, ...nodes, ...parent };
   });
 
+const rekeySides = (sides: SidesPatch, old: string, name: string): SidesPatch =>
+  Object.fromEntries(Object.entries(sides).map(([key, entry]) => [rekeyName(key, old, name), entry]));
+
 function rekeyEntry(entry: TimelineEntry, old: string, name: string): TimelineEntry {
+  if (entry.kind === "sides")
+    return { kind: "sides", before: rekeySides(entry.before, old, name), after: rekeySides(entry.after, old, name) };
   if (entry.kind === "positions")
     return { kind: "positions", before: rekeyPositions(entry.before, old, name), after: rekeyPositions(entry.after, old, name) };
   if (entry.kind === "groups")

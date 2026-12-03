@@ -37,7 +37,7 @@ Invariants:
   spaces. (`::TestAFolderWithASpaceKeepsTheLine`, `::TestAMissingIncludedFile`)
 - **Node names are one scheme** — `recordstream.flow.Tracer`'s: a step by its key, a list member `stream.ops[1]`, a
   nested marker by its path, `contract`, `<host>`, inside a subgraph `prep/grey`. The sidecar, routes, engine and
-  tools all use it; no ids go into the YAML. A rename re-keys the sidecar (positions and groups) in the same
+  tools all use it; no ids go into the YAML. A rename re-keys the sidecar (positions, groups and sides) in the same
   operation, and its undo/redo re-keys the CURRENT positions back. (`tests/test_document.py::TestHistory`)
 - **Sockets come from recordstream and confluid only** (`algorithm_spec`, an op's
   `consumes`/`produces`/`flags`/`reports`, `confluid.input_specs`/`output_specs`/`to_pydantic`, `GraphContract`, the
@@ -367,6 +367,11 @@ arch: "A host mounts the editor through three methods"; pins `tests/test_host.py
   histories".
 - **Groups live in the sidecar's `groups:` block only**, stored as the page spelled them; the server reads inside
   one only to follow a rename. arch: "A group lives in the layout sidecar only".
+- **A node's connector sides live in the sidecar's `sides:` block** (user request 2026-12-03): `{node: {inputs?,
+  outputs?}}`, one of `layout.SIDES`; a node without an entry follows the drawing (`sides.drawnSides`). Whatever
+  re-keys positions re-keys the sides (a rename, a list's member shifts and their undo). (`tests/test_connector_sides.py`,
+  `tests/test_canvas.py::TestConnectorSides`, `frontend/src/__tests__/sides.test.ts`) arch: "A node's connectors can
+  be put on any side".
 - A gesture reads the selection from React Flow AT the gesture (`App.selectedNow`): the selection listener arrives one
   effect late.
 - ONE command table (`frontend/src/commands.ts`) drives the menu bar, the right-click menus and the keys.

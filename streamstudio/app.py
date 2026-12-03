@@ -17,7 +17,7 @@ from what the page does.
 
 Three rules of the document carry into the routes. **An edit changes the EDITOR's copy; Save writes
 it** (the user's decision 1, explicit Save): ``param`` / ``steps`` / ``rename`` / ``undo`` / ``redo`` /
-``positions`` / ``layout`` / ``groups`` / ``paste`` / ``PUT`` change what the :class:`Studio` holds and
+``positions`` / ``layout`` / ``groups`` / ``sides`` / ``paste`` / ``PUT`` change what the :class:`Studio` holds and
 answer the graph with ``dirty: true``; ``POST …/save`` writes the files and the sidecar, ``…/save-as``
 writes them elsewhere, ``…/revert`` drops what is held. **A refusal changes nothing**:
 :class:`~streamstudio.document.Document` refuses an edit that makes the document stop loading or gain a
@@ -376,6 +376,13 @@ def _is_xy(value: Any) -> bool:  # any JSON value
     )
 
 
+def _is_sides(value: Any) -> bool:  # any JSON value
+    """Whether ``value`` is one node's connector sides: ``{inputs?, outputs?}``, each one of ``layout.SIDES``."""
+    return isinstance(value, dict) and all(
+        which in layout.CONNECTORS and side in layout.SIDES for which, side in value.items()
+    )
+
+
 def _aside_name(number: int) -> str:
     """The name the ``number``-th unreadable recovery file is moved aside to: :data:`BROKEN_RECOVERY_FILE`, then
     ``.streamstudio-workspace.broken-2.json`` … — every one matched by the ``.streamstudio-workspace*.json`` line of a
@@ -434,6 +441,9 @@ def _check_recovery(data: Any) -> None:  # the recovery file's JSON, of any shap
         groups = entry.get("groups")
         if groups is not None and not (isinstance(groups, list) and all(isinstance(g, dict) for g in groups)):
             raise ValueError(f"graph {number}'s 'groups' must be a list of groups")
+        sides = entry.get("sides")
+        if sides is not None and not (isinstance(sides, dict) and all(map(_is_sides, sides.values()))):
+            raise ValueError(f"graph {number}'s 'sides' must map each node to its inputs / outputs side")
         if "saved_at" in entry and not isinstance(entry["saved_at"], str):
             raise ValueError(f"graph {number}'s 'saved_at' must be the time it was kept")
 
@@ -884,7 +894,8 @@ class Studio:
         ]
 
     def graph(self, name: str) -> Dict[str, Any]:
-        """``{name, path, kind, text, model, positions, groups, history_depth, dirty, shipped, scopes}`` of one graph —
+        """``{name, path, kind, text, model, positions, groups, sides, history_depth, dirty, shipped, scopes}`` of one
+        graph —
         ``path`` is where its Save writes (for a shipped graph: where its copy would go), ``scopes`` the scopes it
         declares (what the bar's scope chooser offers; none while the document does not load).
 
@@ -900,6 +911,7 @@ class Studio:
             "model": _model_dict(document.model),
             "positions": _positions_dict(document.positions),
             "groups": document.groups,
+            "sides": document.sides,
             "history_depth": document.history_depth,
             "dirty": document.dirty,
             "scopes": _declared_or_none(document),
@@ -1584,6 +1596,21 @@ class Studio:
             )
         document.set_groups(groups)
         return {"groups": document.groups, "dirty": document.dirty}
+
+    # -- connector sides ---------------------------------------------------------------------
+
+    def set_sides(self, name: str, sides: Any) -> Dict[str, Any]:  # sides: the request's JSON
+        """Replace the sides of their cards the graph's connectors were put on (the sidecar's ``sides:`` block,
+        written by Save): ``{node: {inputs?, outputs?}}``, each one of :data:`streamstudio.layout.SIDES`; a node
+        with neither is left out. Answers ``{sides, dirty}``. The document is never touched."""
+        document = self.document(name)
+        if not isinstance(sides, dict) or not all(map(_is_sides, sides.values())):
+            raise ValueError(
+                f"{name}.yaml: 'sides' must map a node to {{inputs?, outputs?}}, each one of "
+                f"{', '.join(layout.SIDES)}, got {sides!r}"
+            )
+        document.set_sides({str(node): cast(layout.Sides, dict(entry)) for node, entry in sides.items() if entry})
+        return {"sides": document.sides, "dirty": document.dirty}
 
     # -- templates ---------------------------------------------------------------------------
 
@@ -2649,6 +2676,10 @@ def editor_blueprint(
     @blueprint.put("/api/graphs/<name>/groups")
     def set_groups(name: str) -> Response:
         return jsonify(_studio().set_groups(name, _field(_body(), "groups")))
+
+    @blueprint.put("/api/graphs/<name>/sides")
+    def set_sides(name: str) -> Response:
+        return jsonify(_studio().set_sides(name, _field(_body(), "sides")))
 
     @blueprint.get("/api/templates")
     def templates() -> Response:

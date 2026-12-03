@@ -5,7 +5,7 @@
  *     empty canvas   Add Node ▸ (by kind, with search) · Add Group · Paste · Insert template ▸ · Insert steps file… ·
  *                    Arrange left to right / diagonally / top to bottom
  *     a node         Rename… · Delete · Copy · Group · Convert to subgraph · Save as template… · Run to here ·
- *                    Open in VS Code (at the node's line)
+ *                    Open in VS Code (at the node's line) · Inputs on ▸ · Outputs on ▸ (`sides.ts`)
  *                    (a node with a source slot — a Stream — also: Set source…, `slots.ts`;
  *                     a subgraph node also: Open · Move to its own file…; a subgraph's <in>/<out>: nothing)
  *     a group        Rename… · Colour ▸ · Ungroup · Convert group to subgraph
@@ -21,6 +21,7 @@ import { COLOR_NAMES, GROUP_COLORS } from "./groups";
 import { isBoundary, levelOfNode, shortName } from "./levels";
 import { separator, type Entry, type ItemEntry, type SubmenuEntry } from "./menu/entries";
 import type { ModelNode } from "./model";
+import { SIDES, type Connectors, type Side } from "./sides";
 
 export interface MenuContext {
   /** Spell shortcuts the Mac way. */
@@ -150,8 +151,35 @@ export interface NodeMenuContext extends MenuContext {
   extract: () => void;
   /** Show a subgraph's inside; absent when the server sent none for it (`model.inside`) — the item is then greyed. */
   openSubgraph?: () => void;
+  /** Which side the connectors of the node (and of the selection it is part of) are on, and putting them on one;
+   * `undefined` is *Automatic*, `"mixed"` a selection that differs. */
+  connectors?: { chosen: (which: Connectors) => Side | "mixed" | undefined; choose: (which: Connectors, side: Side | undefined) => void };
   /** The node's source slots (`slots.sourceSlots`): one Set <slot>… item each, opening the class picker and form. */
   slots?: { slot: string; filled: string | undefined; choose: () => void }[];
+}
+
+const SIDE_NAMES: Record<Side, string> = { left: "Left", right: "Right", top: "Top", bottom: "Bottom" };
+
+/** `Inputs on ▸` / `Outputs on ▸`: Automatic and the four sides of the card, the chosen one ticked. */
+function sideMenu(which: Connectors, connectors: NonNullable<NodeMenuContext["connectors"]>): SubmenuEntry {
+  const chosen = connectors.chosen(which);
+  const item = (side: Side | undefined): ItemEntry => ({
+    type: "item",
+    key: side ?? "auto",
+    label: side === undefined ? "Automatic" : SIDE_NAMES[side],
+    hint: side === undefined ? "where the drawing puts them: left and right, or top and bottom on a level drawn downwards" : undefined,
+    checked: chosen === side,
+    attrs: { "data-command": `${which}-side`, "data-side": side ?? "auto" },
+    onSelect: () => connectors.choose(which, side),
+  });
+  return {
+    type: "submenu",
+    key: `${which}-side`,
+    label: which === "inputs" ? "Inputs on" : "Outputs on",
+    hint: `the side of the card its ${which.slice(0, -1)} connectors sit on`,
+    attrs: { "data-submenu": `${which}-side` },
+    items: [item(undefined), separator(), ...SIDES.map(item)],
+  };
 }
 
 /** Right-click on a node. A subgraph's `<in>` / `<out>` is where the record enters or leaves it: nothing to run. */
@@ -188,6 +216,8 @@ export function nodeMenu(context: NodeMenuContext): Entry[] {
       onSelect: context.openInVsCode,
     },
   ];
+  if (context.connectors !== undefined)
+    entries.push(separator(), sideMenu("inputs", context.connectors), sideMenu("outputs", context.connectors));
   if (context.slots !== undefined && context.slots.length > 0) {
     entries.push(separator());
     for (const slot of context.slots)
