@@ -153,7 +153,9 @@ Invariants:
   as a box, members joined by `then` wires that are never saved — removing or drawing one is refused
   (`WIRE_IS_THE_ORDER`). Members are added and removed as op-list members are, and MOVED only through `POST
   …/steps/move` (`Document.move_member`, several together `move_members`); the canvas places everything in a box
-  itself, and the sidecar keeps only the outer holder's position. (`tests/test_sequences.py`,
+  itself, and the sidecar keeps only the outer holder's position. What the sidecar holds of a moved member (its box's
+  direction, connector sides, groups, a place) moves with it, and back on undo (`Document._reorder_members`,
+  `_Entry.orders`): a member's name is its place. (`tests/test_sequences.py`, `tests/test_box_directions.py`,
   `frontend/src/__tests__/sequences.test.ts`) arch: "A sequence is a box".
 - **Stream boxes** (`document.StreamBox`, `Model.streams`, derived — a Stream that spells an `ops` list, all written in
   place, and holds an op or a source in place; its holder is the runnable holding it with at most one sink beside it, else
@@ -387,7 +389,7 @@ arch: "A host mounts the editor through three methods"; pins `tests/test_host.py
   right or top to bottom".
 - **A node's connector sides live in the sidecar's `sides:` block** (user request 2026-12-03): `{node: {inputs?,
   outputs?}}`, one of `layout.SIDES`; a node without an entry follows the drawing (`sides.drawnSides`). Whatever
-  re-keys positions re-keys the sides (a rename, a list's member shifts and their undo). (`tests/test_connector_sides.py`,
+  re-keys positions re-keys the sides (a rename, a list's member shifts and reorders, and their undo). (`tests/test_connector_sides.py`,
   `tests/test_canvas.py::TestConnectorSides`, `frontend/src/__tests__/sides.test.ts`) arch: "A node's connectors can
   be put on any side".
 - A gesture reads the selection from React Flow AT the gesture (`App.selectedNow`): the selection listener arrives one

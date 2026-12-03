@@ -1,6 +1,6 @@
 """Which way a sequence's or a stream's box runs (user request 2026-12-03, "Build it now" to: right-click the box's
 title bar and choose left to right or top to bottom): the layout sidecar's ``directions:`` block — held until Save,
-never in the document, following a box's holder through a rename and a list's changes."""
+never in the document, following a box's holder through a rename and a list's changes, a reorder's included."""
 
 from pathlib import Path
 from typing import Any
@@ -105,6 +105,71 @@ class TestTheDocumentHoldsThem:
         document = Document.open(graph)
         document.set_directions(DIRECTIONS)
         assert Document.from_held(document.held()).directions == DIRECTIONS
+
+
+# a box inside a box, a step before and after it: every name below is a PLACE in the list
+NESTED = """\
+runnable: !class:recordstream.workflow.Sequence
+  steps:
+    - !class:recordstream.workflow.Sequence
+      steps:
+        - !class:recordstream.workflow.Require {}
+    - !class:recordstream.workflow.Require {}
+    - !class:recordstream.workflow.Require {}
+"""
+TURNED = {"runnable": "top-to-bottom", "runnable.steps[0]": "top-to-bottom"}
+CHOSEN: Any = {"runnable.steps[0].steps[0]": {"inputs": "top"}, "runnable.steps[2]": {"outputs": "bottom"}}
+
+
+class TestAReorderTakesWhatWasChosenWithTheStep:
+    """Measured before (2026-12-03): a turned inner box dragged from the first place to the second ran left to right
+    again — its direction stayed on ``runnable.steps[0]``, by then another step."""
+
+    @pytest.fixture
+    def document(self, tmp_path: Path) -> Document:
+        path = tmp_path / "nested.yaml"
+        path.write_text(NESTED)
+        document = Document.open(path)
+        document.set_directions(TURNED)
+        document.set_sides(CHOSEN)
+        document.set_groups([{"id": "g", "title": "t", "color": "blue", "nodes": ["runnable.steps[0]", "runnable"]}])
+        return document
+
+    def test_directions_sides_and_groups_follow_and_undo_and_redo_walk_them(self, document: Document) -> None:
+        assert document.move_member("runnable.steps[0]", 2) == "runnable.steps[2]"
+        moved = {"runnable": "top-to-bottom", "runnable.steps[2]": "top-to-bottom"}
+        sides = {"runnable.steps[2].steps[0]": {"inputs": "top"}, "runnable.steps[1]": {"outputs": "bottom"}}
+        assert document.directions == moved and document.sides == sides
+        assert document.groups[0]["nodes"] == ["runnable.steps[2]", "runnable"]
+        assert document.undo()
+        assert document.directions == TURNED and document.sides == CHOSEN
+        assert document.groups[0]["nodes"] == ["runnable.steps[0]", "runnable"]
+        assert document.redo()
+        assert document.directions == moved and document.sides == sides
+        document.save()
+        assert Document.open(document.path).directions == moved and Document.open(document.path).sides == sides
+
+    def test_several_moved_together_and_an_undo_after_save_as(self, document: Document, tmp_path: Path) -> None:
+        names = ["runnable.steps[0]", "runnable.steps[1]"]
+        assert document.move_members(names, 1) == ["runnable.steps[1]", "runnable.steps[2]"]
+        assert document.directions == {"runnable": "top-to-bottom", "runnable.steps[1]": "top-to-bottom"}
+        assert set(document.sides) == {"runnable.steps[1].steps[0]", "runnable.steps[0]"}
+        document.save_as(tmp_path / "copy.yaml")
+        assert document.undo()
+        assert document.directions == TURNED and document.sides == CHOSEN
+
+    def test_a_saved_place_moves_with_its_step_and_is_left_by_the_step_that_takes_the_name(
+        self, tmp_path: Path
+    ) -> None:
+        path = tmp_path / "nested.yaml"
+        path.write_text(NESTED)
+        layout.write_sidecar(path.with_suffix(".layout.yaml"), {"runnable.steps[0]": (900.0, 900.0)})
+        document = Document.open(path)
+        document.move_member("runnable.steps[0]", 1)
+        assert document.positions["runnable.steps[1]"] == (900.0, 900.0)
+        assert document.positions["runnable.steps[0]"] != (900.0, 900.0)
+        assert document.undo()
+        assert document.positions["runnable.steps[0]"] == (900.0, 900.0)
 
 
 class TestTheFirstLayout:

@@ -59,6 +59,9 @@ All notable changes to this project are documented here. The format follows
   `GET /api/graphs/<name>/map`, `POST /api/graphs/<name>/map`.
 
 ### Fixed
+- **What you chose for a step moves with it when you reorder.** A turned box dragged to another place inside its
+  box ran left to right again, and a step's connector sides and groups stayed with the place it left. They now
+  move with the step, and undo moves them back.
 - **A steps file saved in another editor is read again.** A graph holding nothing unsaved is re-read when an included
   file it had not edited changed on disk — as it already was for the graph's own file.
 - **A plain value read from a list, a map or a chain of keys is no problem.** `sets: [!ref:folder]`,

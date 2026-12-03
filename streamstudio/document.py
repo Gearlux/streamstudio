@@ -3385,6 +3385,10 @@ def follow_includes(
 #: shift the members ``first + shift … first - 1`` are gone first (:meth:`Document._shift_members`).
 _MemberShift = Tuple[str, int, int]
 
+#: A reorder of one list's members: ``(owner, order)`` — the member now ``owner[i]`` was ``owner[order[i]]``, and every
+#: name under it moved with it (:meth:`Document._reorder_members`).
+_MemberOrder = Tuple[str, Tuple[int, ...]]
+
 
 class _Dropped(NamedTuple):
     """What ONE shift of a list's member names dropped: the places (``positions``), group memberships (``groups``:
@@ -3454,12 +3458,14 @@ class _Entry(NamedTuple):
     members — a removal of several members as ONE edit makes one shift per member), and — per shift — what to put
     back after the step that walks it again: on the undo stack what the edit's shifts dropped (a removed member's
     place and groups, measured before: an undo brought the member back out of its group), on the redo stack what the
-    undo's shifts dropped (an added member's place and groups, which a redo then restores)."""
+    undo's shifts dropped (an added member's place and groups, which a redo then restores) — and the reorders of a
+    list's members it made (``orders``, :data:`_MemberOrder`)."""
 
     texts: _Texts
     renames: Tuple[Tuple[str, str], ...]
     members: Tuple[_MemberShift, ...] = ()
     dropped: Tuple[_Dropped, ...] = ()
+    orders: Tuple[_MemberOrder, ...] = ()
 
 
 class Document:
@@ -3529,6 +3535,7 @@ class Document:
         self._joining = False
         self._joined_shifts: List[_MemberShift] = []
         self._joined_dropped: List[_Dropped] = []
+        self._joined_orders: List[_MemberOrder] = []
         self._joined_renames: List[Tuple[str, str]] = []
         # The member shifts the last undo or redo applied, in order (:attr:`stepped_shifts`).
         self._stepped: Tuple[_MemberShift, ...] = ()
@@ -4904,13 +4911,16 @@ class Document:
     def undo(self) -> bool:
         """Step back one edit; ``False`` when there is none. Undoing a rename renames the node's
         position and its group memberships back; undoing a removal of list members puts each member back at its
-        place and into the groups it was in (:class:`_Dropped`)."""
+        place and into the groups it was in (:class:`_Dropped`); undoing a reorder moves what the sidecar holds of
+        the members back with them."""
         self._stepped = ()
         if not self._history:
             return False
         entry = self._history.pop()
         texts = dict(self._texts)
         self._texts = dict(entry.texts)
+        for owner, order in reversed(entry.orders):
+            self._reorder_members(owner, sorted(range(len(order)), key=order.__getitem__))  # the way back
         for old, new in reversed(entry.renames):
             self._rekey(new, old)
         applied: List[_MemberShift] = []
@@ -4922,7 +4932,7 @@ class Document:
             if index < len(entry.dropped):
                 self._restore_dropped(entry.dropped[index])
             applied.append(inverse)
-        self._redo.append(_Entry(texts, entry.renames, entry.members, tuple(undone)))
+        self._redo.append(_Entry(texts, entry.renames, entry.members, tuple(undone), entry.orders))
         self._stepped = tuple(applied)
         return True
 
@@ -4942,7 +4952,9 @@ class Document:
             redone.append(self._shift_members(*shift))
             if index < len(entry.dropped):
                 self._restore_dropped(entry.dropped[index])
-        self._history.append(_Entry(texts, entry.renames, entry.members, tuple(redone)))
+        for owner, order in entry.orders:
+            self._reorder_members(owner, order)
+        self._history.append(_Entry(texts, entry.renames, entry.members, tuple(redone), entry.orders))
         self._stepped = tuple(entry.members)
         return True
 
@@ -5090,8 +5102,8 @@ class Document:
         kept = {k: t for k, t in self._saved.items() if k not in (old_main, old_settings)}
         carried = {new_settings: held[new_settings]} if new_settings in held else {}
         self._saved = {**kept, **others, **carried, new_main: held[new_main]}
-        self._history = [_Entry(moved(entry.texts), entry.renames, entry.members) for entry in self._history]
-        self._redo = [_Entry(moved(entry.texts), entry.renames, entry.members) for entry in self._redo]
+        self._history = [_Entry(moved(e.texts), e.renames, e.members, orders=e.orders) for e in self._history]
+        self._redo = [_Entry(moved(e.texts), e.renames, e.members, orders=e.orders) for e in self._redo]
         self.path = target
         self._cache = None
         self._layout_dirty = False
@@ -5760,8 +5772,8 @@ class Document:
         side by side, the first of them is at place ``index`` of the list they make — the members left between them
         close up. Each member's lines move with the comment lines written above it (:meth:`_member_start`), every
         other line stays byte for byte. ONE edit; answers their new names, in list order. A member is named by its
-        position, so the others take new names with them; nothing in the sidecar follows (a sequence's members are
-        placed by the canvas, in list order).
+        position, so the others take new names with them — and what the sidecar holds of each (a box's direction,
+        connector sides, a place, its groups) moves with it (:meth:`_reorder_members`), an undo moving it back.
 
         Refused, unwritten: a node that is no list member, members of two lists, a place the list has not, a list
         written on one line."""
@@ -5810,7 +5822,9 @@ class Document:
         moved_text = "".join(lines[: starts[0]] + [line for at in order for line in blocks[at]] + lines[stops[-1] :])
         node = derivation.model.node(names[0])
         what = repr(names[0]) if len(names) == 1 else f"{len(group)} members of {owner_path}"
-        self._commit({self.path.resolve(): moved_text}, f"move {what} to [{index}]", node.loc)
+        self._commit(
+            {self.path.resolve(): moved_text}, f"move {what} to [{index}]", node.loc, order=(owner_path, tuple(order))
+        )
         return moved
 
     def _remove_member(self, name: str) -> None:
@@ -6338,6 +6352,29 @@ class Document:
                 return None if first + shift <= index else name
             return f"{owner}[{index + shift}]{name[found.end():]}"
 
+        return self._rename_members(moved)
+
+    def _reorder_members(self, owner: str, order: Sequence[int]) -> None:
+        """Move what the sidecar holds of the members of the list ``owner`` with them after a reorder: the member now
+        ``owner[i]`` was ``owner[order[i]]``, with every name under it. A member's name IS its place, so without this
+        the step that took a name took its box's direction, connector sides, place and groups too (measured
+        2026-12-03: a turned box dragged to the second place ran left to right again)."""
+        member = re.compile(rf"^{re.escape(owner)}\[(\d+)\](?=$|[./\[])")
+        now = {was: at for at, was in enumerate(order)}
+
+        def moved(name: str) -> str:
+            found = member.match(name)
+            if found is None:
+                return name
+            index = int(found.group(1))
+            return f"{owner}[{now.get(index, index)}]{name[found.end():]}"
+
+        self._rename_members(moved)
+
+    def _rename_members(self, moved: Callable[[str], Optional[str]]) -> _Dropped:
+        """Pass every name the sidecar holds through ``moved`` — a new name, the same one, or ``None`` for a member
+        that is gone: its entries are dropped, and answered (:class:`_Dropped`). All names change at once. In memory,
+        written by :meth:`save`; the sidecar's positions are taken in under the held ones first, and are then whole."""
         layout = _layout()
         dropped = _Dropped({}, {}, {}, {})
         if not self._positions_whole and self.sidecar_path.exists():
@@ -6403,6 +6440,7 @@ class Document:
         *,
         rename: Optional[Tuple[str, str]] = None,
         members: Optional[_MemberShift] = None,
+        order: Optional[_MemberOrder] = None,
         allow: Collection[str] = (),
         verify: Optional[Callable[[_Derivation], None]] = None,
     ) -> None:
@@ -6444,13 +6482,17 @@ class Document:
         # the later members' names follow the edit (their places and groups) — and what the shift drops (a removed
         # member's) is kept with the edit, for the undo that brings the member back
         dropped = tuple(self._shift_members(*shift) for shift in shifts)
+        orders: Tuple[_MemberOrder, ...] = () if order is None else (order,)
+        for each in orders:
+            self._reorder_members(*each)
         renames: Tuple[Tuple[str, str], ...] = () if rename is None else (rename,)
         if self._joining:
             self._joined_shifts.extend(shifts)
             self._joined_dropped.extend(dropped)
+            self._joined_orders.extend(orders)
             self._joined_renames.extend(renames)
         else:
-            self._history.append(_Entry({**self._texts, **first_held}, renames, shifts, dropped))
+            self._history.append(_Entry({**self._texts, **first_held}, renames, shifts, dropped, orders))
             del self._history[: -self.history_depth]
             self._redo.clear()
         self._texts = candidate
@@ -6487,6 +6529,7 @@ class Document:
         self._joining = True
         self._joined_shifts = []
         self._joined_dropped = []
+        self._joined_orders = []
         self._joined_renames = []
         try:
             yield
@@ -6506,6 +6549,7 @@ class Document:
                 tuple(self._joined_renames),
                 tuple(self._joined_shifts),
                 tuple(self._joined_dropped),
+                tuple(self._joined_orders),
             )
         )
         del self._history[: -self.history_depth]

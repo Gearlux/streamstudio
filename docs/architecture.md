@@ -2323,7 +2323,11 @@ A sequence is an op list for every edit: `_op_member`/`_op_list` accept it, so `
 list writes a member in the list's own style, a removal takes the comment above with it, and later members shift. An
 op added to a sequence (and a runnable to an op list) is refused naming both (`_refuse_misfit`). `move_member` cuts a
 member's lines (comments above included) and writes them before the member at the target place (moving up) or after
-it (moving down): ONE edit, no shift map — every member keeps a place, only names change. The page draws each outer
+it (moving down): ONE edit, no shift map — every member keeps a place, only names change. A member's name is its place,
+so what the sidecar holds under it (a box's direction, connector sides, groups, a place) is re-keyed in the new order,
+all names at once (`_reorder_members`), and the history entry keeps the order (`_Entry.orders`) so undo and redo walk
+it. Measured before, 2026-12-03: a turned box dragged to the second place ran left to right again, its direction left
+on the step that took its name. The page draws each outer
 sequence as a React Flow parent node (`sequence`), the holder's card first and each member's column left to right,
 cards written in a member below it, a member holding a sequence a box in its column (`sequences.ts`); children are
 placed RELATIVE to their box from measured sizes (`refitSequences`), so the sidecar keeps only the outer holder's

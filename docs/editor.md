@@ -580,6 +580,8 @@ picture.
   as before (one card per item, wired into the holder's `steps[i]`).
 - **Several steps dragged at once** go side by side, in list order, where the middle of them lands. Steps of two
   different boxes (a box and the box inside it) dragged together move nothing — they snap back.
+- **What you chose for a step moves with it:** the direction of a box that is a step, a card's connector sides and its
+  groups — and `Ctrl+Z` moves them back.
 
 ### A box that runs top to bottom
 

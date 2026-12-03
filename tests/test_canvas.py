@@ -6883,6 +6883,20 @@ stream: !class:recordstream.core.stream.Stream
 """
 
 
+NESTED_TURNED_TEXT = """\
+runnable: !class:recordstream.workflow.Sequence
+  steps:
+    - !class:recordstream.workflow.Sequence
+      steps:
+        - !class:recordstream.workflow.Require
+          title: inner
+          condition: !class:recordstream.workflow.EnvSet {name: HOME}
+    - !class:recordstream.workflow.Require
+      title: other
+      condition: !class:recordstream.workflow.EnvSet {name: PATH}
+"""
+
+
 class TestBoxDirections:
     """User request 2026-12-03 ("Build it now"): right-click a box's title bar and choose left to right or top to
     bottom — the steps stacked, the order wires running down, the cards of a step beside it — kept in the sidecar."""
@@ -6991,6 +7005,33 @@ class TestBoxDirections:
         assert api_get(server, "api/graphs/turned")["directions"] == {}
         page.keyboard.press("ControlOrMeta+Shift+z")
         page.wait_for_selector('[data-sequence="runnable.steps"][data-direction="top-to-bottom"]')
+        assert opened.errors == []
+
+    def test_a_turned_box_dragged_to_another_place_in_its_box_stays_turned(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        """Measured before (2026-12-03): dragged below the other step it ran left to right again."""
+        (graph_dir / "turned.yaml").write_text(NESTED_TURNED_TEXT)
+        opened = open_graph("turned")
+        page = opened.page
+        self.turn(page, "runnable.steps", "top-to-bottom")
+        page.wait_for_selector('.app[data-saves="1"]')
+        self.turn(page, "runnable.steps[0].steps", "top-to-bottom")
+        page.wait_for_selector('.app[data-saves="2"]')
+        self.settled(page, "runnable.steps[1]", "after", "in")
+        inner = page.locator('[data-sequence="runnable.steps[0].steps"]').bounding_box()
+        other = page.locator(node_root("runnable.steps[1]")).bounding_box()
+        start = (inner["x"] + 60, inner["y"] + 12)  # its title bar
+        drag(page, start, (start[0], start[1] + other["y"] + other["height"] - inner["y"] + 40))
+        page.wait_for_selector('[data-sequence="runnable.steps[1].steps"][data-direction="top-to-bottom"]')
+        moved = {"runnable": "top-to-bottom", "runnable.steps[1]": "top-to-bottom"}
+        assert api_get(server, "api/graphs/turned")["directions"] == moved
+        page.keyboard.press("ControlOrMeta+z")
+        page.wait_for_selector('[data-sequence="runnable.steps[0].steps"][data-direction="top-to-bottom"]')
+        assert api_get(server, "api/graphs/turned")["directions"] == {
+            "runnable": "top-to-bottom",
+            "runnable.steps[0]": "top-to-bottom",
+        }
         assert opened.errors == []
 
     def test_a_streams_box_turns_too_its_records_running_down(
