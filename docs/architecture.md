@@ -2121,8 +2121,17 @@ cards on a graph of ten, and add, rename, delete and wiring rules for a card tha
 the field: one field would change another card's setting.
 
 **Consequences.** A reference to a key that is not there says `names no node and no top-level value`; a plain value
-named where a card is wired (a slot by name or by annotation, a list member) says `names the top-level value <key>,
-and a card is wired here`. A root's `delivered:` and a subgraph marker are read as before.
+named where a card is wired (a slot by name or by annotation) says `names the top-level value <key>, and a card is
+wired here`. A root's `delivered:` and a subgraph marker are read as before.
+
+**Update 2026-12-03.** The first version also called a plain value in a list member or a map entry of a parameter a
+problem, and knew only keys holding a value of their own. Measured: `recordstream run --dry_run` accepts four shipped
+graphs (`sets: [!ref:folder]`, `train_config: {lr: !ref:learning_rate}`, `checkpoint_path: !ref:checkpoint` in a map,
+`class_names: !ref:label_names` under `label_names: !ref:standards_names`) that the editor reported 1, 4, 1 and 4
+problems for with no scope ticked — confluid hands the value over wherever the reference stands. A plain value now
+fills a list member or map entry without a wire or problem (`read_as_value`: only where the socket is not one a class
+declares for a card), and a top-level key that is a reference to a plain value is that value (`chain_values`; a
+circle or a reference to a card is not). Pins: `tests/test_value_references.py::TestAReferenceInsideAListOrAMapOrAChain`.
 
 **What you may change.** The label's wording. What must hold: the parameter stays a field and is never drawn as a
 wire; the editor never replaces the reference by a literal. Pins: `tests/test_value_references.py`,

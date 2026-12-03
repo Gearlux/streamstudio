@@ -51,8 +51,12 @@ Invariants:
   2026-11-25): `_Builder.value_references` describes and builds the card with the value, and the parameter is a FIELD
   carrying `Param.ref` (the key) — never a socket, never a wire, never a card for the key. `set_param` of such a field
   is refused naming the key (the key may feed several parameters); the page shows `limit = 3` read-only
-  (`model.refLabel`). A root's and a subgraph marker's parameters, and a reference inside a list or a map, are not
-  read this way. A key that is not there stays a located problem. (`tests/test_value_references.py`,
+  (`model.refLabel`). A root's and a subgraph marker's parameters are not read this way. **Other places a plain
+  value is a value, never a problem** (measured 2026-12-03 on four shipped graphs `recordstream run` accepts): a
+  reference inside a list or a map (`sets: [!ref:folder]`, `train_config: {lr: !ref:learning_rate}` —
+  `_Builder.read_as_value`: no wire, the parameter as before) and a top-level key that is itself a `!ref:` to a plain
+  value (`label_names: !ref:standards_names`, `_Builder.chain_values`); a slot a class declares for a card still says
+  `a card is wired here`. A key that is not there stays a located problem. (`tests/test_value_references.py`,
   `tests/test_canvas.py::TestAValueReadFromATopLevelKey`, `frontend/src/__tests__/model.test.ts`) arch: "A
   reference to a top-level plain value is that value".
 - Parameter help comes from the class's docstring `Args:`, choices from a `Literal`, bounds from an `Interval` mark —

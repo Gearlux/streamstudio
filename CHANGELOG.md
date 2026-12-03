@@ -21,6 +21,12 @@ All notable changes to this project are documented here. The format follows
   name and a value as the graph spells it, added, changed and removed as one edit. New routes:
   `GET /api/graphs/<name>/map`, `POST /api/graphs/<name>/map`.
 
+### Fixed
+- **A plain value read from a list, a map or a chain of keys is no problem.** `sets: [!ref:folder]`,
+  `lr: !ref:learning_rate` inside a settings map, and `class_names: !ref:label_names` where `label_names:` is itself a
+  `!ref:` to a list were reported as "names the top-level value … and a card is wired here" (or "names no node") on
+  graphs that run; they are values, as they are in a run.
+
 ## [0.1.0a2] — 2026-11-27
 
 ### Added
