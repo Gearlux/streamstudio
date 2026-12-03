@@ -567,7 +567,7 @@ export function Canvas({
   return (
     <div
       ref={wrapper}
-      className={`canvas${origin ? " with-origin" : ""}`}
+      className="canvas"
       data-graph={drawnFrom?.name ?? ""}
       data-level={level}
       data-view-level={viewLevel ?? undefined}
@@ -579,6 +579,9 @@ export function Canvas({
       onDragOver={onDragOver}
       onDrop={onDrop}
     >
+      {/* a row of its own above the drawing, however many lines it takes: never over a card */}
+      {origin}
+      <div className="canvas-stage">
       <DownContext.Provider value={down}>
       <SidesContext.Provider value={graph.sides ?? NO_SIDES}>
         <ReactFlow<CanvasNode, CanvasEdge>
@@ -653,7 +656,6 @@ export function Canvas({
         </ReactFlow>
       </SidesContext.Provider>
       </DownContext.Provider>
-      {origin}
       {level !== "" && (
         <nav className="crumbs" data-breadcrumb aria-label="the subgraph shown">
           {crumbs.map((crumb, index) => (
@@ -674,6 +676,7 @@ export function Canvas({
           <span className="crumb-hint">Esc goes up</span>
         </nav>
       )}
+      </div>
       <footer className="status" data-status>
         <span data-status-graph>{graph.name}</span>
         <span className="dim">{graph.kind}</span>

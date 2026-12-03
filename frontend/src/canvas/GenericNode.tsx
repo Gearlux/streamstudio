@@ -63,7 +63,7 @@ import {
   type ModelNode,
 } from "../model";
 import { editsAsMap } from "../maps";
-import { nodeBy, nodeMark, paramLock, setBy } from "../scopes";
+import { fullValue, nodeBy, nodeMark, paramLock, setBy } from "../scopes";
 import { SEQ_RUN_X } from "../sequences";
 import { drawnSides, edgePlace, onEdge, type Connectors, type Side } from "../sides";
 import { isSourceSlot } from "../slots";
@@ -253,6 +253,9 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
       {params.map((param, index) => {
         const set = setBy(scoped, node.name, param.name);
         const lock = paramLock(scoped, node.name, param.name);
+        // a card's row is too narrow for `key = value`: what the scope sets is shown as the value itself
+        const shown = set && param.ref ? { ...param, ref: "" } : param;
+        const full = fullValue(lock, shown);
         return (
           <div
             className={`row param${block && onEdge(sides.outputs) ? " on-edge" : ""}${set ? " scope-set" : ""}${set === "step" ? " step-set" : ""}`}
@@ -266,8 +269,7 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
             <fieldset className="scope-lock" disabled={lock !== ""}>
               <ParamWidget
                 key={graph} // another graph's node of the same name gets fresh widgets, never this graph's typed draft
-                // a card's row is too narrow for `key = value`: what the scope sets is shown as the value itself
-                param={set && param.ref ? { ...param, ref: "" } : param}
+                param={shown}
                 schema={{ ...param.schema, ...(schemas[param.name] ?? {}) }}
                 onCommit={(value) => setParam(node.name, param.name, value)}
                 values={values}
@@ -289,6 +291,11 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
                 </button>
               )}
             </fieldset>
+            {full && (
+              <span className="full-value" data-full-value={param.name}>
+                {full}
+              </span>
+            )}
             {block && <BlockOutput node={node} name={param.name} side={sideOf("outputs", param.name)} edge={placeOf("outputs", param.name, index)} />}
           </div>
         );

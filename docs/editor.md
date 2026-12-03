@@ -283,15 +283,17 @@ run all use it (Run all's tick boxes are the same choice).
 While a scope is ticked, the canvas and the settings tab show the graph **as it reads under it**: the values the scope
 sets, the cards it adds, replaces or leaves out, and the top-level keys it hands to same-named parameters (`quick: …
 max_files: 20` shows on the card that takes `max_files`). A value the scope sets is marked on its row and cannot be
-edited there — its tooltip says the value without the scope; a card the scope writes is dashed. A strip over the canvas
-counts the differences, names the cards left out and lists top-level values no card shows; **Check graph** checks the
-graph as drawn. Every other value is edited as usual, and that edit is the graph's own. Adding, removing, renaming and
+edited there — its tooltip says the value without the scope; a card the scope writes is dashed. A strip above the canvas
+counts the differences, names the cards left out and lists top-level values no card shows; it takes a row of its own,
+so it covers no card, and scrolls once it would take about a third of the canvas's height. A value that is read-only
+here and too long for its row, a path say, is shown whole above the row while the pointer is on it. **Check graph**
+checks the graph as drawn. Every other value is edited as usual, and that edit is the graph's own. Adding, removing, renaming and
 wiring cards wait for **scope: none**; a card only the scope draws can be moved, for as long as the page is open. The
 text tab shows the file, and a Save writes it, as without a scope.
 
 **A step that runs another config.** A workflow step that runs a config — a `RunConfig` card (`config:
 pkg://my-datasets/config/convert/dataset_a.yaml`) — has **open ▸** in its title; a double-click on the
-card does the same. It opens that config, and a strip over the canvas says where it came from and what the step hands
+card does the same. It opens that config, and a strip above the canvas says where it came from and what the step hands
 it: the scopes it passes on and its `settings`, read off the step under the scope the graph runs under (standardize at
 `quick` hands `--scope quick`). Run, Run all's plan and Start run of the config then run it as the workflow would: its
 settings laid over the config, under the scopes it passes on. The scope chooser starts there and changes the config

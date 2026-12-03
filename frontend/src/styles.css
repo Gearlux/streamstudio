@@ -111,6 +111,8 @@ button { font: inherit; }
 .job-ending.job-stopped { border-left-color: #ffb300; background: #2a2414; }
 .canvas { position: relative; display: flex; flex-direction: column; min-width: 0; }
 .canvas .react-flow { flex: 1; }
+/* the drawing and what floats on it (the breadcrumb): what is left under the strip of a scope or a step */
+.canvas-stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .empty-canvas { align-items: center; justify-content: center; }
 .empty-state { text-align: center; color: var(--dim); }
 .empty-state h2 { color: var(--text); font-size: 18px; margin: 0 0 6px; }
@@ -579,12 +581,11 @@ code.ro.by-name { color: #90caf9; }
 .scope-chooser .scope-option { display: flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; }
 .gnode .title .title-end { display: inline-flex; align-items: center; gap: 4px; }
 .gnode .title .config-open { padding: 0 6px; font-size: 10px; line-height: 14px; }
-.canvas .origin-strip { position: absolute; top: 8px; left: 10px; right: 10px; z-index: 6; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 4px 10px; background: #1b2733f0; border: 1px solid #4fc3f7; border-radius: 6px; font-size: 12px; box-shadow: var(--shadow); }
+.canvas .origin-strip { flex: none; max-height: 30%; overflow-y: auto; margin: 6px 10px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 4px 10px; background: #1b2733f0; border: 1px solid #4fc3f7; border-radius: 6px; font-size: 12px; box-shadow: var(--shadow); }
 .canvas .origin-strip .origin-back { background: transparent; color: #4fc3f7; border: 0; padding: 0; cursor: pointer; font: inherit; }
 .canvas .origin-strip .origin-back:hover { text-decoration: underline; }
-.canvas .origin-strip code { font-family: var(--mono); font-size: 11px; color: var(--text); }
+.canvas .origin-strip code { min-width: 0; overflow-wrap: anywhere; font-family: var(--mono); font-size: 11px; color: var(--text); }
 .canvas .origin-strip .origin-warn { color: #ffb74d; }
-.canvas.with-origin .crumbs { top: 44px; }
 .canvas .origin-strip .scope-line { display: contents; }
 .canvas .origin-strip .scope-line b { color: #4fc3f7; }
 /* the graph drawn under a scope: a value the scope sets is marked on its row, a card it writes is dashed; neither is
@@ -603,6 +604,14 @@ code.ro.by-name { color: #90caf9; }
 .gnode .row.scope-set.step-set label { color: #b39ddb; }
 .field.scope-set.step-set { box-shadow: inset 3px 0 0 #b39ddb; }
 .field.scope-set.step-set > span { color: #b39ddb; }
+/* a value a read-only row cuts off: in full while the row is hovered — never a taller row (`layout.card_height`), and
+   above it, so the row's own title (why it is read-only) stays readable under the pointer */
+.gnode .row > .full-value { display: none; position: absolute; bottom: 100%; left: 12px; z-index: 1; width: max-content; max-width: 460px; padding: 4px 8px; background: #111; color: #eee; border: 1px solid #4fc3f7; border-radius: 4px; box-shadow: var(--shadow); font-family: var(--mono); font-size: 11px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; }
+.gnode.step-set .row > .full-value, .gnode .row.step-set > .full-value { border-color: #b39ddb; }
+.gnode .row:hover > .full-value { display: block; }
+/* a row whose socket sits on the card's edge is not the box's anchor: under where the box would sit in the row */
+.gnode .row.on-edge > .full-value { bottom: auto; margin-top: 40px; }
+.react-flow__node:has(.row:hover > .full-value) { z-index: 1100 !important; }
 /* sequences: a runnable's list of runnables in one box (`sequences.ts`) — like a group's frame, but the canvas places
    what is in it; the `then` wires run between its members' title bars */
 .react-flow__node-sequence { padding: 0 !important; border: 0 !important; background: transparent !important; box-shadow: none !important; pointer-events: none !important; }

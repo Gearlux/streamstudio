@@ -22,7 +22,7 @@
  */
 import type { NodeChange, Passed, ScopedGraph } from "./api";
 import { allNodeNames } from "./levels";
-import type { Graph, Json, Positions } from "./model";
+import { byNameLabel, refLabel, type Graph, type Json, type Param, type Positions } from "./model";
 
 export type { Passed };
 
@@ -172,6 +172,19 @@ export function paramLock(marks: ScopeMarks | null, node: string, param: string)
   return found.step
     ? `${node}.${param} is set by the step ${marks.step}${without} — ${leaveStep}`
     : `${node}.${param} is set by the scope ${marks.label}${without} — ${leaveScope}`;
+}
+
+/** About what a card's row shows of a value: its box is one narrow line (96 px of 11 px text). */
+const ROW_SHOWS = 14;
+
+/**
+ * A value a read-only row cuts off, in full, for the box the row shows while it is hovered. `""` for a row that can be
+ * edited (typing in it scrolls it) and for a value the row shows whole. `param` is the one the row's widget draws.
+ */
+export function fullValue(lock: string, param: Param): string {
+  if (lock === "") return "";
+  const text = param.ref ? refLabel(param) : param.by_name ? byNameLabel(param) : asWords(param.value);
+  return text.length > ROW_SHOWS ? text : "";
 }
 
 const counted = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;

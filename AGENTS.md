@@ -459,6 +459,11 @@ arch: "A host mounts the editor through three methods"; pins `tests/test_host.py
   are read-only; structural gestures stay open without a scope while the settings write or leave out no card
   (`scopes.structureLocked`), and a new gesture that overwrites a value asks `valueRefused`. (`tests/test_scoped.py`,
   `tests/test_canvas.py::TestTheCanvasOfAConfigAStepOpened`, `frontend/src/__tests__/scopes.test.ts`)
+- **The strip above the drawing is a row of its own and covers no card** (`.canvas-stage` holds React Flow and the
+  breadcrumb under it). A read-only value its row cuts off is shown in a hover box (`scopes.fullValue`,
+  `.full-value`), so the card keeps its size and `layout.card_height` stands.
+  (`tests/test_canvas.py::TestTheCanvasOfAConfigAStepOpened`, `frontend/src/__tests__/scopes.test.ts`) arch: "The
+  strip takes a row of its own, and a cut-off value is shown on hover".
 - **A traced entry's picture is recordstream's** (`Tracer.picture`; user pick A 2026-11-25): `Studio.picture` names the
   node as the document does and answers the PNG (`GET /api/runs/<run>/picture`, in `TURN_FREE`, `no-store`); the
   editor never renders or imports numpy / Pillow for it. The page shows it in the run tab only (`RunPanel`'s

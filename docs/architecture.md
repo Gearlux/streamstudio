@@ -2520,3 +2520,23 @@ text reads inside a value (`"${ref:files}"`) by rewriting that text: the line is
 the removed card never survives it; a card dropped from a runnable's slot is written in that slot or nothing is
 written; an empty Stream of its own stays a card. Pins: `tests/test_removing_a_card.py`,
 `tests/test_stream_boxes.py::TestAStreamWrittenIntoItsRunnable`, `::TestARunnableReadingItsStreamByRef`.
+
+## The strip takes a row of its own, and a cut-off value is shown on hover (`.canvas-stage`, `scopes.fullValue`, 2026-12-03)
+
+**Context.** The strip of a scope or of a step lay over the canvas: with a step's settings in it (long paths) it wrapped
+to three lines and more and covered the cards under it. And a marked row showed about 15 characters of a path in its
+96 px box, which, being disabled, cannot be scrolled — the one value the person looks for after opening a step.
+
+**Decision.** The strip is a flex row of the canvas above `.canvas-stage` (React Flow and the breadcrumb), capped at
+30% of the canvas's height and scrolling beyond; a long setting wraps inside its chip. A read-only row whose value is
+longer than the row shows carries it in a box that appears on hover, above the row (the row's native title, saying why
+it is read-only, opens below the pointer). The hovered card is raised over its neighbours.
+
+**Rejected.** A taller row showing the whole value: `layout.card_height` is an upper bound the first layout stacks by.
+A wider card: columns are placed for the card's width, and the next one would be covered. The value in the row's title
+alone: a native tooltip waits, and mixes the value into the sentence about the lock. Moving the cards down by the
+strip's height under an overlaid strip: the strip's height changes with the page's width.
+
+**What you may change.** The cap, the length from which the box appears (`ROW_SHOWS`), its looks. Ticking the first
+scope now shifts the drawing down by the strip's height. Pins: `tests/test_canvas.py::TestTheCanvasOfAConfigAStepOpened`,
+`frontend/src/__tests__/scopes.test.ts`.

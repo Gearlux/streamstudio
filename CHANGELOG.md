@@ -50,9 +50,11 @@ All notable changes to this project are documented here. The format follows
   its own colour, with the settings tab, and is read-only there — over a ticked scope too, where the step's value wins
   as in a run. **without the step** in the strip draws and runs the file alone. `GET /api/graphs/<name>/scoped` takes
   `passed`.
+- **A read-only value its card cuts off is shown whole while the pointer is on its row** — a long path a scope or a
+  step sets, say.
 - **The canvas shows the graph under the ticked scope.** The values a scope sets are marked on their cards and in the
   settings tab (read-only there), the cards it adds or replaces are dashed, those it leaves out are named in a strip
-  over the canvas, with the top-level values no card shows; the other values are edited as usual, and cards and wires
+  above the canvas, which covers no card, with the top-level values no card shows; the other values are edited as usual, and cards and wires
   are changed with **scope: none**. New route: `GET /api/graphs/<name>/scoped`.
 - **A block of values at the top of the graph is a card.** A top-level mapping of plain values (`standardize: {only:
   [], workers: auto}`) is drawn as ONE card with a row per key: the key's field and, on the right, its output. Every

@@ -6645,6 +6645,54 @@ class TestTheCanvasOfAConfigAStepOpened:
     """A config opened from a step is drawn with the settings the step hands it (user request 2026-12-03): marked as
     the step's and read-only, over a ticked scope too, until ``without the step`` draws the file alone."""
 
+    LONG = "/data/collections/first/exports/in/a/folder/no/row/of/a/card/can/hold"
+
+    def _opened(self, open_graph: Callable[[str], Opened], graph_dir: Path) -> Opened:
+        """The child opened from a step that hands it a long folder beside a short number."""
+        child = _under_a_scope_text().replace("  top: 1.0\n", "  top: 1.0\n  folder: /data\n")
+        (graph_dir / "child.yaml").write_text(child)
+        (graph_dir / "parent.yaml").write_text(_STEP_PARENT + f"        knobs.folder: {self.LONG}\n")
+        opened = open_graph("parent")
+        opened.page.locator('[data-open-config="runnable.steps[0]"]').click()
+        opened.page.locator("[data-scope-line][data-scope-step][data-scope-read]").wait_for()
+        return opened
+
+    def test_a_value_its_row_cuts_off_is_shown_whole_while_the_row_is_hovered(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path
+    ) -> None:
+        opened = self._opened(open_graph, graph_dir)
+        page = opened.page
+        row = page.locator(f'{node_root("knobs")} [data-scope-set="folder"]')
+        full = page.locator(f'{node_root("knobs")} [data-full-value="folder"]')
+        assert full.text_content() == self.LONG
+        assert not full.is_visible()
+        row.hover()
+        full.wait_for()
+        box, held = full.bounding_box(), row.bounding_box()
+        assert box is not None and held is not None
+        assert box["y"] + box["height"] <= held["y"] + 1  # above the row: its title stays readable under the pointer
+        assert full.evaluate("element => element.scrollWidth <= element.clientWidth")
+        # a value the row shows whole, and a value that can be typed in, have no box
+        assert page.locator(f'{node_root("knobs")} [data-full-value="stop"]').count() == 0
+        assert page.locator(f'{node_root("knobs")} [data-full-value="top"]').count() == 0
+        assert opened.errors == []
+
+    def test_the_strip_above_the_drawing_covers_none_of_it_however_many_lines_it_takes(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path
+    ) -> None:
+        opened = self._opened(open_graph, graph_dir)
+        page = opened.page
+        strip, drawing = page.locator(".origin-strip"), page.locator(".canvas .react-flow")
+        heights = []
+        for width in (2200, 1000):
+            page.set_viewport_size({"width": width, "height": 900})
+            above, below = strip.bounding_box(), drawing.bounding_box()
+            assert above is not None and below is not None
+            assert above["y"] + above["height"] <= below["y"]
+            heights.append(above["height"])
+        assert heights[1] > heights[0]  # the narrow page wraps it to more lines
+        assert opened.errors == []
+
     def test_the_cards_show_what_the_step_sets_until_the_step_is_left(
         self, open_graph: Callable[[str], Opened], graph_dir: Path
     ) -> None:

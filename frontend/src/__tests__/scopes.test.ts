@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { ScopedGraph } from "../api";
 import { EMPTY_MODEL } from "../levels";
-import type { Graph, ModelNode } from "../model";
+import type { Graph, ModelNode, Param } from "../model";
 import {
   chainFor,
   escapeGoesTo,
+  fullValue,
   changeSummary,
   drawnGraph,
   marksOf,
@@ -219,5 +220,33 @@ describe("Escape", () => {
     expect(escapeGoesTo("prep", true)).toBe("level");
     expect(escapeGoesTo("", true)).toBe("origin");
     expect(escapeGoesTo("", false)).toBe("nowhere");
+  });
+});
+
+describe("a value a read-only row cuts off", () => {
+  const param = (over: Partial<Param>): Param => ({
+    name: "root",
+    type: "string",
+    value: "",
+    default: "",
+    doc: "",
+    schema: {},
+    spelled: true,
+    required: false,
+    ...over,
+  });
+  const long = "/data/collections/first/2026/exports";
+
+  it("is shown in full: a text as it is, anything else as JSON, a value read from a key with its key", () => {
+    expect(fullValue("locked", param({ value: long }))).toBe(long);
+    expect(fullValue("locked", param({ value: ["*.partial", "*.backup"] }))).toBe('["*.partial","*.backup"]');
+    expect(fullValue("locked", param({ value: long, ref: "folder" }))).toBe(`folder = ${long}`);
+    expect(fullValue("locked", param({ value: long, by_name: "root" }))).toBe(long);
+  });
+
+  it("has no box where the row shows it whole, or can be edited", () => {
+    expect(fullValue("locked", param({ value: "*.wav" }))).toBe("");
+    expect(fullValue("locked", param({ value: 12 }))).toBe("");
+    expect(fullValue("", param({ value: long }))).toBe("");
   });
 });
