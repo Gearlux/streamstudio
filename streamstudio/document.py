@@ -175,11 +175,14 @@ NodeKind = Literal[
 #: (:func:`_interpolation_wires`) — the text tab changes it, never a wire edit.
 #: ``then`` joins two consecutive runnables of a SEQUENCE (:class:`RunnableList`): the one on the left runs first —
 #: the list's order, drawn as a chain like a Stream's ``record`` wires (:meth:`_Builder.then_chain`).
+#: ``named`` is a top-level card that confluid HANDS a same-named parameter no line of its taker spells
+#: (``sets: [!class:…]`` beside a ``FileSelection`` reaches its ``sets``) — read from confluid's settled reading, never
+#: written (:func:`_handed_by_name`).
 #: ``feed`` carries a STREAM's records where no op wire does (:class:`StreamBox`): from its source into its first op, and
 #: from its last op into the sink the runnable holding it writes to — the stream's own shape, derived, never saved
 #: (:meth:`_Builder.feed_chain`).
 WireKind = Literal[
-    "record", "entry", "gate", "bind", "ref", "delivered", "list", "host", "text", "then", "feed"
+    "record", "entry", "gate", "bind", "ref", "delivered", "list", "host", "text", "then", "named", "feed"
 ]
 
 RECORD: SocketType = "Record"
@@ -308,6 +311,13 @@ class Param:
         required: A parameter with no default, or declared ``Mandatory``.
         ref: The top-level key the document reads the value from (``stop: !ref:limit`` → ``limit``, ``value`` that
             key's plain value); blank for a value spelled in place. Such a field is never set from the form.
+        by_name: The top-level key confluid hands this parameter BY ITS NAME when its card spells nothing for it
+            (``pattern: [...]`` beside a ``FileSelection`` reaches its ``pattern``; :func:`_handed_by_name`) —
+            ``value`` is then that key's plain value. Blank otherwise. Such a field is never set from the form either.
+        by_name_cards: When the key holds cards rather than a plain value (``sets: [!class:…]``), the cards it hands
+            over, each drawn as a ``named`` wire into this parameter; ``value`` stays the default.
+        by_name_spelled: When the key reads other keys (``sets: [!ref:folder]``, a scope's spelling), the key as the
+            text spells it, ``[!ref:folder]``; ``value`` is what those keys hold. Blank otherwise.
     """
 
     name: str
@@ -319,6 +329,9 @@ class Param:
     spelled: bool = False
     required: bool = False
     ref: str = ""
+    by_name: str = ""
+    by_name_cards: Tuple[str, ...] = ()
+    by_name_spelled: str = ""
 
 
 @dataclass
@@ -2498,6 +2511,8 @@ def derive(
     if settings is not None:
         _apply_settings(derivation.model, path, texts, settings)
     if not derivation.model.problems:
+        _handed_by_name(derivation.model, doc, entry, loaded, scopes, path, texts)
+    if not derivation.model.problems:
         # The document stage keeps the markers, so it can derive a document that does not BUILD — a
         # top-level key handed to a same-named constructor parameter, measured 2026-09-28 on a contract
         # placed before a flow whose ``outputs:`` line the contract then received. Only when deriving
@@ -2742,6 +2757,153 @@ def _interpolation_wires(model: Model, path: Path, texts: Mapping[Path, str]) ->
                         drawn.add(ends)
 
 
+def _markers_of(value: Any) -> Iterator[Target]:  # any settled document value
+    """Every marker in ``value``, at any depth: inside lists, mappings and other markers' parameters."""
+    if isinstance(value, Target):
+        yield value
+        for item in value.kwargs.values():
+            yield from _markers_of(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _markers_of(item)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _markers_of(item)
+
+
+def _reads_a_key(value: Any) -> bool:  # a document-stage value of any shape
+    """Whether ``value`` reads another key (``!ref:folder``) anywhere inside it — and holds no card."""
+    if isinstance(value, Reference):
+        return True
+    if isinstance(value, Target):
+        return False
+    if isinstance(value, (list, tuple)):
+        return any(_reads_a_key(item) for item in value)
+    if isinstance(value, dict):
+        return any(_reads_a_key(item) for item in value.values())
+    return False
+
+
+def _reference_spelling(value: Any) -> str:  # a document-stage value of any shape
+    """``value`` as the text spells it, each reference as ``!ref:<key>``: ``[!ref:folder]``, ``{lr: !ref:rate}``."""
+    if isinstance(value, Reference):
+        return f"!ref:{value.target}"
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_reference_spelling(item) for item in value) + "]"
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{key}: {_reference_spelling(item)}" for key, item in value.items()) + "}"
+    return json.dumps(value, default=repr)
+
+
+def _handed_cards(value: Any, key: Any) -> Optional[List[Target]]:  # a parameter's and a top-level key's settled value
+    """The cards ``value`` is made of when it IS the top-level key's — the same marker, or a list of the same markers,
+    as confluid hands them over (measured: the list is a copy, its members the key's own objects). ``None`` when it
+    holds no card or other ones."""
+    if isinstance(value, Target):
+        return [value] if value is key else None
+    if isinstance(value, (list, tuple)) and isinstance(key, (list, tuple)) and value and len(value) == len(key):
+        if all(isinstance(item, Target) and item is own for item, own in zip(value, key)):
+            return list(value)
+    return None
+
+
+def _handed_by_name(
+    model: Model,
+    document: Any,
+    entry: Path,
+    texts: Mapping[Path, str],
+    scopes: Optional[List[str]],
+    path: Path,
+    graph_texts: Mapping[Path, str],
+) -> None:  # document: the loaded document, a mapping or a root marker
+    """Show what confluid hands a parameter BY ITS NAME: a top-level key reaches every same-named parameter its card
+    spells nothing for (``pattern: [...]``, ``sets: [!class:…]`` beside a ``FileSelection``), which
+    the document stage the model is derived at does not show — measured 2026-12-03, a file selection's card read
+    ``pattern = **/*`` and an unwired ``sets`` while a run read the config's globs and its dataset.
+
+    Read from confluid's own ``settled`` reading of the same texts and scopes, never a rule of the editor's: a parameter
+    no line of its card spells that the settled reading fills with the top-level key's value is marked
+    :attr:`Param.by_name` — a plain value laid on the card, a card handed over drawn as a ``named`` wire from it. A
+    value that equals the key's but came another way (a parent's block, a setting) is not the key's: a setting is
+    spelled by then (:func:`_apply_settings`), and a card must be the key's very object. A field the graph's ``app:``
+    block names stays a setting the form sets (:meth:`Document.set_param` writes it to the settings file), so it is
+    left as it is. A document that does not settle shows nothing more; its problems say why."""
+    if not isinstance(document, dict):
+        return
+    keys = {str(key) for key in document if str(key) not in _TOP_LEVEL_NOT_NODES}
+    if not keys:
+        return
+    try:
+        settled, _included = _load_document(entry, texts, scopes=scopes, settled=True)
+    except Exception:  # noqa: BLE001 — a document that does not settle hands nothing over; its problems say why
+        return
+    if not isinstance(settled, dict):
+        return
+    at: Dict[str, Node] = {}
+    for level in model.levels():
+        for node in level.nodes:
+            if node.loc and node.kind not in ("alias", "host", "boundary"):
+                at.setdefault(node.loc, node)
+    declared: Optional[Declared] = None
+    if "app" in document:
+        key_path = path.resolve()
+        try:
+            graph_text = graph_texts[key_path] if key_path in graph_texts else key_path.read_text(encoding="utf-8")
+            declared = settings_declared(graph_text, path, model)
+        except (OSError, UnicodeDecodeError, ValueError):
+            declared = None
+    drawn = _wire_ends(model)
+    # the slots the text already wires (``source: !ref:x``, a marker written in place): the card's own, never the key's
+    wired = {(wire.target, wire.target_socket.split("[")[0]) for level in model.levels() for wire in level.wires}
+    seen: Set[int] = set()
+    for marker in (found for value in settled.values() for found in _markers_of(value)):
+        if id(marker) in seen:
+            continue
+        seen.add(id(marker))
+        taker = at.get(format_yaml_loc(marker))
+        if taker is None:
+            continue
+        holder = model.holder(taker.name) or model
+        for param, value in marker.kwargs.items():
+            param = str(param)
+            known = taker.params.get(param)
+            # a named SLOT (``ConcatSource.sources``) is an input socket, ``sources[0]`` for a list, and no field
+            slot = taker.input(param) or taker.input(f"{param}[0]")
+            if param not in keys or param not in settled or (known is None and slot is None):
+                continue
+            if (known is not None and (known.spelled or known.ref)) or (taker.name, param) in wired:
+                continue
+            if declared is not None and declared.field(taker.name, param) is not None:
+                continue
+            key = settled[param]
+            cards = _handed_cards(value, key)
+            if cards is not None:
+                sources = [at[loc] for loc in map(format_yaml_loc, cards) if loc in at]
+                # a wire joins two cards of one level: a top-level card reaching inside a subgraph is not drawn
+                if len(sources) != len(cards) or any(model.holder(source.name) is not holder for source in sources):
+                    continue
+                listed = known is None and slot is not None and slot.name != param
+                accepted = (slot.type,) if slot is not None else _schema_types(cast(Param, known).schema)
+                for index, source in enumerate(sources):
+                    output = _Builder.choose_output(source, accepted)
+                    if output is None:
+                        continue
+                    socket = f"{param}[{index}]" if listed else param
+                    if taker.input(socket) is None and socket not in taker.params:
+                        taker.inputs.append(Socket(socket, output.type))
+                    ends = (source.name, output.name, taker.name, socket)
+                    if ends not in drawn:
+                        holder.wires.append(Wire(*ends, "named", output.type))
+                        drawn.add(ends)
+                if known is not None:
+                    taker.params[param] = replace(
+                        known, by_name=param, by_name_cards=tuple(source.name for source in sources)
+                    )
+            elif known is not None and not _holds_fluid(value) and _spelled_value(value) == _spelled_value(key):
+                spelled = _reference_spelling(document.get(param)) if _reads_a_key(document.get(param)) else ""
+                taker.params[param] = replace(known, value=value, by_name=param, by_name_spelled=spelled)
+
+
 def check(derivation: _Derivation, path: Path) -> List[Problem]:
     """Every problem of a derived document: what deriving found, the dangling required inputs, the
     contract's declaration, and recordstream's own chain check — never raises."""
@@ -2918,6 +3080,14 @@ WIRE_ENTRY_ONLY = "Only a record entry — like a source's image — can be wire
 #: A ``host`` wire is where the host puts what it hands in (``_Builder.host_wires``): no text spells it, so no edit
 #: takes it out.
 WIRE_FROM_THE_HOST = "The host fills this when it runs the graph — it isn't a wire you can remove."
+#: A ``named`` wire is confluid handing a top-level key to a same-named parameter (:func:`_handed_by_name`): the key's
+#: NAME is the wire, so no edit of a card takes it out.
+WIRE_BY_NAME = (
+    "The top-level key {key} reaches this parameter by its name — rename or remove {key} in the text tab to undo it."
+)
+#: A field confluid fills by its name from a top-level key: the key may feed several cards, and a value spelled on one
+#: card would leave it — and every scope that sets the key — behind.
+BY_NAME_FIELD = "{at} is handed the top-level key {key} by its name — change {key} in the text tab"
 #: The host card (``<host>``) is drawn, never written: it cannot be renamed or removed.
 HOST_NOT_A_NODE = "{name} is the host's side of the graph, not a node of the document"
 
@@ -3723,6 +3893,8 @@ class Document:
         unreachable = settings.unaddressable.get((node, param))
         if unreachable is not None:
             raise ValueError(f"{node}.{param} cannot be set: {unreachable}")
+        if found.params[param].by_name:
+            raise ValueError(BY_NAME_FIELD.format(at=f"{node}.{param}", key=found.params[param].by_name))
         if not found.loc:
             raise ValueError(f"{node} has no location in the document — nothing to patch")
         file, line, col = _split_loc(found.loc)
@@ -3738,6 +3910,8 @@ class Document:
             raise ValueError(f"{node} has no parameter {param!r} (its parameters are: {list(found.params)})")
         if found.params[param].ref:
             raise ValueError(f"{node}.{param} is read from {found.params[param].ref} — change it there")
+        if found.params[param].by_name:
+            raise ValueError(BY_NAME_FIELD.format(at=f"{node}.{param}", key=found.params[param].by_name))
         if not found.loc:
             raise ValueError(f"{node} has no location in the document — nothing to patch")
         file, line, col = _split_loc(found.loc)
@@ -4069,6 +4243,8 @@ class Document:
             raise ValueError(f"{source}.{source_socket} → {target}.{target_socket} is not a wire of this graph")
         if wire.kind == "host":
             raise ValueError(WIRE_FROM_THE_HOST)
+        if wire.kind == "named":
+            raise ValueError(WIRE_BY_NAME.format(key=target_socket.split("[")[0]))
         if wire.kind == "text":
             self._unspell_interpolation(model, source, source_socket, target, target_socket)
             return None

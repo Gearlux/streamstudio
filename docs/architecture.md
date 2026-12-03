@@ -2368,6 +2368,47 @@ other line byte for byte; a stream that holds an op by `!ref:` is drawn as befor
 `frontend/src/__tests__/streamboxes.test.ts`,
 `tests/test_canvas.py::TestLoading::test_every_wire_of_the_model_is_an_edge_but_what_a_stream_box_holds`.
 
+## What a top-level key hands a parameter by its name is drawn (`_handed_by_name`, `Param.by_name`, the `named` wire, 2026-12-03)
+
+**Context.** confluid hands a top-level key to every same-named constructor parameter its card spells nothing for, a
+config's file-selection settings among them (`sets: [!class:…]`, `pattern: [...]`, `max_files_per_folder: 0` beside a
+`FileSelection` reached only by the comment "the selection's settings above reach it by their names"). The model is
+derived at confluid's `document` stage, before that hand-over, so the canvas drew none of it. Measured 2026-12-03 on a
+domain's dataset-standardization config: the selection card showed `pattern = **/*` (the class default) and an unwired
+`sets` while a run read four globs and a dataset; on a class-signal extraction config, 13 parameters of three cards
+showed defaults the run never read. The user read the top-level `sets` as unused. User request 2026-12-03: the editor
+draws the link, and still under a scope that sets it to something else. It also closes the backlog item of 2026-10-05
+(a card added beside a top-level key of one of its parameters' names receives it at load, drawn as no wire), whose
+options were refuse, draw, or document.
+
+**Decision.** After deriving (and after a settings file is applied), `derive` loads the same texts and scopes to
+confluid's `settled` stage and walks its markers (`_handed_by_name`), matching each to its card by location
+(`format_yaml_loc`). A parameter a card does not spell (not `spelled`, no `ref`, no wire the text draws into it) that the
+settled reading fills with the TOP-LEVEL key of its name is the key's: a plain value equal to the key's settled value
+is laid on the card with `Param.by_name = <key>`; a card is the key's only when it is the key's very marker (confluid
+hands over the same objects: measured, a list is a copy whose members are the key's markers), and each such card gets
+a `named` wire into the parameter (a field: one socket, `Param.by_name_cards` names them) or into a named slot's
+member sockets (`sources[0]`, `sources[1]`, as a `list` wire is drawn). A field the graph's `app:` block names is left a
+setting. The editor makes no rule of its own: what confluid does not hand over (measured: a single top-level card beside
+another card's slot of its name) draws nothing. `set_param` and the map editor refuse a by-name field
+(`BY_NAME_FIELD`), `remove_wires` a `named` wire (`WIRE_BY_NAME`): the key may reach several cards, and a value written
+on one card would leave it — and every scope setting the key — behind. Under a scope `Document.under` derives the
+scoped texts the same way, so the scope's value is handed over and `_deliver` marks it; a scope that replaces the key
+by a reference to another key (`sets: [!ref:folder]`) shows the value AND the key's spelling, `Param.by_name_spelled =
+"[!ref:folder]"` read from the document stage (`_reference_spelling`; the page shows `[!ref:folder] = [""]` — the value alone hid that `folder` is what to
+change), and the card it replaced is in `removed`. Cost measured on
+three domain configs: 4 to 17 ms more per derive (14 → 31 ms on the largest).
+
+**Rejected.** Writing `sets: !ref:sets` into the card for the person: the user's file stays as written, and a reference
+is the editor choosing a spelling. A card per by-name key wired to its readers: the key is already drawn (a card, or a
+value no card draws), and the wire or the value on the reader is what was missing. Allowing a by-name field to be
+typed in: confluid would take the card's value over the key's, silently cutting the card loose from the key and from
+every scope that sets it.
+
+**What you may change.** The wire's and the field's colour, the label (`← sets[0]`, the value) and the title. What must
+hold: the hand-over is read from confluid's settled reading, never inferred from names alone; the drawing writes
+nothing; a declared setting stays settable. Pins: `tests/test_by_name.py`, `frontend/src/__tests__/model.test.ts`.
+
 ## An empty `steps` list is a sequence with no member, by the parameter's name (`RUNNABLE_LISTS`, `_open_for_steps`, 2026-12-03)
 
 **Context.** The sequence box (record above) recognised a sequence only by its members: a list whose every item is a

@@ -5,6 +5,8 @@
 import { describe, expect, it } from "vitest";
 import {
   WIRE_KINDS,
+  byNameLabel,
+  byNameTitle,
   compatible,
   handleId,
   modelToFlow,
@@ -161,6 +163,45 @@ describe("a field read from a top-level key (`stop: !ref:limit`)", () => {
 
   it("says a key of a values card is changed on that card", () => {
     expect(refTitle(read([], "standardize.only"))).toBe("set by standardize.only — change only on the standardize card");
+  });
+});
+
+describe("a field a top-level key reaches by its name (`pattern: [...]` beside a file selection)", () => {
+  const handed = (value: unknown, cards: string[] = []) =>
+    ({
+      name: "pattern",
+      type: "object",
+      value,
+      default: "**/*",
+      doc: "",
+      schema: {},
+      spelled: false,
+      required: false,
+      by_name: "pattern",
+      by_name_cards: cards,
+    }) as never;
+
+  it("shows the value the run reads, or the cards wired in", () => {
+    expect(byNameLabel(handed(["*.txt", "*.csv"]))).toBe('["*.txt","*.csv"]');
+    expect(byNameLabel(handed("*.json"))).toBe("*.json");
+    expect(byNameLabel(handed(""))).toBe('""');
+    expect(byNameLabel(handed(null, ["sets[0]", "sets[1]"]))).toBe("← sets[0], sets[1]");
+  });
+
+  it("shows the keys it reads when the key is a reference (a scope's `sets: [!ref:folder]`)", () => {
+    const read = { ...(handed([""]) as object), name: "sets", by_name: "sets", by_name_spelled: "[!ref:folder]" } as never;
+    expect(byNameLabel(read)).toBe('[!ref:folder] = [""]');
+    expect(byNameTitle(read)).toBe("handed by name from the top-level key sets: [!ref:folder] — change it in the text tab");
+  });
+
+  it("says the key reaches it and where it is changed", () => {
+    expect(byNameTitle(handed([]))).toBe(
+      "handed by name from the top-level key pattern — change it in the text tab",
+    );
+  });
+
+  it("is a wire kind of its own, drawn with its own class", () => {
+    expect(WIRE_KINDS).toContain("named");
   });
 });
 

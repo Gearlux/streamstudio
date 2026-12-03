@@ -28,7 +28,7 @@ const isMap = (value: Json | undefined): boolean => typeof value === "object" &&
  * (`!ref:` — that is changed where it is set)?
  */
 export function editsAsMap(param: Param, schema: Record<string, unknown>): boolean {
-  if (param.ref) return false;
+  if (param.ref || param.by_name) return false;
   const value = param.value as Json | undefined;
   return (takesObject(schema) || isMap(value)) && (value === null || value === undefined || isMap(value));
 }

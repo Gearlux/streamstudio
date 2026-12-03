@@ -13,6 +13,12 @@ All notable changes to this project are documented here. The format follows
   of the runnable, nor the ops as inputs of the Stream. Drag an op to another place in the box to move it in `ops:`.
   The model lists the boxes (`streams`), and its wires carry a new kind, `feed` (source → first op, last op → sink),
   which is never saved: removing one is refused.
+- **What a top-level key hands a setting by its name is drawn.** A card at the top of the graph that reaches a
+  same-named setting its card leaves out (`sets: [...]` beside a file selection) is wired into it, dashed; a value that
+  does (`pattern: [...]`) is shown on the card in place of the class's default, under a ticked scope too. Both are
+  read-only there and changed at the key; removing such a wire is refused. A key that reads another one
+  (`sets: [!ref:folder]`, a scope's spelling) is shown with the value: `[!ref:folder] = [""]`. The model's parameters
+  carry `by_name`, `by_name_cards` and `by_name_spelled`, and its wires a new kind, `named`.
 - **A node's connectors can be put on any side of its card.** Right-click a node ▸ **Inputs on ▸** / **Outputs on ▸**:
   Left, Right, Top, Bottom or Automatic; on a selection, every selected node moves. Saved in the layout sidecar's new
   `sides:` block (an earlier streamstudio refuses a sidecar that has one). New route: `PUT /api/graphs/<name>/sides`;

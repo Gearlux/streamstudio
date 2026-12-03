@@ -27,7 +27,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { errorMessage, hfDatasets, hfFeatures, hfSplits, pluginLookup, type Listed } from "../api";
 import { useEditor } from "../context";
-import { refLabel, refTitle, type Json, type Param } from "../model";
+import { byNameLabel, byNameTitle, refLabel, refTitle, type Json, type Param } from "../model";
 import {
   browseStart,
   cachedLookup,
@@ -112,6 +112,14 @@ export function ParamWidget({ param, schema, onCommit, values = NO_VALUES, oneRo
     return (
       <code className="ro" data-param={param.name} data-ref={param.ref} title={refTitle(param)}>
         {refLabel(param)}
+      </code>
+    );
+  }
+  // a value confluid hands over from a top-level key of the same name: shown as the run reads it, changed at the key
+  if (param.by_name) {
+    return (
+      <code className="ro by-name" data-param={param.name} data-by-name={param.by_name} title={byNameTitle(param)}>
+        {byNameLabel(param)}
       </code>
     );
   }

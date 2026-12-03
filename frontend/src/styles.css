@@ -244,6 +244,8 @@ button { font: inherit; }
 .gnode .row input[type=number], .gnode .row input[type=text], .gnode .row select { width: 96px; background: #111; color: #eee; border: 1px solid #444; font-size: 11px; padding: 1px 4px; }
 .gnode .row input[type=checkbox] { margin: 0; }
 .gnode .row code.ro { opacity: .7; font-size: 11px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* a value a top-level key hands over by its name: the colour of its `named` wire */
+code.ro.by-name { color: #90caf9; }
 .gnode .note { padding: 3px 10px 5px; font-size: 10px; opacity: .55; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gnode .react-flow__handle.socket { width: 10px; height: 10px; border: 1px solid #111; }
 .gnode .react-flow__handle.socket-param { width: 7px; height: 7px; opacity: .55; }
@@ -263,6 +265,9 @@ button { font: inherit; }
 .react-flow__edge.wire-bind .react-flow__edge-path { stroke: #80cbc4; }
 /* where the host puts what it hands the graph: derived, never written — dashed (`document.host_wires`) */
 .react-flow__edge.wire-host .react-flow__edge-path { stroke: #b39ddb; stroke-dasharray: 6 4; }
+/* a top-level card confluid hands a same-named parameter: the key's name is the wire — dashed, never saved
+   (`document._handed_by_name`) */
+.react-flow__edge.wire-named .react-flow__edge-path { stroke: #90caf9; stroke-dasharray: 5 3; }
 .react-flow__edge.wire.selected .react-flow__edge-path { stroke: #ffffff; stroke-width: 2.6; }
 
 /* toasts */

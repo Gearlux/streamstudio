@@ -29,10 +29,12 @@ export type NodeKind = (typeof NODE_KINDS)[number];
  * `text` is a `${<card>.<key>}` written inside a value, from a values card — drawn dotted, changed in the text tab.
  * `then` joins two consecutive runnables of a sequence (`sequences.ts`): the left one runs first — never saved as a wire,
  * a member is MOVED to change the order.
+ * `named` is a top-level card confluid hands a same-named parameter its card spells nothing for (`sets: [!class:…]` beside
+ * a file selection reaches its `sets`) — drawn dashed, never saved: the key's NAME is the wire (`document._handed_by_name`).
  * `feed` carries a stream box's records where no op wire does (`sequences.ts`): from its source into its first op, and from
  * its last op into the sink — the stream's own shape, never saved (`document._Builder.feed_chain`).
  */
-export const WIRE_KINDS = ["record", "entry", "gate", "bind", "ref", "delivered", "list", "host", "text", "then", "feed"] as const;
+export const WIRE_KINDS = ["record", "entry", "gate", "bind", "ref", "delivered", "list", "host", "text", "then", "named", "feed"] as const;
 export type WireKind = (typeof WIRE_KINDS)[number];
 
 export const GRAPH_KINDS = ["flow", "graph", "contract"] as const;
@@ -73,7 +75,37 @@ export interface Param {
   required: boolean;
   /** The top-level key the document reads the value from (`stop: !ref:limit` → `limit`); blank or absent: none. */
   ref?: string;
+  /**
+   * The top-level key confluid hands this parameter by its NAME, its card spelling nothing for it (`pattern: [...]` beside
+   * a file selection); `value` is then that key's. Blank or absent: none.
+   */
+  by_name?: string;
+  /** When that key holds cards (`sets: [!class:…]`), the cards handed over — each a `named` wire into this parameter. */
+  by_name_cards?: string[];
+  /** When that key reads other keys (`sets: [!ref:folder]`), the key as the text spells it; `value` is what they hold. */
+  by_name_spelled?: string;
 }
+
+/** A value as one line: a text as it is (`""` when empty), anything else as JSON. */
+const valueLine = (value: Json): string =>
+  typeof value === "string" && value !== "" ? value : JSON.stringify(value ?? null);
+
+/**
+ * What a field handed a top-level key by its name shows: the value, the cards wired in (`← sets[0]`), or — when the key
+ * reads other keys — its spelling and what they hold (`[!ref:folder] = [""]`).
+ */
+export const byNameLabel = (param: Param): string =>
+  (param.by_name_cards ?? []).length > 0
+    ? `← ${(param.by_name_cards ?? []).join(", ")}`
+    : param.by_name_spelled
+      ? `${param.by_name_spelled} = ${valueLine(param.value)}`
+      : valueLine(param.value);
+
+/** Why such a field is not typed in, and where it is changed. */
+export const byNameTitle = (param: Param): string =>
+  `handed by name from the top-level key ${param.by_name ?? ""}${
+    param.by_name_spelled ? `: ${param.by_name_spelled}` : ""
+  } — change it in the text tab`;
 
 /** What a field read from a top-level key shows — the key and its value: `limit = 3`, `split_name = train`. */
 export const refLabel = (param: Param): string =>
