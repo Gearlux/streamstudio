@@ -34,7 +34,7 @@
  * (`runnable.steps[1].condition` → `runnable.steps[1]`), the node-name scheme of the document.
  */
 import type { Size, XY } from "./groups";
-import type { CanvasEdge, CanvasNode, GenericNode, Model, SequenceList, SequenceNode, StreamList } from "./model";
+import { parseHandle, type CanvasEdge, type CanvasNode, type GenericNode, type Model, type SequenceList, type SequenceNode, type StreamList } from "./model";
 
 /** Room around a box's columns, in canvas pixels. */
 export const SEQ_PAD = 24;
@@ -412,4 +412,23 @@ export function boxShape(edges: CanvasEdge[], view: Model): { edges: CanvasEdge[
     if (!(streamsOf.has(edge.target) && edge.targetHandle === "in:source")) hide(edge.target, edge.targetHandle);
   }
   return { edges: kept, hidden };
+}
+
+/**
+ * The wires drawn once the boxes are: each `list` wire of a SEQUENCE's member into its holder is left out (the box and
+ * its `then` wires show the order). A stream box's `list` wires stay for `boxShape`, which leaves them out AND hides the
+ * sockets only they use — measured 2026-12-03: a Stream that is its own box (no runnable holds it) kept its unwired
+ * `ops[0]` … inputs on its card, its list wires gone before `boxShape` saw them.
+ */
+export function unlisted(edges: CanvasEdge[], view: Model): CanvasEdge[] {
+  const lists = new Set(
+    sequencesOf(view)
+      .filter((list) => !isStream(list))
+      .map((list) => `${list.holder}\u0000${list.slot}`),
+  );
+  return edges.filter((edge) => {
+    if (edge.data?.kind !== "list") return true;
+    const socket = parseHandle(edge.targetHandle)?.socket ?? "";
+    return !lists.has(`${edge.target}\u0000${socket.replace(/\[\d+\]$/, "")}`);
+  });
 }

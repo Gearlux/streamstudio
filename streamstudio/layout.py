@@ -222,7 +222,10 @@ def _layers(model: GraphLike) -> Dict[str, int]:
     """
     spans = _box_spans(model)
     owner = _boxed(model, spans)
-    block = lambda name: owner.get(name, name)  # noqa: E731 - one name per drawn block
+
+    def block(name: str) -> str:  # one name per drawn block
+        return owner.get(name, name)
+
     order = list(dict.fromkeys(block(node.name) for node in model.nodes))
     known = set(order)
     feeds: Dict[str, List[str]] = {name: [] for name in order}
