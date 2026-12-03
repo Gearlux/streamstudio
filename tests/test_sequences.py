@@ -16,7 +16,12 @@ Now:
   added there is refused naming both; a member is removed like an op list's;
 * ``move_member`` moves a member's lines — the comments above it with them — to another place of its list, ONE edit,
   every other line byte for byte; ``POST …/steps/move`` answers the graph and the member's new name;
-* a ``then`` wire is the order: removing one, or drawing one, is refused saying how the order changes.
+* a ``then`` wire is the order: removing one, or drawing one, is refused saying how the order changes;
+* a ``steps`` list that is empty, holds nothing or is not written is a sequence with no member yet (the user's "how do
+  I draw an empty sequence? this does not seem to work", 2026-12-03): measured before, ``Sequence {}`` had a ``steps``
+  field of type ``object`` and no socket, and a runnable added with it selected became a new top-level card
+  (``require: !class:…Require {}``) beside it. Now the first runnable added is its ``steps[0]``, in a block list, a
+  holder written ``{…}`` on one line opened into a block mapping in the same edit.
 """
 
 import difflib
@@ -231,3 +236,65 @@ class TestTheMoveRoute:
     def test_an_index_that_is_no_whole_number_is_a_400(self, client: Any) -> None:
         answer = _post(client, "/api/graphs/flow/steps/move", {"node": "runnable.steps[2]", "index": "0"}, status=400)
         assert "index must be a whole number" in answer["error"]
+
+
+class TestAnEmptySequence:
+    @pytest.mark.parametrize(
+        "text",
+        [
+            f"runnable: !class:{SEQUENCE} {{}}\n",
+            f"runnable: !class:{SEQUENCE}\n  steps: []\n",
+            f"runnable: !class:{SEQUENCE}\n  steps:\n  title: t\n",
+            f"runnable: !class:{SEQUENCE}\n  title: t\n",
+        ],
+        ids=["braces", "steps: []", "steps: nothing", "no steps key"],
+    )
+    def test_it_is_a_sequence_with_no_member_and_no_steps_field(self, tmp_path: Path, text: str) -> None:
+        model = _doc(tmp_path, text).model
+        assert model.sequences == [RunnableList("runnable", "steps", ())]
+        assert "steps" not in model.node("runnable").params
+
+    def test_a_list_holding_a_reference_stays_no_sequence(self, tmp_path: Path) -> None:
+        assert _doc(tmp_path, REFERENCE_TEXT).model.sequences == []
+
+    def test_the_first_runnable_goes_into_its_steps_and_a_one_line_holder_opens_into_a_block(self, tmp_path: Path) -> None:
+        text = f"# top\nrunnable: !class:{SEQUENCE} {{title: t, only: [a]}}   # the workflow\nnext: 1\n"
+        document = _doc(tmp_path, text)
+        assert document.add_step("", None, REQUIRE, {}, into="runnable.steps") == "runnable.steps[0]"
+        assert document.add_step("", "runnable.steps[0]", REQUIRE, {"title": "second"}) == "runnable.steps[1]"
+        assert document.text == (
+            f"# top\nrunnable: !class:{SEQUENCE}   # the workflow\n  title: t\n  only: [a]\n  steps:\n"
+            f"    - !class:{REQUIRE} {{}}\n    - !class:{REQUIRE} {{title: second}}\nnext: 1\n"
+        )
+        sequence = document.model.sequence("runnable.steps")
+        assert sequence is not None and sequence.members == ("runnable.steps[0]", "runnable.steps[1]")
+        assert document.undo() and document.undo() and document.text == text
+
+    @pytest.mark.parametrize(
+        "text, written",
+        [
+            (f"runnable: !class:{SEQUENCE}\n  steps: []   # none yet\n", "  steps:   # none yet\n    - "),
+            (f"runnable: !class:{SEQUENCE}\n  steps:\n  title: t\n", "  steps:\n    - "),
+            (f"runnable: !class:{SEQUENCE}\n  title: t\n", "  steps:\n    - "),
+        ],
+        ids=["steps: []", "steps: nothing", "no steps key"],
+    )
+    def test_a_block_holder_gets_a_block_list(self, tmp_path: Path, text: str, written: str) -> None:
+        document = _doc(tmp_path, text)
+        assert document.add_step("", None, REQUIRE, {}, into="runnable.steps") == "runnable.steps[0]"
+        assert f"{written}!class:{REQUIRE} {{}}\n" in document.text
+        assert document.undo() and document.text == text
+
+    def test_an_empty_sequence_inside_a_step_takes_its_steps_under_that_step(self, tmp_path: Path) -> None:
+        text = f"runnable: !class:{SEQUENCE}\n  steps:\n    - !class:{SEQUENCE} {{name: inner}}   # inner\n"
+        document = _doc(tmp_path, text)
+        assert document.add_step("", None, REQUIRE, {}, into="runnable.steps[0].steps") == "runnable.steps[0].steps[0]"
+        assert document.text == (
+            f"runnable: !class:{SEQUENCE}\n  steps:\n    - !class:{SEQUENCE}   # inner\n      name: inner\n"
+            f"      steps:\n        - !class:{REQUIRE} {{}}\n"
+        )
+
+    def test_removing_the_last_step_leaves_an_empty_sequence(self, tmp_path: Path) -> None:
+        document = _doc(tmp_path, f"runnable: !class:{SEQUENCE}\n  steps:\n    - !class:{REQUIRE} {{}}\n")
+        document.remove_step("runnable.steps[0]")
+        assert document.model.sequences == [RunnableList("runnable", "steps", ())]

@@ -232,6 +232,12 @@ _NAMED_SLOTS: Dict[str, Tuple[SocketType, bool]] = {
 #: class to a graph whose level is such a list inserts a MEMBER, and a member can be removed (the user's answer "yes",
 #: 2026-09-29); a member is named by its position, ``stream.ops[1]``.
 OP_LISTS: Tuple[str, ...] = tuple(sorted(name for name, (kind, many) in _NAMED_SLOTS.items() if kind == OP and many))
+#: The RUNNABLE LISTS: a runnable's list parameter, by NAME, whose items are runnables run in list order — a
+#: ``Sequence``'s ``steps``. Its annotation is ``List[Any]`` (an item may be a deferred marker), so, as for the engine
+#: slots, the name is the only honest signal. It makes an EMPTY list, or one not written at all, a sequence with no
+#: member yet — a box the first runnable is added to — instead of an ``object`` field; a written list is a sequence
+#: only when every item is a runnable written in place (:meth:`_Builder.add_sequences`).
+RUNNABLE_LISTS: Tuple[str, ...] = ("steps",)
 #: A confluid category that names a node kind outright; anything else is classified by shape.
 _CATEGORY_KINDS: Dict[str, NodeKind] = {
     "op": "op",
@@ -1446,13 +1452,23 @@ class _Builder:
             self.streams.append((name, members))
             self.chain(members)
         if kind == "runnable":
-            self.add_sequences(node, kwargs)
+            self.add_sequences(node, kwargs, cls)
         return node
 
-    def add_sequences(self, node: Node, kwargs: Dict[str, Any]) -> None:
+    def add_sequences(self, node: Node, kwargs: Dict[str, Any], cls: type) -> None:
         """Each list parameter of the runnable ``node`` whose every item is a runnable written in place is a SEQUENCE
         (:class:`RunnableList`): recorded, and its members chained by ``then`` wires. A list holding anything else (a
-        ``!ref:``, a value, a ``None``) is drawn as it was — one input per item."""
+        ``!ref:``, a value, a ``None``) is drawn as it was — one input per item. A :data:`RUNNABLE_LISTS` parameter
+        annotated as a list that is empty or not written is a sequence with no member: no field, a box to add to."""
+        hints = _hints(cls)
+        for parameter in _signature(cls):
+            key = parameter.name
+            if key not in RUNNABLE_LISTS or kwargs.get(key) not in (None, [], ()):
+                continue
+            if get_origin(_unwrap(hints.get(key, parameter.annotation))) not in (list, List):
+                continue
+            node.params.pop(key, None)
+            self.model.sequences.append(RunnableList(node.name, key, ()))
         for key, value in kwargs.items():
             if not isinstance(value, (list, tuple)) or not value or not all(isinstance(item, Target) for item in value):
                 continue
@@ -5172,7 +5188,8 @@ class Document:
                 f"Pipeline ({lists})"
             )
         node = derivation.model.node(owner)
-        if not any(socket.name.startswith(f"{slot}[") for socket in node.inputs):
+        sequence = derivation.model.sequence(owner_path)
+        if sequence is None and not any(socket.name.startswith(f"{slot}[") for socket in node.inputs):
             raise ValueError(f"{owner} ({node.class_path or node.kind}) takes no {slot} list")
         if node.source_file and Path(node.source_file).resolve() != self.path.resolve():
             raise ValueError(f"{owner_path} comes from {node.source_file}; edit that list there")
@@ -5181,6 +5198,9 @@ class Document:
         _file, line, col = _split_loc(node.loc)
         text = YamlText(self.text)
         marker = text.node_at(line, col)
+        if create and sequence is not None and not sequence.members:
+            text = self._open_for_steps(text, marker, slot)
+            marker = text.node_at(line, col)
         found = text.pair(marker, slot) if isinstance(marker, yaml.MappingNode) else None
         if found is None and create:
             text = YamlText(text.set_kwarg(line, col, slot, []))
@@ -5201,6 +5221,41 @@ class Document:
                 "it as a block list (one '- ' item per line) to add to it or remove from it"
             )
         return text, marker, key, value
+
+    @staticmethod
+    def _open_for_steps(text: YamlText, marker: yaml.Node, slot: str) -> YamlText:
+        """The text made ready for the FIRST member of a sequence (:data:`RUNNABLE_LISTS`): a holder written on one line
+        in braces (``sequence: !class:…Sequence {title: t}``, as a card added from the sidebar is) becomes a block
+        mapping — each pair as written, one per line, then ``steps: []`` when it spells none — so its steps are a
+        block list, one runnable per line, not a line growing to the right; a ``steps:`` holding nothing becomes
+        ``steps: []``. Anything else is left as it is."""
+        if isinstance(marker, yaml.MappingNode) and marker.flow_style:
+            if marker.start_mark.line != marker.end_mark.line:
+                return text
+            brace = text.text.index("{", marker.start_mark.index)
+            if brace >= marker.end_mark.index:
+                return text
+            line_start = text.line_start(int(marker.start_mark.line))
+            first = text.text[line_start:]
+            content = len(first) - len(first.lstrip(" -"))  # a list item's keys line up under its value
+            indent = " " * (content if first.lstrip(" ").startswith("-") else content + 2)
+            pairs = [text.text[key.start_mark.index : value.end_mark.index] for key, value in marker.value]
+            if not any(key.value == slot for key, _value in marker.value):
+                pairs.append(f"{slot}: []")
+            rest = text.text[marker.end_mark.index :]
+            stop = rest.find("\n")
+            tail = (rest if stop < 0 else rest[:stop]).rstrip()  # a comment after the braces stays on the holder's line
+            head = text.text[:brace].rstrip(" ")
+            block = (tail if tail.strip() else "") + "".join(f"\n{indent}{pair}" for pair in pairs)
+            end = marker.end_mark.index + (len(rest) if stop < 0 else stop)
+            return YamlText(head + block + text.text[end:])
+        if isinstance(marker, yaml.MappingNode):
+            found = text.pair(marker, slot)
+            if found is not None:
+                key, value = found
+                if isinstance(value, yaml.ScalarNode) and value.tag == "tag:yaml.org,2002:null" and value.value == "":
+                    return YamlText(text.apply([text.replace_value_edit(key, value, "[]")]))
+        return text
 
     @staticmethod
     def _dash_line(text: YamlText, item: yaml.Node) -> int:

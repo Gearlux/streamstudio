@@ -562,9 +562,16 @@ picture.
   sequence — drag a runnable to another place in its box to change it.`
 - **Only runnables go in.** An op picked with a step selected is refused naming both (`runnable.steps is a sequence of
   runnables — PrintRecordOp is an op; pick a runnable, or select a node outside the sequence`).
+- **A `Sequence` with no steps yet is a box too** — `Sequence {}` (as one added from the Nodes sidebar is written),
+  `steps: []`, a `steps:` holding nothing, or no `steps` key: the box holds the `Sequence` card and a dashed place for
+  the first step (`no steps yet`). Select the `Sequence` card (or nothing, when it is the level's only list) and click a
+  runnable: it is written as `steps[0]` in a block list. A `Sequence` written on one line in braces opens into a block
+  in the same edit — `sequence: !class:…Sequence {title: t}` becomes `title: t` and `steps:` on lines of their own, the
+  new step under it — and one Ctrl+Z puts the line back as it was. Deleting the last step leaves `steps: []` and the
+  empty box.
 - **What is not a box:** a list holding a `!ref:` to a runnable defined elsewhere, or anything but runnables, is drawn
-  as before (one card per item, wired into the holder's `steps[i]`); so is a `Sequence` with no steps yet. Dragging
-  several cards at once moves them, but reorders nothing.
+  as before (one card per item, wired into the holder's `steps[i]`). Dragging several cards at once moves them, but
+  reorders nothing.
 
 ## A class that is not an op — a card of its own
 

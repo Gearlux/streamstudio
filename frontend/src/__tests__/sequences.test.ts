@@ -18,9 +18,10 @@
 import { describe, expect, it } from "vitest";
 import type { Size } from "../groups";
 import type { CanvasEdge, CanvasNode, GenericNode, Model, ModelNode, SequenceList, Socket, Wire } from "../model";
-import { insertTarget, opLists } from "../oplists";
+import { addedMember, insertTarget, opLists } from "../oplists";
 import {
   HOLDER_OFFSET,
+  SEQ_EMPTY,
   SEQ_GAP,
   SEQ_HEAD,
   SEQ_PAD,
@@ -274,5 +275,35 @@ describe("adding to a sequence", () => {
       { name: "runnable.steps", holder: "runnable", slot: "steps", members: view.sequences?.[0].members, items: 3 },
     ]);
     expect(insertTarget(view, "", "graph", "runnable.steps[1]")).toEqual({ kind: "after", node: "runnable.steps[1]" });
+  });
+});
+
+describe("a sequence with no step yet", () => {
+  /** `runnable: !class:…Sequence {}` — the server lists it with no member; the holder has no `steps[i]` input. */
+  function empty(): Model {
+    return {
+      nodes: [node("runnable", "Sequence"), node("other", "RunConfig")],
+      wires: [],
+      problems: [],
+      outputs: [],
+      sequences: [{ holder: "runnable", slot: "steps", members: [] }],
+    };
+  }
+
+  it("is a box holding its holder, with the room of the first step right of it", () => {
+    const view = empty();
+    const { boxes, placed, free } = withSequences(generic(view), view, sizes(view));
+    expect(boxes.map((box) => [box.id, box.data.title])).toEqual([[sequenceNodeId("runnable"), "runnable · Sequence · no steps yet"]]);
+    expect(placed.map((each) => each.id)).toEqual(["runnable"]);
+    expect(free.map((each) => each.id)).toEqual(["other"]);
+    expect(placeBox(sequencePlans(view)[0], () => SIZE).size.width).toBe(SEQ_PAD + SIZE.width + SEQ_GAP + SEQ_EMPTY + SEQ_PAD);
+  });
+
+  it("takes a runnable added with its holder selected, or with nothing selected, as its first step", () => {
+    const view = empty();
+    expect(opLists(view)).toEqual([{ name: "runnable.steps", holder: "runnable", slot: "steps", members: [], items: 0 }]);
+    expect(insertTarget(view, "", "graph", "runnable")).toEqual({ kind: "end", list: "runnable.steps" });
+    expect(insertTarget(view, "", "graph", undefined)).toEqual({ kind: "end", list: "runnable.steps" });
+    expect(addedMember(view, { kind: "end", list: "runnable.steps" })).toBe("runnable.steps[0]");
   });
 });

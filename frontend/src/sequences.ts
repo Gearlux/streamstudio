@@ -30,6 +30,8 @@ export const SEQ_HEAD = 34;
 export const SEQ_GAP = 90;
 /** Room between a member and each card written inside it. */
 export const SEQ_STACK = 24;
+/** Room a box with no step yet keeps right of its holder: where the first step goes, and the hint saying how. */
+export const SEQ_EMPTY = 220;
 /** A card's size until React Flow has measured it (the card's min-width, a typical height). */
 const ASSUMED: Size = { width: 240, height: 120 };
 
@@ -142,6 +144,7 @@ export function placeBox(plan: Plan, sizeOf: (name: string) => Size): Placed {
     bottom = Math.max(bottom, y);
     x += width + SEQ_GAP;
   }
+  if (plan.list.members.length === 0) x += SEQ_EMPTY + SEQ_GAP; // the place of the first step
   return { size: { width: x - SEQ_GAP + SEQ_PAD, height: bottom + SEQ_PAD }, cards, boxes };
 }
 
@@ -158,7 +161,8 @@ function titleOf(plan: Plan, view: Model): string {
   const own = param("title") || param("name") || plan.list.holder;
   const cls = holder?.class_path.split(".").pop() ?? "";
   const count = plan.list.members.length;
-  return `${own} · ${cls ? `${cls} · ` : ""}${count} step${count === 1 ? "" : "s"}`;
+  const steps = count === 0 ? "no steps yet" : `${count} step${count === 1 ? "" : "s"}`;
+  return `${own} · ${cls ? `${cls} · ` : ""}${steps}`;
 }
 
 /** The boxes and the cards they place, as React Flow nodes: a box before what it holds, every child relative to it. */

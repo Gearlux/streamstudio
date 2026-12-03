@@ -2317,3 +2317,29 @@ leave a member nowhere); a sidecar place per member (the order would be two trut
 written; a `then` wire is never saved; a move is one edit that leaves every other line byte for byte; a list holding
 anything but runnables written in place is drawn as before. Pins: `tests/test_sequences.py`,
 `frontend/src/__tests__/sequences.test.ts`.
+
+## An empty `steps` list is a sequence with no member, by the parameter's name (`RUNNABLE_LISTS`, `_open_for_steps`, 2026-12-03)
+
+**Context.** The sequence box (record above) recognised a sequence only by its members: a list whose every item is a
+runnable written in place. A `Sequence` with no step had no box. Measured 2026-12-03 on `runnable: !class:…Sequence {}`
+and on `steps: []`: the card showed a `steps` field of type `object` (`null` / `[]`) and no socket, and a runnable added
+with the `Sequence` selected — or with nothing selected — was written as a new top-level card
+(`require: !class:…Require {}`) beside it. The user: "how do I draw an empty sequence? this does not seem to work".
+
+**Decision.** `Sequence.steps` is annotated `Optional[List[Any]]` (an item may be a deferred marker), so the type says
+nothing about runnables; as for the engine slots (`_NAMED_SLOTS`), the NAME is the honest signal. A runnable's
+parameter named in `RUNNABLE_LISTS` (`steps`) and annotated as a list is a `RunnableList` with no member when its value
+is not written, `None` or empty — its field goes, the page draws the box with the holder alone and a dashed place for
+the first step. The op-list path takes it as any sequence (`_op_list` skips the "takes no list" socket check for a
+sequence); the first member is written in a block list (`steps: []` and a bare `steps:` become one, a missing key is
+added). A holder written in braces on one line is opened into a block mapping in the SAME edit (`_open_for_steps`:
+each pair as written, one per line, a comment after the braces kept on the holder's line), because a Sequence's steps
+on one line would grow to the right with every step; a holder in braces over several lines is left as it is.
+
+**Rejected.** Every runnable's `List[Any]` parameter as a sequence: a trainer's `callbacks: Optional[List[Any]]` would
+be drawn as an empty box. Keeping the braces and writing `{steps: [!class:… {}]}`: correct YAML, one line per graph.
+
+**What you may change.** The list of names (a runnable whose list of runnables has another name joins it); the hint's
+words. What must hold: a written list is a sequence only when its items are runnables written in place; the first add
+and the opening of a one-line holder are one edit, one undo. Pins: `tests/test_sequences.py::TestAnEmptySequence`,
+`frontend/src/__tests__/sequences.test.ts` ("a sequence with no step yet").

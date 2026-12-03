@@ -149,7 +149,8 @@ Invariants:
   `tests/test_canvas.py::TestOpListsAreEditable`, `::TestAnUndoInsideASubgraphMember`) arch: "An op-list member is
   named by its place".
 - **Sequences** (`document.RunnableList`, `Model.sequences`, derived — a list kwarg of a runnable whose every item is
-  a runnable written in place): drawn as a box, members joined by `then` wires that are never saved — removing or
+  a runnable written in place, or a `document.RUNNABLE_LISTS` parameter (`steps`) that is empty or not written): drawn
+  as a box, members joined by `then` wires that are never saved — removing or
   drawing one is refused (`WIRE_IS_THE_ORDER`). Members are added and removed as op-list members are, and MOVED only
   through `POST …/steps/move` (`Document.move_member`); the canvas places everything in a box itself, and the sidecar
   keeps only the outer holder's position. (`tests/test_sequences.py`, `frontend/src/__tests__/sequences.test.ts`)
