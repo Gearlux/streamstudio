@@ -1865,7 +1865,9 @@ class Studio:
             return {"message": f"{name}: {job.done} records run" if job.total else f"{name}: run to its end"}
 
         title = name if not scopes else f"{name} ({', '.join(scopes)})"
-        detail = {"graph": name, "scopes": list(scopes), "passed": dict(passed or {})}
+        detail: Dict[str, Any] = {"graph": name, "scopes": list(scopes)}
+        if passed:
+            detail["passed"] = dict(passed)
         return self.jobs.start(f"run:{name}", title, work, detail=detail).state()
 
     def config_of(
