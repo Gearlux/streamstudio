@@ -357,24 +357,48 @@ export function thenEdges(edges: CanvasEdge[], view: Model): CanvasEdge[] {
 }
 
 /**
- * The place in its list a member dragged inside its box asks for: how many of the OTHER members' columns have their
- * centre left of the dragged card's centre (all in the box's own coordinates). `undefined` for a node that is no
- * member of a sequence.
+ * The place in their list that members dragged together inside their box ask for (`dragged`: each one's dropped
+ * position, in the box's own coordinates): side by side in list order, the first of them at the place counted by the
+ * OTHER members whose centre is left of the middle of the dragged ones. `undefined` when no dragged card is a member,
+ * or when they are members of more than one list — several lists' members say no one place.
  */
-export function dropIndex(view: Model, nodes: CanvasNode[], member: string, at: XY): number | undefined {
-  const list = sequencesOf(view).find((each) => each.members.includes(member));
-  if (!list) return undefined;
+export function groupDrop(
+  view: Model,
+  nodes: CanvasNode[],
+  dragged: Map<string, XY>,
+): { list: SequenceList; members: string[]; index: number } | undefined {
+  const lists = sequencesOf(view).filter((each) => each.members.some((member) => dragged.has(member)));
+  if (lists.length !== 1) return undefined;
+  const list = lists[0];
   const drawn = (name: string): CanvasNode | undefined =>
     nodes.find((node) => node.id === (sequencesOf(view).some((each) => each.holder === name) ? sequenceNodeId(name) : name));
   const centre = (node: CanvasNode, position: XY): number => position.x + (node.measured?.width ?? node.width ?? ASSUMED.width) / 2;
-  const self = drawn(member);
-  if (!self) return undefined;
-  const mine = centre(self, at);
-  return list.members.filter((other) => {
-    if (other === member) return false;
+  const members = list.members.filter((member) => dragged.has(member));
+  const centres = members.flatMap((member) => {
+    const node = drawn(member);
+    const at = dragged.get(member);
+    return node && at ? [centre(node, at)] : [];
+  });
+  if (centres.length === 0) return undefined;
+  const middle = centres.reduce((sum, each) => sum + each, 0) / centres.length;
+  const index = list.members.filter((other) => {
+    if (dragged.has(other)) return false;
     const node = drawn(other);
-    return node !== undefined && centre(node, node.position) < mine;
+    return node !== undefined && centre(node, node.position) < middle;
   }).length;
+  return { list, members, index };
+}
+
+/** The place in its list one member dragged inside its box asks for (`groupDrop` of that member alone). */
+export function dropIndex(view: Model, nodes: CanvasNode[], member: string, at: XY): number | undefined {
+  return groupDrop(view, nodes, new Map([[member, at]]))?.index;
+}
+
+/** Does moving `members` (in list order) to place `index` change the order of `list`? */
+export function reorders(list: SequenceList, members: string[], index: number): boolean {
+  const rest = list.members.filter((member) => !members.includes(member));
+  const order = [...rest.slice(0, index), ...members, ...rest.slice(index)];
+  return order.some((member, at) => member !== list.members[at]);
 }
 
 /**

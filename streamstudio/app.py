@@ -1496,6 +1496,12 @@ class Studio:
         moved = self.document(name).move_member(node, index)
         return {**self.graph(name), "moved": moved}
 
+    def move_members(self, name: str, nodes: Sequence[str], index: int) -> Dict[str, Any]:
+        """Move several members of one list together, the first of them to place ``index``
+        (:meth:`Document.move_members`); one edit. Answers the graph plus ``moved``: their new names, in list order."""
+        moved = self.document(name).move_members(nodes, index)
+        return {**self.graph(name), "moved": moved}
+
     def remove_steps(self, name: str, steps: Sequence[str]) -> Dict[str, Any]:
         """Remove several steps as ONE edit — all or none, one undo entry (Cut, Delete of a selection)."""
         self.document(name).remove_steps(steps)
@@ -2659,6 +2665,8 @@ def editor_blueprint(
         index = _field(body, "index")
         if not isinstance(index, int) or isinstance(index, bool):
             raise ValueError(f"index must be a whole number, got {index!r}")
+        if "nodes" in body:  # several members dragged together
+            return jsonify(_studio().move_members(name, _text_list(body, "nodes"), index))
         return jsonify(_studio().move_member(name, str(_field(body, "node")), index))
 
     @blueprint.post("/api/graphs/<name>/steps/remove")

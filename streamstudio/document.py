@@ -1559,7 +1559,9 @@ class _Builder:
         runnable that holds a sequence, or several streams or sinks, leaves its streams to themselves."""
         if any(each.holder == node.name for each in self.model.sequences):
             return
-        written = {key: f"{node.name}.{key}" for key, value in kwargs.items() if self.in_place(value, f"{node.name}.{key}")}
+        written = {
+            key: f"{node.name}.{key}" for key, value in kwargs.items() if self.in_place(value, f"{node.name}.{key}")
+        }
         streams = [name for name in written.values() if name in self.boxable]
         sinks = [name for name in written.values() if self.model.node(name).kind == "sink"]
         if len(streams) == 1 and len(sinks) <= 1:
@@ -5722,21 +5724,50 @@ class Document:
         """Move the list member ``name`` (``runnable.steps[3]``) to place ``index`` of its list — its lines, with the
         comment lines written above it, cut and put in front of the member now at ``index`` (moving up) or after it
         (moving down); every other line stays byte for byte. ONE edit; answers its new name (``runnable.steps[1]``).
-        A member is named by its position, so the members between swap their names with it; nothing in the sidecar
-        follows (a sequence's members are placed by the canvas, in list order).
+        :meth:`move_members` with one member."""
+        return self.move_members([name], index)[0]
 
-        Refused, unwritten: a node that is no list member, a place the list has not, a list written on one line."""
+    @_structural
+    def move_members(self, names: Sequence[str], index: int) -> List[str]:
+        """Move several members of ONE list together (the cards dragged at once) so that, in their list order and
+        side by side, the first of them is at place ``index`` of the list they make — the members left between them
+        close up. Each member's lines move with the comment lines written above it (:meth:`_member_start`), every
+        other line stays byte for byte. ONE edit; answers their new names, in list order. A member is named by its
+        position, so the others take new names with them; nothing in the sidecar follows (a sequence's members are
+        placed by the canvas, in list order).
+
+        Refused, unwritten: a node that is no list member, members of two lists, a place the list has not, a list
+        written on one line."""
+        if not names:
+            raise ValueError("no member to move — name one or more members of a list")
         derivation = self._derivation()
-        member = self._op_member(name)
-        if member is None:
-            raise ValueError(f"{name!r} is not a member of a list — only a list's members move")
-        owner_path, at = member
+        places: List[Tuple[str, int]] = []
+        for name in names:
+            member = self._op_member(name)
+            if member is None:
+                raise ValueError(f"{name!r} is not a member of a list — only a list's members move")
+            places.append(member)
+        owners = sorted({owner for owner, _at in places})
+        if len(owners) > 1:
+            raise ValueError(
+                f"{', '.join(names)} are members of {len(owners)} lists ({', '.join(owners)}) — members move together "
+                "only within one list"
+            )
+        owner_path = owners[0]
+        group = sorted({at for _owner, at in places})
         text, _marker, _key, sequence = self._op_list(owner_path, derivation, create=False)
-        items = sequence.value
-        if not 0 <= index < len(items):
-            raise ValueError(f"{owner_path} has {len(items)} members — [{index}] is no place in it")
-        moved = f"{owner_path}[{index}]"
-        if index == at:
+        count = len(sequence.value)
+        if not 0 <= index <= count - len(group):
+            if len(group) == 1:
+                raise ValueError(f"{owner_path} has {count} members — [{index}] is no place in it")
+            raise ValueError(
+                f"{owner_path} has {count} members — {len(group)} moved together start at "
+                f"[0] … [{count - len(group)}], not at [{index}]"
+            )
+        rest = [at for at in range(count) if at not in group]
+        order = rest[:index] + group + rest[index:]
+        moved = [f"{owner_path}[{index + offset}]" for offset in range(len(group))]
+        if order == list(range(count)):
             return moved
         if sequence.flow_style:
             raise ValueError(
@@ -5745,14 +5776,14 @@ class Document:
             )
         body = text.text if text.text.endswith("\n") else text.text + "\n"
         lines = body.splitlines(keepends=True)
-        start, stop = self._member_start(text, sequence, at), self._member_stop(text, sequence, at)
-        dest = self._member_start(text, sequence, index) if index < at else self._member_stop(text, sequence, index)
-        block = lines[start:stop]
-        rest = lines[:start] + lines[stop:]
-        dest = dest if dest <= start else dest - (stop - start)
-        moved_text = "".join(rest[:dest] + block + rest[dest:])
-        node = derivation.model.node(name)
-        self._commit({self.path.resolve(): moved_text}, f"move {name!r} to [{index}]", node.loc)
+        # the list's members are one run of lines: each starts where the one before it stops
+        starts = [self._member_start(text, sequence, at) for at in range(count)]
+        stops = [self._member_stop(text, sequence, at) for at in range(count)]
+        blocks = [lines[starts[at] : stops[at]] for at in range(count)]
+        moved_text = "".join(lines[: starts[0]] + [line for at in order for line in blocks[at]] + lines[stops[-1] :])
+        node = derivation.model.node(names[0])
+        what = repr(names[0]) if len(names) == 1 else f"{len(group)} members of {owner_path}"
+        self._commit({self.path.resolve(): moved_text}, f"move {what} to [{index}]", node.loc)
         return moved
 
     def _remove_member(self, name: str) -> None:

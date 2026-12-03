@@ -16,6 +16,9 @@ Now:
   added there is refused naming both; a member is removed like an op list's;
 * ``move_member`` moves a member's lines — the comments above it with them — to another place of its list, ONE edit,
   every other line byte for byte; ``POST …/steps/move`` answers the graph and the member's new name;
+* ``move_members`` moves several members of one list together (the cards dragged at once): side by side, in list
+  order, the first at the place asked, each with the comments above it — ONE edit (the user picked "reorder when
+  several cards are dragged at once", 2026-12-03; measured before: such a drag snapped back and changed nothing);
 * a ``then`` wire is the order: removing one, or drawing one, is refused saying how the order changes;
 * a ``steps`` list that is empty, holds nothing or is not written is a sequence with no member yet (the user's "how do
   I draw an empty sequence? this does not seem to work", 2026-12-03): measured before, ``Sequence {}`` had a ``steps``
@@ -303,3 +306,74 @@ class TestAnEmptySequence:
         document = _doc(tmp_path, f"runnable: !class:{SEQUENCE}\n  steps:\n    - !class:{REQUIRE} {{}}\n")
         document.remove_step("runnable.steps[0]")
         assert document.model.sequences == [RunnableList("runnable", "steps", ())]
+
+
+FIVE_TEXT = f"""\
+runnable: !class:{SEQUENCE}
+  steps:
+    # the list's own comment
+    - !class:{REQUIRE} {{title: a}}
+    # about b
+    - !class:{REQUIRE} {{title: b}}
+    - !class:{REQUIRE} {{title: c}}   # c
+    - !class:{REQUIRE} {{title: d}}
+    - !class:{REQUIRE} {{title: e}}
+next: 1
+"""
+
+
+class TestMoveSeveralMembers:
+    @pytest.mark.parametrize(
+        "names, index, titles",
+        [
+            (["runnable.steps[1]", "runnable.steps[3]"], 0, ["b", "d", "a", "c", "e"]),
+            (["runnable.steps[0]", "runnable.steps[1]"], 3, ["c", "d", "e", "a", "b"]),
+            (["runnable.steps[4]", "runnable.steps[0]"], 1, ["b", "a", "e", "c", "d"]),
+        ],
+    )
+    def test_they_go_side_by_side_in_list_order(
+        self, tmp_path: Path, names: List[str], index: int, titles: List[str]
+    ) -> None:
+        document = _doc(tmp_path, FIVE_TEXT)
+        moved = document.move_members(names, index)
+        assert moved == [f"runnable.steps[{index}]", f"runnable.steps[{index + 1}]"]
+        assert _titles(document) == titles
+        assert sorted(document.text.splitlines()) == sorted(FIVE_TEXT.splitlines())  # only lines moved
+        assert document.undo() and document.text == FIVE_TEXT  # one edit
+
+    def test_each_takes_the_comment_above_it_and_the_lists_comment_stays_first(self, tmp_path: Path) -> None:
+        document = _doc(tmp_path, FIVE_TEXT)
+        document.move_members(["runnable.steps[1]", "runnable.steps[3]"], 0)
+        assert document.text.startswith(
+            f"runnable: !class:{SEQUENCE}\n  steps:\n    # the list's own comment\n    # about b\n"
+            f"    - !class:{REQUIRE} {{title: b}}\n    - !class:{REQUIRE} {{title: d}}\n"
+        )
+
+    def test_a_move_that_keeps_the_order_writes_nothing(self, tmp_path: Path) -> None:
+        document = _doc(tmp_path, FIVE_TEXT)
+        assert document.move_members(["runnable.steps[1]", "runnable.steps[2]"], 1) == [
+            "runnable.steps[1]",
+            "runnable.steps[2]",
+        ]
+        assert document.text == FIVE_TEXT and not document.undo()
+
+    def test_members_of_two_lists_a_non_member_and_a_place_too_far_are_refused(self, tmp_path: Path) -> None:
+        document = _doc(tmp_path, NESTED_TEXT)
+        with pytest.raises(ValueError, match="are members of 2 lists"):
+            document.move_members(["runnable.steps[0]", "runnable.steps[1].steps[0]"], 0)
+        with pytest.raises(ValueError, match="'runnable' is not a member of a list"):
+            document.move_members(["runnable.steps[0]", "runnable"], 0)
+        document = _doc(tmp_path, FIVE_TEXT, "five")
+        with pytest.raises(ValueError, match=r"2 moved together start at \[0\] … \[3\], not at \[4\]"):
+            document.move_members(["runnable.steps[0]", "runnable.steps[1]"], 4)
+
+    def test_the_route_takes_nodes_and_answers_their_new_names(self, client: Any) -> None:
+        answer = _post(
+            client, "/api/graphs/flow/steps/move", {"nodes": ["runnable.steps[2]", "runnable.steps[1]"], "index": 0}
+        )
+        assert answer["moved"] == ["runnable.steps[0]", "runnable.steps[1]"]
+        assert (
+            answer["text"].index("path is set")
+            < answer["text"].index("shell is set")
+            < answer["text"].index("home is set")
+        )

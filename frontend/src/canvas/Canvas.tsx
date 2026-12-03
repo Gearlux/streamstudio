@@ -21,7 +21,9 @@
  *   ONE layout change (`onLayout`), so one undo reverses the whole drag.
  * - **in a sequence's box** (`sequences.ts`) the canvas places the cards itself, in list order: the box moves by its
  *   title or its holder's card (the holder's place is written); a MEMBER dropped elsewhere in its box is moved to that
- *   place in the list (`onMoveMember`); every other card of the box goes back to its place.
+ *   place in the list (`onMoveMember`), and members of one list dragged together are moved side by side, in list
+ *   order, where the middle of them lands (`groupDrop`); every other card of the box goes back to its place, and
+ *   members of several lists dragged together move nothing.
  * - **right-clicking** — the pane, a node (made the selection first, unless it is already part of it) or a group's
  *   title bar: the app opens that menu at the pointer (`onContextMenu`), with the flow point under it.
  * - **dropping a class from the Nodes sidebar** — the drop point, converted to flow coordinates, is where the app
@@ -97,7 +99,7 @@ import type { SidesMap } from "../sides";
 import { runsDown } from "../layout";
 import { EMPTY_MODEL, breadcrumb, isBoundary, levelModel, levelPositions } from "../levels";
 import { CLASS_MIME } from "../panels/NodesSidebar";
-import { boxShape, dropIndex, placedCards, refitSequences, sequencesOf, thenEdges, withSequences } from "../sequences";
+import { boxShape, groupDrop, placedCards, reorders, refitSequences, sequencesOf, thenEdges, withSequences } from "../sequences";
 import { addToSelection, shiftAddsCard } from "../selection";
 import type { Connected, WireEnds } from "../wires";
 import {
@@ -183,7 +185,8 @@ export interface CanvasProps {
   /** A class from the Nodes sidebar was dropped at `at` (flow coordinates). */
   onDropClass: (classPath: string, at: XY) => void;
   /** A sequence's member was dropped at another place of its box: move it to place `index` of its list. */
-  onMoveMember?: (member: string, index: number) => void;
+  /** Members of one list dropped together at another place of their box: their place in the list, the first of them at `index`. */
+  onMoveMember?: (members: string[], index: number) => void;
   /** A subgraph node was double-clicked: show its inside. */
   onOpenSubgraph?: (name: string) => void;
   /** A breadcrumb was clicked: show that level. */
@@ -452,16 +455,17 @@ export function Canvas({
       const memberOf = (node: CanvasNode): string | undefined =>
         node.type === "sequence" ? node.data.list.holder : node.type === "generic" ? node.id : undefined;
       let snap = false;
+      const members = new Map<string, XY>(); // the dragged members, each at its drop: ONE move of them together
       for (const node of alone) {
         const name = memberOf(node);
         if (name === undefined || !boxed.has(name) || (outer.has(name) && node.type === "generic")) continue;
         if (node.type === "sequence" && !node.parentId) continue; // an outer box moved by its title
         snap = true;
-        if (alone.length !== 1) continue; // several cards dragged at once say no one place
-        const index = dropIndex(view, current, name, node.position);
-        const list = sequencesOf(view).find((each) => each.members.includes(name));
-        if (index !== undefined && list && list.members[index] !== name) onMoveMember?.(name, index);
+        if (sequencesOf(view).some((each) => each.members.includes(name))) members.set(name, node.position);
       }
+      // members of one list dragged together land side by side; members of several lists say no one place
+      const drop = members.size > 0 ? groupDrop(view, current, members) : undefined;
+      if (drop && reorders(drop.list, drop.members, drop.index)) onMoveMember?.(drop.members, drop.index);
       if (snap) setNodes(redraw(graph, current, level).nodes);
 
       // membership: the boxes as drawn BEFORE the drop (a dragged box is where it was dropped), the nodes dragged on

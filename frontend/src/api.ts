@@ -303,6 +303,14 @@ export const moveMember = (name: string, node: string, index: number): Promise<G
   call("POST", `${graphPath(name)}/steps/move`, { node, index });
 
 /**
+ * `POST api/graphs/<name>/steps/move` `{nodes, index}` — move several members of ONE list together (the cards dragged
+ * at once): side by side in list order, the first of them at place `index`, each with the comments above it — ONE edit.
+ * The answer is the graph plus `moved`, their new names in list order.
+ */
+export const moveMembers = (name: string, nodes: string[], index: number): Promise<Graph & { moved?: string[] }> =>
+  call("POST", `${graphPath(name)}/steps/move`, { nodes, index });
+
+/**
  * `POST api/graphs/<name>/steps/remove` `{nodes}` — remove several steps as ONE edit (one undo entry): what Cut and
  * Delete send for the whole selection, so one Ctrl/Cmd+Z brings every removed step back. Op list MEMBERS are removed
  * the same way (`{nodes: ["stream.ops[1]", "stream.ops[3]"]}`); the later members are renumbered by the server, their

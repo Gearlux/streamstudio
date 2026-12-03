@@ -2437,3 +2437,22 @@ be drawn as an empty box. Keeping the braces and writing `{steps: [!class:… {}
 words. What must hold: a written list is a sequence only when its items are runnables written in place; the first add
 and the opening of a one-line holder are one edit, one undo. Pins: `tests/test_sequences.py::TestAnEmptySequence`,
 `frontend/src/__tests__/sequences.test.ts` ("a sequence with no step yet").
+
+## Several members dragged together move as one group (`Document.move_members`, `sequences.groupDrop`, 2026-12-03)
+
+**Context.** A box's member dropped at another place moves there in the list (record "A sequence is a box"); several
+selected members dragged together snapped back and changed nothing (`alone.length !== 1`), listed as not covered yet.
+The user picked it from the open actions.
+
+**Decision.** Members of ONE list dragged together go side by side, in list order, the first of them at the place
+counted by the other members whose centre is left of the middle of the dragged ones (`groupDrop`; `dropIndex` is its
+one-member case). The server rewrites the list's run of member blocks in the new order (`move_members`: each block is a
+member's lines with the comments above it, `_member_start`/`_member_stop`, so the list's own comment above its first
+member stays first) — ONE edit, every other line byte for byte; `move_member` is its one-member case; an order that
+does not change writes nothing. `POST …/steps/move` takes `{nodes, index}` beside `{node, index}`. Members of two lists
+(a box and a box inside it) say no one place and snap back; a card that is no member (a condition card) dragged along
+snaps back while the members move.
+
+**What you may change.** Where the group lands (the middle of it). What must hold: one edit, one undo; members keep
+their list order among themselves. Pins: `tests/test_sequences.py::TestMoveSeveralMembers`,
+`frontend/src/__tests__/sequences.test.ts` ("members dragged together").

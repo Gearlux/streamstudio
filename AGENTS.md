@@ -150,11 +150,11 @@ Invariants:
   named by its place".
 - **Sequences** (`document.RunnableList`, `Model.sequences`, derived — a list kwarg of a runnable whose every item is
   a runnable written in place, or a `document.RUNNABLE_LISTS` parameter (`steps`) that is empty or not written): drawn
-  as a box, members joined by `then` wires that are never saved — removing or
-  drawing one is refused (`WIRE_IS_THE_ORDER`). Members are added and removed as op-list members are, and MOVED only
-  through `POST …/steps/move` (`Document.move_member`); the canvas places everything in a box itself, and the sidecar
-  keeps only the outer holder's position. (`tests/test_sequences.py`, `frontend/src/__tests__/sequences.test.ts`)
-  arch: "A sequence is a box".
+  as a box, members joined by `then` wires that are never saved — removing or drawing one is refused
+  (`WIRE_IS_THE_ORDER`). Members are added and removed as op-list members are, and MOVED only through `POST
+  …/steps/move` (`Document.move_member`, several together `move_members`); the canvas places everything in a box
+  itself, and the sidecar keeps only the outer holder's position. (`tests/test_sequences.py`,
+  `frontend/src/__tests__/sequences.test.ts`) arch: "A sequence is a box".
 - **Stream boxes** (`document.StreamBox`, `Model.streams`, derived — a Stream that spells an `ops` list, all written in
   place, and holds an op or a source in place; its holder is the runnable holding it with at most one sink beside it, else
   the Stream): drawn as a box source → ops → sink, joined by the ops' `record` wires and derived `feed` wires (source

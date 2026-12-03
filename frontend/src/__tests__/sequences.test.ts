@@ -27,6 +27,8 @@ import {
   SEQ_PAD,
   SEQ_STACK,
   dropIndex,
+  groupDrop,
+  reorders,
   outerHolders,
   placeBox,
   placedCards,
@@ -305,5 +307,51 @@ describe("a sequence with no step yet", () => {
     expect(insertTarget(view, "", "graph", "runnable")).toEqual({ kind: "end", list: "runnable.steps" });
     expect(insertTarget(view, "", "graph", undefined)).toEqual({ kind: "end", list: "runnable.steps" });
     expect(addedMember(view, { kind: "end", list: "runnable.steps" })).toBe("runnable.steps[0]");
+  });
+});
+
+describe("members dragged together", () => {
+  const placedNodes = (view: Model): CanvasNode[] => {
+    const { boxes, placed } = withSequences(generic(view), view, sizes(view));
+    return [...boxes, ...placed];
+  };
+  const x = (nodes: CanvasNode[], name: string): number => nodes.find((each) => each.id === name)?.position.x ?? NaN;
+
+  it("go side by side, in list order, where the middle of them lands", () => {
+    const view = workflow();
+    const nodes = placedNodes(view);
+    // steps[0] and steps[2] dragged right by the same amount, their middle right of steps[1]
+    const shift = x(nodes, "runnable.steps[2]") - x(nodes, "runnable.steps[1]") + 10;
+    const dragged = new Map([
+      ["runnable.steps[2]", { x: x(nodes, "runnable.steps[2]") + shift, y: 0 }],
+      ["runnable.steps[0]", { x: x(nodes, "runnable.steps[0]") + shift, y: 0 }],
+    ]);
+    const drop = groupDrop(view, nodes, dragged);
+    expect(drop?.members).toEqual(["runnable.steps[0]", "runnable.steps[2]"]);
+    expect(drop?.index).toBe(1);
+    expect(drop && reorders(drop.list, drop.members, drop.index)).toBe(true);
+  });
+
+  it("left where they are reorder nothing", () => {
+    const view = workflow();
+    const nodes = placedNodes(view);
+    const dragged = new Map([
+      ["runnable.steps[0]", { x: x(nodes, "runnable.steps[0]"), y: 0 }],
+      ["runnable.steps[1]", { x: x(nodes, "runnable.steps[1]"), y: 0 }],
+    ]);
+    const drop = groupDrop(view, nodes, dragged);
+    expect(drop?.index).toBe(0);
+    expect(drop && reorders(drop.list, drop.members, drop.index)).toBe(false);
+  });
+
+  it("of two lists, or none, ask for no place", () => {
+    const view = nested();
+    const nodes = placedNodes(view);
+    const across = new Map([
+      ["runnable.steps[0]", { x: 0, y: 0 }],
+      ["runnable.steps[1].steps[0]", { x: 0, y: 0 }],
+    ]);
+    expect(groupDrop(view, nodes, across)).toBeUndefined();
+    expect(groupDrop(view, nodes, new Map([["runnable.steps[0].condition", { x: 0, y: 0 }]]))).toBeUndefined();
   });
 });

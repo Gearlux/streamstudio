@@ -97,6 +97,7 @@ import {
   relayout,
   removeSteps,
   moveMember,
+  moveMembers,
   removeWires,
   renameNode,
   getMap,
@@ -1612,17 +1613,23 @@ function Editor() {
   );
 
   /**
-   * A sequence's member dropped at another place in its box: moved there in the list (`POST …/steps/move`), ONE edit. A
-   * member is named by its POSITION, so the members between take each other's names — nothing stays selected.
+   * A sequence's members dropped at another place in their box — one card, or several dragged together: moved there in
+   * the list (`POST …/steps/move`), ONE edit. A member is named by its POSITION, so the members between take each
+   * other's names — nothing stays selected.
    */
-  const moveNode = useCallback(
-    async (node: string, index: number) => {
+  const moveNodes = useCallback(
+    async (nodes: string[], index: number) => {
       const current = graphRef.current;
       if (current === null) return;
       selectOnly([]);
       setInspected(undefined);
       try {
-        accept(await moveMember(current.name, node, index), { kind: "document" });
+        accept(
+          nodes.length === 1
+            ? await moveMember(current.name, nodes[0], index)
+            : await moveMembers(current.name, nodes, index),
+          { kind: "document" },
+        );
       } catch (exc) {
         push("error", errorMessage(exc));
       }
@@ -2936,7 +2943,7 @@ function Editor() {
               onNodeClick={onNodeClick}
               onContextMenu={onContextMenu}
               onDropClass={(classPath, at) => void addClass(specs?.find((spec) => spec.class_path === classPath) ?? { class_path: classPath }, at)}
-              onMoveMember={(node, index) => void moveNode(node, index)}
+              onMoveMember={(nodes, index) => void moveNodes(nodes, index)}
               onOpenSubgraph={openSubgraph}
               onLevel={goTo}
               onOpenConfig={(name) => void openConfig(name)}

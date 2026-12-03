@@ -559,6 +559,7 @@ picture.
 | you do | what changes in the text (in the editor, until Save) |
 | --- | --- |
 | drag `step 3` (shell) left of `step 1` and let go | its three lines move above `home is set` — ONE edit, every other line byte for byte; the box redraws in the new order, one Ctrl+Z puts it back |
+| select `step 1` and `step 3` (Shift+click), drag them together right of `step 2` | both move there side by side, in list order — the list reads 2, 1, 3; ONE edit, each step's comment with it; one Ctrl+Z puts it back |
 | select `step 1`, click `Require` in the Nodes sidebar (or the palette, Add Node ▸) | one line after the first step's block: `- !class:recordstream.workflow.Require {}` — the new `step 2`; the others renumber |
 | select the `Sequence` card (or nothing, when it is the level's only list), then click `Require` | one line at the end of `steps:` — with a nested sequence on the level, nothing selected is refused asking which list |
 | select a step, press `Delete` | its lines go, the comment above it with them; the gap closes |
@@ -576,8 +577,9 @@ picture.
   new step under it — and one Ctrl+Z puts the line back as it was. Deleting the last step leaves `steps: []` and the
   empty box.
 - **What is not a box:** a list holding a `!ref:` to a runnable defined elsewhere, or anything but runnables, is drawn
-  as before (one card per item, wired into the holder's `steps[i]`). Dragging several cards at once moves them, but
-  reorders nothing.
+  as before (one card per item, wired into the holder's `steps[i]`).
+- **Several steps dragged at once** go side by side, in list order, where the middle of them lands. Steps of two
+  different boxes (a box and the box inside it) dragged together move nothing — they snap back.
 
 ## Streams — a box from source to sink
 
