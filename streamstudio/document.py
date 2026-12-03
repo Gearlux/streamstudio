@@ -1269,6 +1269,7 @@ class _Builder:
                 for key, value in doc.items()
                 if str(key) not in _TOP_LEVEL_NOT_NODES and not _holds_fluid(value)
             )
+            self.chain_values(doc)
             for key, value in doc.items():
                 key = str(key)
                 if key == "flow" and isinstance(value, dict):
@@ -1462,6 +1463,22 @@ class _Builder:
             if isinstance(value, Reference) and self.has_value(str(value.target))
         }
 
+    def chain_values(self, doc: Dict[Any, Any]) -> None:
+        """A top-level key that is a ``!ref:`` to another plain value IS that value (``label_names: !ref:standards_names``,
+        which a scope's block then sets to its own): ``!ref:label_names`` reads it as the key it names, however many
+        references stand between. A reference to a card, or round in a circle, is never one."""
+        for _ in range(len(doc)):
+            added = False
+            for key, value in doc.items():
+                key = str(key)
+                if key in self.values or key in _TOP_LEVEL_NOT_NODES or not isinstance(value, Reference):
+                    continue
+                if self.has_value(str(value.target)):
+                    self.values[key] = self.value_of(str(value.target))
+                    added = True
+            if not added:
+                return
+
     def has_value(self, key: str) -> bool:
         """Does ``key`` name a top-level plain value — ``limit``, or a key inside a mapping, ``standardize.only``?"""
         return self.value_of(key, _NO_VALUE) is not _NO_VALUE
@@ -1592,6 +1609,8 @@ class _Builder:
             wanted = str(ref.target)
             if self.read_from_card(target, socket, wanted):
                 continue
+            if wanted not in names and self.read_as_value(target, socket, wanted):
+                continue
             if wanted not in names:
                 what = (
                     f"names the top-level value {wanted}, and a card is wired here"
@@ -1604,6 +1623,16 @@ class _Builder:
                 )
                 continue
             self.wire_into(self.model.node(wanted), target, socket, kind)
+
+    def read_as_value(self, target: Node, socket: str, wanted: str) -> bool:
+        """Is ``!ref:<wanted>`` at ``socket`` the top-level plain value ``wanted``, in a place that takes a value — a
+        list member (``sets: [!ref:folder]``) or an entry of a map (``train_config: {lr: !ref:learning_rate}``) of a
+        parameter, never a slot a class declares for a card (``source:``, ``ops``: a source's slot is not filled by a
+        value)? Nothing is wired for it: confluid hands the value over, as it does for a field."""
+        if not self.has_value(wanted):
+            return False
+        declared = target.input(socket)
+        return declared is None or declared.type == ANY
 
     def read_from_card(self, target: Node, socket: str, wanted: str) -> bool:
         """Wire ``!ref:<card>.<key>`` — written where no field reads it (an entry of a mapping, a slot) — from the
