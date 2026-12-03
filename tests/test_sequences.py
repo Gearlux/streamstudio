@@ -260,7 +260,9 @@ class TestAnEmptySequence:
     def test_a_list_holding_a_reference_stays_no_sequence(self, tmp_path: Path) -> None:
         assert _doc(tmp_path, REFERENCE_TEXT).model.sequences == []
 
-    def test_the_first_runnable_goes_into_its_steps_and_a_one_line_holder_opens_into_a_block(self, tmp_path: Path) -> None:
+    def test_the_first_runnable_goes_into_its_steps_and_a_one_line_holder_opens_into_a_block(
+        self, tmp_path: Path
+    ) -> None:
         text = f"# top\nrunnable: !class:{SEQUENCE} {{title: t, only: [a]}}   # the workflow\nnext: 1\n"
         document = _doc(tmp_path, text)
         assert document.add_step("", None, REQUIRE, {}, into="runnable.steps") == "runnable.steps[0]"
