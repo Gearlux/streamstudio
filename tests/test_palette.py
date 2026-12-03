@@ -170,7 +170,15 @@ class TestKindsAndSockets:
         spec = describe(GraphContract)
         assert spec.kind == "contract"
         assert spec.inputs == [] and spec.outputs == []
-        assert set(spec.params_schema) == {"name", "inputs", "outputs", "records", "delivered", "optional"}
+        assert set(spec.params_schema) == {
+            "name",
+            "inputs",
+            "outputs",
+            "records",
+            "delivered",
+            "optional",
+            "optional_records",  # recordstream 0a5d82f: a record entry a host can do without
+        }
 
     def test_dataset_processor_is_a_runnable_wired_from_a_stream(self) -> None:
         spec = describe(DatasetProcessor)
