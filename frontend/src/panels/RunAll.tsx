@@ -1,6 +1,7 @@
 /**
- * The run tab's part of a FULL run: "run all…" asks the server for the plan (what a run would do, under the ticked
- * scopes), "Start run" starts it, and the graph's job is shown with its count and Stop, then with its ending. The
+ * The run tab's part of a FULL run: "run all…" asks the server for the plan (what a run would do, under the scopes
+ * the bar's chooser holds — its tick boxes here are the same choice — with the settings the workflow step the graph
+ * was opened from hands it, `scopes.ts`), "Start run" starts it, and the graph's job is shown with its count and Stop, then with its ending. The
  * rules of what is said are `runall.ts`; the app keeps the jobs (it polls them) and starts and stops them.
  *
  * Hooks: `data-run-all` (the section; `data-plan` = `closed` | `asking` | `shown` | `refused`),
@@ -11,8 +12,9 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { errorMessage, planRun } from "../api";
-import type { Job, PlanAnswer } from "../api";
-import { countLine, deleteLines, endingLine, fraction, jobTitle, tickedScopes } from "../runall";
+import type { Job, Passed, PlanAnswer } from "../api";
+import { countLine, deleteLines, endingLine, fraction, jobTitle } from "../runall";
+import { toggled } from "../scopes";
 
 type Props = {
   graph: string;
@@ -25,6 +27,12 @@ type Props = {
   onAsked: () => void;
   onStart: (scopes: string[]) => Promise<void>;
   onStop: (job: string) => void;
+  /** The bar's scope choice for this graph, the scopes it declares, and the change of that choice. */
+  scopes: string[];
+  declared: string[];
+  onScopes: (scopes: string[]) => void;
+  /** The settings the workflow step this graph was opened from hands it (`{}` otherwise). */
+  passed: Passed;
 };
 
 export function JobBar({ job, onStop }: { job: Job; onStop: (job: string) => void }): JSX.Element {
@@ -45,9 +53,20 @@ export function JobBar({ job, onStop }: { job: Job; onStop: (job: string) => voi
   );
 }
 
-export function RunAll({ graph, unavailable, job, asked, onAsked, onStart, onStop }: Props): JSX.Element {
+export function RunAll({
+  graph,
+  unavailable,
+  job,
+  asked,
+  onAsked,
+  onStart,
+  onStop,
+  scopes,
+  declared,
+  onScopes,
+  passed,
+}: Props): JSX.Element {
   const [open, setOpen] = useState(false);
-  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const [plan, setPlan] = useState<PlanAnswer | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
@@ -59,7 +78,7 @@ export function RunAll({ graph, unavailable, job, asked, onAsked, onStart, onSto
       setOpen(true);
       setAsking(true);
       try {
-        const answer = await planRun(graph, scopes);
+        const answer = await planRun(graph, scopes, passed);
         if (mine !== latest.current) return;
         setPlan(answer);
         setError(null);
@@ -71,16 +90,15 @@ export function RunAll({ graph, unavailable, job, asked, onAsked, onStart, onSto
         if (mine === latest.current) setAsking(false);
       }
     },
-    [graph],
+    [graph, passed],
   );
 
-  // another graph: its own plan, its own scopes
+  // another graph: its own plan
   useEffect(() => {
     latest.current += 1;
     setOpen(false);
     setPlan(null);
     setError(null);
-    setTicked(new Set());
     setAsking(false);
   }, [graph]);
 
@@ -88,16 +106,18 @@ export function RunAll({ graph, unavailable, job, asked, onAsked, onStart, onSto
   useEffect(() => {
     if (!asked) return;
     onAsked();
-    if (unavailable === "") void ask([]);
-  }, [asked, onAsked, ask, unavailable]);
+    if (unavailable === "") void ask(scopes);
+  }, [asked, onAsked, ask, unavailable, scopes]);
 
-  const tick = (scope: string, on: boolean): void => {
-    const next = new Set(ticked);
-    if (on) next.add(scope);
-    else next.delete(scope);
-    setTicked(next);
-    void ask(tickedScopes(plan?.declared ?? [scope], next));
-  };
+  // the chooser changed (here or in the bar) while the plan is up: the plan under the new choice
+  const shownScopes = useRef(scopes);
+  useEffect(() => {
+    if (shownScopes.current === scopes) return;
+    shownScopes.current = scopes;
+    if (open && unavailable === "") void ask(scopes);
+  }, [scopes, open, unavailable, ask]);
+
+  const tick = (scope: string, on: boolean): void => onScopes(toggled(scopes, scope, on, declared));
   const start = async (): Promise<void> => {
     if (plan === null) return;
     try {
@@ -118,7 +138,7 @@ export function RunAll({ graph, unavailable, job, asked, onAsked, onStart, onSto
           data-action="plan"
           disabled={unavailable !== "" || running}
           title={unavailable || "what a run of every record would do — nothing runs until Start run"}
-          onClick={() => void ask(tickedScopes(plan?.declared ?? [], ticked))}
+          onClick={() => void ask(scopes)}
         >
           run all…
         </button>
@@ -126,15 +146,15 @@ export function RunAll({ graph, unavailable, job, asked, onAsked, onStart, onSto
       </div>
       {open && (
         <div className="run-plan">
-          {plan !== null && plan.declared.length > 0 && (
+          {declared.length > 0 && (
             <div className="run-scopes">
               scope
-              {plan.declared.map((scope) => (
+              {declared.map((scope) => (
                 <label key={scope}>
                   <input
                     type="checkbox"
                     data-scope={scope}
-                    checked={ticked.has(scope)}
+                    checked={scopes.includes(scope)}
                     onChange={(event) => tick(scope, event.target.checked)}
                   />
                   {scope}

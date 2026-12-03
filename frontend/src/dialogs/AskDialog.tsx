@@ -18,6 +18,8 @@ export interface AskRequest {
   /** An extra yes/no (e.g. "replace a template of the same name"). */
   option?: string;
   confirm: string;
+  /** A second way to go on, as a button of its own beside Confirm (answered with `other: true`). */
+  other?: string;
   /** The confirm button is red (a delete, a revert). */
   danger?: boolean;
 }
@@ -25,6 +27,8 @@ export interface AskRequest {
 export interface AskAnswer {
   value: string;
   option: boolean;
+  /** The request's `other` button was pressed, not Confirm. */
+  other?: boolean;
 }
 
 export function AskDialog({ request, onDone }: { request: AskRequest; onDone: (answer: AskAnswer | null) => void }) {
@@ -44,6 +48,11 @@ export function AskDialog({ request, onDone }: { request: AskRequest; onDone: (a
           <button type="button" className="button" data-ask-cancel autoFocus={!asking && request.danger} onClick={() => onDone(null)}>
             Cancel
           </button>
+          {request.other !== undefined && (
+            <button type="button" className="button" data-ask-other disabled={!ok} onClick={() => onDone({ value: value.trim(), option, other: true })}>
+              {request.other}
+            </button>
+          )}
           <button
             type="button"
             className={`button ${request.danger ? "danger" : "primary"}`}

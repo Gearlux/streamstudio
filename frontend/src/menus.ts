@@ -4,7 +4,8 @@
  *
  *     empty canvas   Add Node ▸ (by kind, with search) · Add Group · Paste · Insert template ▸ · Insert steps file… ·
  *                    Arrange left to right / diagonally / top to bottom
- *     a node         Rename… · Delete · Copy · Group · Convert to subgraph · Save as template… · Run to here
+ *     a node         Rename… · Delete · Copy · Group · Convert to subgraph · Save as template… · Run to here ·
+ *                    Open in VS Code (at the node's line)
  *                    (a node with a source slot — a Stream — also: Set source…, `slots.ts`;
  *                     a subgraph node also: Open · Move to its own file…; a subgraph's <in>/<out>: nothing)
  *     a group        Rename… · Colour ▸ · Ungroup · Convert group to subgraph
@@ -143,6 +144,8 @@ export interface NodeMenuContext extends MenuContext {
   node: ModelNode;
   /** Run one record, pausing before this node. */
   runTo: () => void;
+  /** Open the file that spells this node in VS Code, at its line. */
+  openInVsCode: () => void;
   /** Move a subgraph's steps to their own file (the file dialog first). */
   extract: () => void;
   /** Show a subgraph's inside; absent when the server sent none for it (`model.inside`) — the item is then greyed. */
@@ -175,6 +178,14 @@ export function nodeMenu(context: NodeMenuContext): Entry[] {
       disabled: context.state.busy,
       attrs: { "data-command": "run-to" },
       onSelect: context.runTo,
+    },
+    {
+      type: "item",
+      key: "vscode-node",
+      label: "Open in VS Code",
+      hint: "the YAML at this node's line, in VS Code on the editor's machine",
+      attrs: { "data-command": "vscode-node" },
+      onSelect: context.openInVsCode,
     },
   ];
   if (context.slots !== undefined && context.slots.length > 0) {

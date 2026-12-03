@@ -58,6 +58,7 @@ import {
   type ModelNode,
 } from "../model";
 import { editsAsMap } from "../maps";
+import { nodeBy, nodeMark, paramLock, setBy } from "../scopes";
 import { isSourceSlot } from "../slots";
 import { ParamWidget, valuesOf } from "./ParamWidget";
 
@@ -94,7 +95,7 @@ function classLine(node: ModelNode): string {
 }
 
 export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
-  const { graph, form, run, setParam, chooseSlot, editMap } = useEditor();
+  const { graph, form, run, scoped, setParam, chooseSlot, editMap } = useEditor();
   const node = data.node;
   const step = data.step;
   const label = step === undefined ? "" : stepLabel(node);
@@ -116,6 +117,7 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
   const traced = status === undefined ? undefined : run?.trace.nodes.find((entry) => entry.node === node.name);
   const generation = run?.generations[node.name];
   const down = useContext(DownContext);
+  const mark = nodeMark(scoped, node.name);
   const updateNodeInternals = useUpdateNodeInternals();
   // the handles moved: React Flow measures them again — only on a TURN, never as a card mounts (measured: re-measuring
   // every card on mount held back the first fit of a host's panel and of a subgraph's inside)
@@ -129,8 +131,9 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
 
   return (
     <div
-      className={`gnode kind-${node.kind}${down ? " down" : ""}${selected ? " selected" : ""}${status ? ` run-${status.replace(" ", "-")}` : ""}`}
+      className={`gnode kind-${node.kind}${down ? " down" : ""}${selected ? " selected" : ""}${mark ? ` scope-${mark}` : ""}${nodeBy(scoped, node.name) === "step" ? " step-set" : ""}${status ? ` run-${status.replace(" ", "-")}` : ""}`}
       data-node={node.name}
+      data-scope-mark={mark || undefined}
       data-kind={node.kind}
       data-class={node.class_path}
       data-run-status={status}
@@ -140,9 +143,18 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
       <div className="title">
         {runIn && <SocketHandle node={node} kind="in" name={runIn.name} type={runIn.type} doc={runIn.doc} run />}
         <NodeName node={node} label={label} />
-        <span className="badge" data-step={step === undefined ? undefined : String(step + 1)}>
-          {step === undefined ? node.kind : `step ${step + 1}`}
-        </span>
+        {node.opens ? (
+          <span className="title-end">
+            <span className="badge" data-step={step === undefined ? undefined : String(step + 1)}>
+              {step === undefined ? node.kind : `step ${step + 1}`}
+            </span>
+            <ConfigOpen node={node} />
+          </span>
+        ) : (
+          <span className="badge" data-step={step === undefined ? undefined : String(step + 1)}>
+            {step === undefined ? node.kind : `step ${step + 1}`}
+          </span>
+        )}
         <div className="cls" data-subtitle>
           {label ? `${node.name} · ${classLine(node)}` : classLine(node)}
         </div>
@@ -194,36 +206,49 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
           )}
         </div>
       ))}
-      {params.map((param) => (
-        <div className="row param" key={`param:${param.name}`}>
-          {!block && <SocketHandle node={node} kind="in" name={param.name} type={param.type} doc={param.doc} small />}
-          <label title={param.doc}>{param.name}</label>
-          <ParamWidget
-            key={graph} // another graph's node of the same name gets fresh widgets, never this graph's typed draft
-            param={param}
-            schema={{ ...param.schema, ...(schemas[param.name] ?? {}) }}
-            onCommit={(value) => setParam(node.name, param.name, value)}
-            values={values}
-            oneRow
-          />
-          {editsAsMap(param, { ...param.schema, ...(schemas[param.name] ?? {}) }) && (
-            <button
-              type="button"
-              className="edit-map nodrag"
-              data-edit-map={param.name}
-              title={`edit the entries of ${param.name}`}
-              onDoubleClick={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation(); // the card's own click shows its run entry; this one is the map's
-                editMap(node.name, param.name);
-              }}
-            >
-              edit…
-            </button>
-          )}
-          {block && <BlockOutput node={node} name={param.name} />}
-        </div>
-      ))}
+      {params.map((param) => {
+        const set = setBy(scoped, node.name, param.name);
+        const lock = paramLock(scoped, node.name, param.name);
+        return (
+          <div
+            className={`row param${set ? " scope-set" : ""}${set === "step" ? " step-set" : ""}`}
+            key={`param:${param.name}`}
+            data-scope-set={set ? param.name : undefined}
+            data-set-by={set || undefined}
+            title={lock || undefined}
+          >
+            {!block && <SocketHandle node={node} kind="in" name={param.name} type={param.type} doc={param.doc} small />}
+            <label title={lock || param.doc}>{param.name}</label>
+            <fieldset className="scope-lock" disabled={lock !== ""}>
+              <ParamWidget
+                key={graph} // another graph's node of the same name gets fresh widgets, never this graph's typed draft
+                // a card's row is too narrow for `key = value`: what the scope sets is shown as the value itself
+                param={set && param.ref ? { ...param, ref: "" } : param}
+                schema={{ ...param.schema, ...(schemas[param.name] ?? {}) }}
+                onCommit={(value) => setParam(node.name, param.name, value)}
+                values={values}
+                oneRow
+              />
+              {editsAsMap(param, { ...param.schema, ...(schemas[param.name] ?? {}) }) && (
+                <button
+                  type="button"
+                  className="edit-map nodrag"
+                  data-edit-map={param.name}
+                  title={`edit the entries of ${param.name}`}
+                  onDoubleClick={(event) => event.stopPropagation()}
+                  onClick={(event) => {
+                    event.stopPropagation(); // the card's own click shows its run entry; this one is the map's
+                    editMap(node.name, param.name);
+                  }}
+                >
+                  edit…
+                </button>
+              )}
+            </fieldset>
+            {block && <BlockOutput node={node} name={param.name} />}
+          </div>
+        );
+      })}
       {!block && outputs.map((socket, index) => (
         <div className="row out" key={`out:${socket.name}`}>
           <span className="label">
@@ -254,6 +279,26 @@ function BlockOutput({ node, name }: { node: ModelNode; name: string }) {
   const socket = node.outputs.find((output) => output.name === name);
   if (socket === undefined) return null;
   return <SocketHandle node={node} kind="out" name={socket.name} type={socket.type} doc={socket.doc} small />;
+}
+
+/**
+ * A card whose class starts a config (a workflow step that runs one, `node.opens`): its button opens that config with
+ * what the step hands it (a double-click on the card does the same). It sits in the title row: the card gains no row.
+ */
+function ConfigOpen({ node }: { node: ModelNode }) {
+  const { openConfig } = useEditor();
+  return (
+    <button
+      type="button"
+      className="sub-open config-open nodrag"
+      data-open-config={node.name}
+      title={`open the config its ${node.opens} names, run with what this step hands it (double-click the card does the same)`}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onClick={() => openConfig(node.name)}
+    >
+      open ▸
+    </button>
+  );
 }
 
 /** A subgraph node's own look: the steps it holds, and the button that shows them (a double-click does the same). */

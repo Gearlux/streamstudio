@@ -60,6 +60,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import {
+  getScoped,
   ApiError,
   addStep,
   addWire,
@@ -72,6 +73,7 @@ import {
   extractSubgraph,
   getForm,
   getGraph,
+  openGraphInVsCode,
   getPalette,
   getTypes,
   getWorkspace,
@@ -104,6 +106,7 @@ import {
   setParamAndSaveSettings,
   setSlot,
   trace,
+  configOf,
   undo as postUndo,
   type Copied,
   type DraggedEnd,
@@ -114,6 +117,8 @@ import {
   runAll as postRunAll,
   stopJob as postStopJob,
   type Job,
+  type Passed,
+  type ScopedGraph,
 } from "./api";
 import { addPlan, draggedWire } from "./cards";
 import { Canvas, type CanvasMenuRequest, type LayoutChange, type PaletteGesture } from "./canvas/Canvas";
@@ -202,6 +207,28 @@ import { RunPanel } from "./panels/RunPanel";
 import { SettingsForm } from "./panels/SettingsForm";
 import { SizeEdge } from "./panels/SizeEdge";
 import { JobBar, RunAll } from "./panels/RunAll";
+import { ScopeChooser } from "./panels/ScopeChooser";
+import { ScopeLine } from "./panels/ScopeLine";
+import {
+  chainFor,
+  escapeGoesTo,
+  drawnGraph,
+  isDrawn,
+  marksOf,
+  originOf,
+  paramLock,
+  passedFor,
+  scopeLabel,
+  settingLine,
+  splitMoves,
+  startingScopes,
+  stillReading,
+  structureLocked,
+  structureRefusal,
+  undeclaredPassed,
+  viewFor,
+  type Origin,
+} from "./scopes";
 import { POLL_MS, firstRunning, latestFor } from "./runall";
 import { addedMember, beside, inputTarget, insertTarget, shiftsMembers, wireTarget, type InsertTarget } from "./oplists";
 import { HOLDER_OFFSET, outerHolders, sequenceNodeId } from "./sequences";
@@ -219,6 +246,7 @@ import { addableSpecs } from "./sidebar";
 import { sourceSlots, type Slot } from "./slots";
 import { selectedAnchor, spotBeside, stepName, uniqueName } from "./steps";
 import { useToasts } from "./toast";
+import { changedUnderUnsavedMessage, differs, openedMessage, readAgainMessage, saveFirstQuestion } from "./vscode";
 import { clampWidth, initialWidth, MIN_WIDTH, readWidth, writeWidth, type Sidebar } from "./widths";
 import { Toasts } from "./Toasts";
 import { connectionEnds, deleteWires, drawWire, selectedWires, type Connected, type WireEnds } from "./wires";
@@ -337,6 +365,12 @@ function Editor() {
   const [editing, setEditing] = useState<Editing>(null);
   /** The subgraph level asked for (`""` = the top); what is DRAWN is the deepest part of it the document holds. */
   const [level, setLevel] = useState("");
+  /** The bar's scope choice per graph, for the page's life: what Run and Run all run it under (`scopes.ts`). */
+  const [scopesOf, setScopesOf] = useState<Record<string, string[]>>({});
+  /** The workflow steps the shown config was opened through, the outermost first (`scopes.ts`). */
+  const [origins, setOrigins] = useState<Origin[]>([]);
+  /** The scopes each graph declares, as its last answer carrying them said. */
+  const declaredOf = useRef<Record<string, string[]>>({});
   /**
    * The unsaved work the last session kept (`recovery.ts`): no graph is loaded until the question is answered — a
    * graph loaded first would be read from the disk the recovered texts are meant to replace.
@@ -387,8 +421,97 @@ function Editor() {
   // The latest graph for handlers that run after an await — a closure's copy would be one answer behind.
   const graphRef = useRef(graph);
   graphRef.current = graph;
+  if (graph !== null && graph.scopes !== undefined) declaredOf.current[graph.name] = graph.scopes;
+  const graphName = graph?.name;
+  const declared = graphName === undefined ? [] : (declaredOf.current[graphName] ?? []);
+  /** The scopes the graph runs under: the bar's choice, of the scopes it declares. */
+  const chosenScopes = useMemo(
+    () => (graphName === undefined ? [] : (scopesOf[graphName] ?? []).filter((scope) => declared.includes(scope))),
+    [graphName, scopesOf, declared],
+  );
+  const origin = originOf(origins, graphName);
+  const passed = useMemo(() => passedFor(origins, graphName), [origins, graphName]);
+  // read by handlers after an await, like `graphRef`
+  const openedAs = origin === undefined ? "" : `${origin.title} of ${origin.from}`;
+  const runUnder = useRef({ scopes: chosenScopes, passed, openedAs });
+  runUnder.current = { scopes: chosenScopes, passed, openedAs };
+  const originsRef = useRef(origins);
+  originsRef.current = origins;
+  // any graph but the end of the chain shown: the chain is forgotten
+  useEffect(() => {
+    setOrigins((chain) => {
+      const kept = chainFor(chain, graphName);
+      return kept.length === chain.length ? chain : kept;
+    });
+  }, [graphName]);
+  const chooseScopes = useCallback(
+    (scopes: string[]) => {
+      if (graphName !== undefined) setScopesOf((held) => ({ ...held, [graphName]: scopes }));
+    },
+    [graphName],
+  );
+  /** The latest `GET …/scoped` answer: the graph as it reads under the scopes ticked, with a step's settings
+   * (`scopes.ts`). */
+  const [scopedAnswer, setScopedAnswer] = useState<ScopedGraph | null>(null);
+  /** Per graph, where the person moved a card only a scope draws — for the page's life, no file holds it. */
+  const [movedOf, setMovedOf] = useState<Record<string, Positions>>({});
+  const scopeKey = chosenScopes.join(",");
+  const passedKey = JSON.stringify(passed);
+  // read again for every drawing the server answers: an edit, an undo or a Revert changes what the scope reads
+  useEffect(() => {
+    const scopes = scopeKey === "" ? [] : scopeKey.split(",");
+    const handed = JSON.parse(passedKey) as Passed;
+    if (graphName === undefined || !isDrawn(scopes, handed)) {
+      setScopedAnswer(null);
+      return;
+    }
+    let live = true;
+    getScoped(graphName, scopes, handed).then(
+      (answer) => live && setScopedAnswer(answer),
+      (exc) => {
+        if (!live) return;
+        setScopedAnswer(null);
+        push("error", errorMessage(exc));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [graphName, scopeKey, passedKey, graph?.model, push]);
+  const scopedView = viewFor(scopedAnswer, graphName, chosenScopes, passed);
+  const moved = graphName === undefined ? undefined : movedOf[graphName];
+  /** The graph the canvas and the panels draw: itself, or its reading under the ticked scopes and the step's settings. */
+  const drawn = useMemo(() => (graph === null ? null : drawnGraph(graph, scopedView, moved)), [graph, scopedView, moved]);
+  const scopedRef = useRef({ view: scopedView, drawn });
+  scopedRef.current = { view: scopedView, drawn };
+  /** The drawn graph, read at the gesture: without a scope the latest answer itself (`graphRef`). */
+  const drawnNow = useCallback(
+    (): Graph | null =>
+      isDrawn(runUnder.current.scopes, runUnder.current.passed) ? scopedRef.current.drawn : graphRef.current,
+    [],
+  );
+  /** A gesture that adds, removes, renames or rewires, where the drawing forbids it: refused in words (`scopes.ts`). */
+  const structureRefused = useCallback((): boolean => {
+    const { scopes } = runUnder.current;
+    if (!structureLocked(scopes, scopedRef.current.view) || graphRef.current === null) return false;
+    push("warning", structureRefusal(fileOf(graphRef.current), scopes));
+    return true;
+  }, [push]);
+  /** An edit of one value in such a drawing: refused when the scope or the step sets it (or that is not read yet). */
+  const valueRefused = useCallback(
+    (node: string, param: string): boolean => {
+      const { scopes, passed: handed, openedAs: step } = runUnder.current;
+      if (!isDrawn(scopes, handed) || graphRef.current === null) return false;
+      const view = scopedRef.current.view;
+      const why = view === null ? stillReading(fileOf(graphRef.current), scopes) : paramLock(marksOf(view, step), node, param);
+      if (why !== "") push("warning", why);
+      return why !== "";
+    },
+    [push],
+  );
+
   // The level drawn: an undo, a delete or a rename elsewhere may have taken the asked-for one away.
-  const shown = graph === null ? "" : existingLevel(graph.model, level);
+  const shown = drawn === null ? "" : existingLevel(drawn.model, level);
   const levelRef = useRef(shown);
   levelRef.current = shown;
   useEffect(() => {
@@ -397,9 +520,9 @@ function Editor() {
 
   /** The model of the level drawn, read at the gesture (after an await the closure's copy is one answer behind). */
   const viewNow = useCallback((): Model => {
-    const current = graphRef.current;
+    const current = drawnNow();
     return current === null ? EMPTY_MODEL : (levelModel(current.model, levelRef.current) ?? EMPTY_MODEL);
-  }, []);
+  }, [drawnNow]);
 
   useEffect(() => {
     listGraphs().then(
@@ -801,7 +924,7 @@ function Editor() {
   /** Show the inside of the subgraph node `name` — the server must have sent it (`model.inside`). */
   const openSubgraph = useCallback(
     (name: string) => {
-      const current = graphRef.current;
+      const current = drawnNow();
       if (current === null) return;
       if (levelModel(current.model, name) === undefined) {
         push("error", `${fileOf(current)}: the editor sent no inside for ${name}, so it cannot be shown`);
@@ -809,8 +932,51 @@ function Editor() {
       }
       goTo(name);
     },
-    [goTo, push],
+    [drawnNow, goTo, push],
   );
+
+  /**
+   * Open the config the workflow step `node` starts (`scopes.ts`): the server reads the step built under the shown
+   * graph's scopes and passed settings and answers the config's graph with what the step hands it; the config is shown
+   * under the scopes it passes on, and the chain remembers where it came from.
+   */
+  const openConfig = useCallback(
+    async (node: string) => {
+      const current = graphRef.current;
+      if (current === null) return;
+      try {
+        const { scopes, passed: handed } = runUnder.current;
+        const opened = await configOf(current.name, node, scopes, handed);
+        const [schema, list] = await Promise.all([getForm(opened.graph.name), listGraphs()]);
+        const step: Origin = {
+          from: current.name,
+          fromLevel: levelRef.current,
+          node,
+          title: opened.title,
+          graph: opened.graph.name,
+          scopes: opened.scopes,
+          settings: opened.settings,
+        };
+        setOrigins((chain) => [...chainFor(chain, current.name), step]);
+        setScopesOf((held) => ({ ...held, [opened.graph.name]: startingScopes(opened.scopes, opened.graph.scopes ?? []) }));
+        setGraphs(list);
+        present(opened.graph, schema);
+      } catch (exc) {
+        push("error", errorMessage(exc));
+      }
+    },
+    [present, push],
+  );
+
+  /** Back to the graph the shown config was opened from, at the level it was shown at. */
+  const backToOrigin = useCallback(async () => {
+    const chain = originsRef.current;
+    const last = chain[chain.length - 1];
+    if (last === undefined) return;
+    setOrigins(chain.slice(0, -1));
+    linkedLevel.current = last.fromLevel;
+    await load(last.from);
+  }, [load]);
 
   // ---- the host's panel (`?embed=1`, `host.ts`): what the page tells it, and the one command it takes ---------------
 
@@ -944,7 +1110,7 @@ function Editor() {
   const rename = useCallback(
     async (node: string, name: string): Promise<boolean> => {
       const current = graphRef.current;
-      if (current === null) return false;
+      if (current === null || structureRefused()) return false;
       try {
         const next = await renameNode(current.name, node, name);
         timeline.current.rekey(node, name);
@@ -1058,7 +1224,7 @@ function Editor() {
   const addClass = useCallback(
     async (spec: { class_path: string; kind?: string }, at?: XY, given?: InsertTarget, wire?: DraggedEnd): Promise<void> => {
       const current = graphRef.current;
-      if (current === null) return;
+      if (current === null || structureRefused()) return;
       const target = given ?? targetNow();
       const view = viewNow();
       // named on the level drawn: `threshold` at the top, `prep/threshold` inside prep (a list member is named by
@@ -1100,17 +1266,30 @@ function Editor() {
       const current = graphRef.current;
       if (current === null) return false;
       const hasPositions = positions !== undefined && Object.keys(positions).length > 0;
+      const places = (drawnNow() ?? current).positions;
       const before = Object.fromEntries(
         Object.keys(positions ?? {})
-          .map((name) => [name, current.positions[name]] as const)
+          .map((name) => [name, places[name]] as const)
           .filter(([, xy]) => xy !== undefined),
       ) as Positions;
+      // a card only a scope draws is moved on the page alone: the graph has no such card to keep a place for
+      let saved = positions ?? {};
+      if (hasPositions && isDrawn(runUnder.current.scopes, runUnder.current.passed)) {
+        const split = splitMoves(saved, current);
+        saved = split.saved;
+        if (Object.keys(split.own).length > 0)
+          setMovedOf((held) => ({ ...held, [current.name]: { ...held[current.name], ...split.own } }));
+        if (Object.keys(saved).length === 0 && groups === undefined) {
+          if (record) timeline.current.record({ kind: "positions", before, after: positions! });
+          return true;
+        }
+      }
       try {
         let next: Graph = current;
         let dirty = true; // positions set since the last Save make the graph dirty (the answer is the bare map)
         // the WHOLE map the page draws; the server merges it over what it holds until Save (a partial map is safe too)
         if (hasPositions)
-          next = { ...(graphRef.current ?? next), positions: await putPositions(current.name, { ...current.positions, ...positions! }) };
+          next = { ...(graphRef.current ?? next), positions: await putPositions(current.name, { ...current.positions, ...saved }) };
         if (groups !== undefined) {
           const answer = await putGroups(current.name, groups);
           next = { ...next, groups: answer.groups };
@@ -1367,7 +1546,7 @@ function Editor() {
   const removeNodes = useCallback(
     async (nodes: string[]) => {
       const current = graphRef.current;
-      if (current === null || nodes.length === 0) return;
+      if (current === null || nodes.length === 0 || structureRefused()) return;
       const shifting = shiftsMembers(viewNow(), nodes);
       if (shifting) {
         selectOnly([]);
@@ -1403,6 +1582,7 @@ function Editor() {
   );
 
   const cut = useCallback(async () => {
+    if (structureRefused()) return;
     const nodes = selectedNow();
     if (await copy()) await removeNodes(nodes);
   }, [copy, removeNodes, selectedNow]);
@@ -1410,7 +1590,7 @@ function Editor() {
   const paste = useCallback(
     async (at?: XY) => {
       const current = graphRef.current;
-      if (current === null) return;
+      if (current === null || structureRefused()) return;
       const after = anchorNow(); // where it goes is decided at the key press, before any wait
       // a copy still on its way is waited for — the paste is never dropped; a failed copy said why in its own toast
       const copied = copying.current !== null ? await copying.current : clipboard.current;
@@ -1436,7 +1616,7 @@ function Editor() {
   const onWire = useCallback(
     async (connection: Connected, map?: string) => {
       const current = graphRef.current;
-      if (current === null) return;
+      if (current === null || structureRefused()) return;
       let ends = connectionEnds(connection);
       if (ends !== undefined && map !== undefined) {
         // a values card's key dropped on a map: the person names the entry it goes into
@@ -1454,13 +1634,15 @@ function Editor() {
         if (answer === null) return;
         ends = { ...ends, target_socket: `${map}.${answer.value}` };
       }
+      // a value a step sets is not wired over either: the run from here would still be handed the step's
+      if (ends !== undefined && valueRefused(ends.target, ends.target_socket.split(".")[0])) return;
       void drawWire(ends, {
         add: (wire) => addWire(current.name, wire),
         accept: (next) => accept(next, { kind: "document" }),
         refuse: (message) => push("warning", message),
       });
     },
-    [accept, ask, push, viewNow],
+    [accept, ask, push, structureRefused, valueRefused, viewNow],
   );
 
   /**
@@ -1471,6 +1653,8 @@ function Editor() {
     const current = graphRef.current;
     if (current === null) return;
     const nodes = withoutHost(viewNow(), selectedNow());
+    // a box is the page's own and may go under a scope too; cards and wires are the graph's
+    if ((nodes.length > 0 || selectedGroupsNow().length === 0) && structureRefused()) return;
     if (nodes.length > 0) {
       void removeNodes(nodes);
       return;
@@ -1547,13 +1731,14 @@ function Editor() {
    */
   const commitParam = useCallback(
     (node: string, param: string, value: Json): Promise<boolean> => {
+      if (valueRefused(node, param)) return Promise.resolve(false);
       const writing = settingsOnly ? setSettingAndSave(node, param, value) : setParam(node, param, value);
       // a host's `commit` waits for every write on its way (`commitAsked`)
       writes.current.add(writing);
       void writing.finally(() => writes.current.delete(writing));
       return writing;
     },
-    [setParam, setSettingAndSave, settingsOnly],
+    [setParam, setSettingAndSave, settingsOnly, valueRefused],
   );
 
   const saveAs = useCallback(async () => {
@@ -1598,6 +1783,89 @@ function Editor() {
       push("error", errorMessage(exc));
     }
   }, [accept, ask, push]);
+
+  /**
+   * View or edit the graph's YAML in VS Code on the editor's machine — with `node`, at its line in the file that spells
+   * it. VS Code shows the disk, so unsaved changes are asked about first: save them, or open the file as it is.
+   */
+  const openInVsCode = useCallback(
+    async (node = "") => {
+      while (writes.current.size > 0) await Promise.allSettled([...writes.current]);
+      const current = graphRef.current;
+      if (current === null) return;
+      if (current.dirty) {
+        const answer = await ask(saveFirstQuestion(fileOf(current)));
+        if (answer === null) return;
+        if (!answer.other) {
+          await save();
+          if (graphRef.current?.dirty) return; // the Save was refused, and said why
+        }
+      }
+      const shown = graphRef.current;
+      if (shown === null || shown.name !== current.name) return;
+      // a card only a scope draws is none of the graph's: its file opens without a line
+      const known = node !== "" && findNode(shown.model, node) !== undefined;
+      try {
+        push("info", openedMessage(await openGraphInVsCode(shown.name, known ? node : "")));
+      } catch (exc) {
+        push("error", errorMessage(exc));
+      }
+    },
+    [ask, push, save],
+  );
+
+  /**
+   * Back at the page (from VS Code, say): the graph shown is read again, and drawn when it reads differently. While
+   * anything is unsaved the editor keeps its own copy — a file changed under it is said once, never taken.
+   */
+  const reading = useRef(false);
+  const diskWarned = useRef("");
+  const followDisk = useCallback(async () => {
+    if (reading.current) return;
+    reading.current = true;
+    try {
+      while (writes.current.size > 0) await Promise.allSettled([...writes.current]);
+      const shown = graphRef.current;
+      if (shown === null) return;
+      const fresh = await getGraph(shown.name);
+      if (graphRef.current !== shown) return; // an edit or another graph came first: its answer is the newer one
+      if (fresh.disk_changed) {
+        if (diskWarned.current !== fresh.name) push("warning", changedUnderUnsavedMessage(fileOf(fresh)));
+        diskWarned.current = fresh.name;
+        return;
+      }
+      diskWarned.current = "";
+      if (!differs(shown, fresh)) return;
+      const schema = await getForm(fresh.name);
+      if (graphRef.current !== shown) return;
+      if (fresh.dirty) {
+        // the settings file followed the disk while something else is unsaved: the history is still the editor's
+        accept(fresh, undefined, false);
+        setForm(schema);
+      } else {
+        linkedLevel.current = levelRef.current;
+        present(fresh, schema);
+      }
+      push("info", readAgainMessage(fileOf(fresh)));
+    } catch (exc) {
+      push("error", errorMessage(exc));
+    } finally {
+      reading.current = false;
+    }
+  }, [accept, present, push]);
+  const followDiskRef = useRef(followDisk);
+  followDiskRef.current = followDisk;
+  useEffect(() => {
+    const back = () => {
+      if (document.visibilityState === "visible") void followDiskRef.current();
+    };
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      window.removeEventListener("focus", back);
+      document.removeEventListener("visibilitychange", back);
+    };
+  }, []);
 
   const open = useCallback(async () => {
     const current = graphRef.current;
@@ -1648,9 +1916,14 @@ function Editor() {
     const current = graphRef.current;
     if (current === null) return;
     try {
-      const { problems } = await checkGraph(current.name);
-      if (problems.length === 0) push("info", `${fileOf(current)}: no problems`);
-      else setDialog({ kind: "check", file: fileOf(current), problems });
+      // under a scope or with a step's settings, the problems of the graph as it is drawn
+      const view = scopedRef.current.view;
+      const { problems } = view === null ? await checkGraph(current.name) : view;
+      const under = view === null || view.scopes.length === 0 ? "" : ` under scope ${scopeLabel(view.scopes)}`;
+      const handed = view === null || Object.keys(view.passed).length === 0 ? "" : " with the step's settings";
+      const file = `${fileOf(current)}${under}${handed}`;
+      if (problems.length === 0) push("info", `${file}: no problems`);
+      else setDialog({ kind: "check", file, problems });
     } catch (exc) {
       push("error", errorMessage(exc));
     }
@@ -1675,7 +1948,7 @@ function Editor() {
   const toSubgraph = useCallback(
     async (nodes: string[], base = "subgraph", box?: { id: string; corner?: XY }): Promise<string | undefined> => {
       const current = graphRef.current;
-      if (current === null || nodes.length === 0) return undefined;
+      if (current === null || nodes.length === 0 || structureRefused()) return undefined;
       const level = levelRef.current;
       // named on the level of the steps it takes: `subgraph` at the top, `prep/subgraph` inside prep
       const taken = viewNow().nodes.map((node) => shortName(node.name));
@@ -1765,7 +2038,7 @@ function Editor() {
   const insertTemplate = useCallback(
     async (name: string, at?: XY) => {
       const current = graphRef.current;
-      if (current === null) return;
+      if (current === null || structureRefused()) return;
       const after = anchorNow();
       if (after === undefined) {
         push("error", `${fileOf(current)}: nothing to insert after — select a node first`);
@@ -1803,7 +2076,7 @@ function Editor() {
   const insertStepsFile = useCallback(
     async (at?: XY) => {
       const current = graphRef.current;
-      if (current === null) return;
+      if (current === null || structureRefused()) return;
       const after = anchorNow();
       if (after === undefined) {
         push("error", `${fileOf(current)}: nothing to insert after — select a node first`);
@@ -1824,7 +2097,7 @@ function Editor() {
   const extract = useCallback(
     async (node: string) => {
       const current = graphRef.current;
-      if (current === null) return;
+      if (current === null || structureRefused()) return;
       const answer = await askFile({
         mode: "save",
         title: `Move ${node}'s steps to their own file`,
@@ -1861,7 +2134,7 @@ function Editor() {
       const found = slotOf(node, slot);
       setContext(null);
       setPalette(null);
-      if (found !== undefined) setSlotAsked(found);
+      if (found !== undefined && !structureRefused()) setSlotAsked(found);
     },
     [slotOf],
   );
@@ -1884,6 +2157,7 @@ function Editor() {
     async (entries: { key: string; text: string }[]): Promise<string | null> => {
       const current = graphRef.current;
       if (current === null || mapAsked === null) return "no graph is open";
+      if (valueRefused(mapAsked.node, mapAsked.param)) return null; // said as a toast; the dialog closes
       try {
         accept(await setMap(current.name, mapAsked.node, mapAsked.param, entries), { kind: "document" });
         return null;
@@ -1891,7 +2165,7 @@ function Editor() {
         return errorMessage(exc);
       }
     },
-    [accept, mapAsked],
+    [accept, mapAsked, valueRefused],
   );
 
   /** Set: ONE edit (`POST …/slot`), one undo entry; a refusal goes back to the dialog, which shows it. */
@@ -1916,7 +2190,7 @@ function Editor() {
 
   const onPalette = useCallback((gesture: PaletteGesture) => {
     const current = graphRef.current;
-    if (current === null) return;
+    if (current === null || structureRefused()) return;
     const view = viewNow();
     const level = levelRef.current;
     // a wire dragged OUT of a source slot and dropped on nothing: the slot is filled by a class and its values (Set
@@ -1983,7 +2257,9 @@ function Editor() {
       setRunning(true);
       try {
         // the host's record for a graph without its own source when a host is there, else record #N (`host.runRecord`)
-        answered(await trace(current.name, runRecord(host, current.model, record), until), null);
+        const { scopes, passed: handed } = runUnder.current;
+        const model = (drawnNow() ?? current).model;
+        answered(await trace(current.name, runRecord(host, model, record), until, scopes, handed), null);
       } catch (exc) {
         answered(null, errorMessage(exc));
       }
@@ -2050,6 +2326,8 @@ function Editor() {
           return void saveAs();
         case "revert":
           return void revert();
+        case "open-vscode":
+          return void openInVsCode();
         case "undo":
         case "redo":
           return void step(id);
@@ -2116,6 +2394,7 @@ function Editor() {
       onRun,
       onStep,
       open,
+      openInVsCode,
       openNew,
       paste,
       renameSelected,
@@ -2132,7 +2411,10 @@ function Editor() {
   );
 
   /** The model of the level drawn, as this render draws it (`viewNow` reads it at a gesture). */
-  const shownView = graph === null ? EMPTY_MODEL : (levelModel(graph.model, shown) ?? EMPTY_MODEL);
+  const shownView = drawn === null ? EMPTY_MODEL : (levelModel(drawn.model, shown) ?? EMPTY_MODEL);
+  /** The field schemas of the drawing: the graph's, with those of the cards only a scope draws. */
+  const drawnForm = useMemo(() => (scopedView === null ? form : { ...form, ...scopedView.form }), [form, scopedView]);
+  const marks = useMemo(() => marksOf(scopedView, openedAs), [scopedView, openedAs]);
   const commandState: CommandState = {
     graph: graph !== null,
     dirty: dirtyShown,
@@ -2181,8 +2463,9 @@ function Editor() {
     for (const part of [bar.current, body.current]) part?.toggleAttribute("inert", recovering);
   }, [recovering]);
   const asking = dialog !== null || slotAsked !== null;
-  const keys = useRef({ runCommand, stateNow, menuOpen, context, asking, palette, level: shown, goTo, recovering });
-  keys.current = { runCommand, stateNow, menuOpen, context, asking, palette, level: shown, goTo, recovering };
+  const fromStep = origin !== undefined;
+  const keys = useRef({ runCommand, stateNow, menuOpen, context, asking, palette, level: shown, goTo, recovering, fromStep, backToOrigin });
+  keys.current = { runCommand, stateNow, menuOpen, context, asking, palette, level: shown, goTo, recovering, fromStep, backToOrigin };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const now = keys.current;
@@ -2193,9 +2476,15 @@ function Editor() {
         return;
       }
       if (now.asking || now.palette !== null || now.recovering || isTyping(event.target)) return;
-      if (event.key === "Escape" && now.level !== "") {
+      const up = event.key === "Escape" ? escapeGoesTo(now.level, now.fromStep) : "nowhere";
+      if (up === "level") {
         event.preventDefault(); // inside a subgraph, Escape goes up one level (the breadcrumb's crumb before it)
         now.goTo(parentLevel(now.level));
+        return;
+      }
+      if (up === "origin") {
+        event.preventDefault(); // at the top of a config opened from a step, Escape goes back to the step's graph
+        void now.backToOrigin();
         return;
       }
       const id = matchShortcut(event);
@@ -2271,10 +2560,10 @@ function Editor() {
     }
     if (request.kind === "wire") {
       const { wire } = request;
-      const taker = graph ? findNode(graph.model, wire.target) : undefined;
+      const taker = drawn ? findNode(drawn.model, wire.target) : undefined;
       const head = wire.target_socket.split(".")[0];
       const param = taker?.params[head];
-      const map = param && editsAsMap(param, { ...param.schema, ...(form[taker.name]?.[head] ?? {}) }) ? head : undefined;
+      const map = param && editsAsMap(param, { ...param.schema, ...(drawnForm[taker.name]?.[head] ?? {}) }) ? head : undefined;
       return wireMenu({
         ends: `${wire.source}.${wire.source_socket} → ${wire.target}.${wire.target_socket}`,
         map,
@@ -2282,7 +2571,7 @@ function Editor() {
         remove: () => {
           const current = graphRef.current;
           setContext(null);
-          if (current === null) return;
+          if (current === null || structureRefused()) return;
           void deleteWires([wire], {
             remove: (wires) => removeWires(current.name, wires),
             accept: (next) => accept(next, { kind: "document" }),
@@ -2291,7 +2580,7 @@ function Editor() {
         },
       });
     }
-    const node = graph ? findNode(graph.model, request.node) : undefined;
+    const node = drawn ? findNode(drawn.model, request.node) : undefined;
     if (!node) return [];
     // the right-clicked node was made the selection a moment ago: the commands see it through the state below
     const state = selection.includes(node.name) ? commandState : { ...commandState, selected: 1, hostSelected: isHostCard(node) };
@@ -2305,25 +2594,30 @@ function Editor() {
         void startRun(node.name);
       },
       extract: () => void extract(node.name),
-      slots: (graph === null ? [] : sourceSlots(levelModel(graph.model, shown) ?? EMPTY_MODEL, node)).map((slot) => ({
+      openInVsCode: () => {
+        setContext(null);
+        void openInVsCode(node.name);
+      },
+      slots: sourceSlots(shownView, node).map((slot) => ({
         slot: slot.slot,
         filled: slot.filled,
         choose: () => chooseSlot(node.name, slot.slot),
       })),
       // Open shows the inside the server sent; without one it stays greyed
-      openSubgraph: graph && levelModel(graph.model, node.name) !== undefined ? () => openSubgraph(node.name) : undefined,
+      openSubgraph: drawn && levelModel(drawn.model, node.name) !== undefined ? () => openSubgraph(node.name) : undefined,
     });
   };
 
-  const model = graph?.model;
+  const model = drawn?.model;
   const shownGraph = graph?.name ?? "";
   const editor = useMemo<EditorApi>(
     () => ({
       graph: shownGraph,
       host,
-      form,
+      form: drawnForm,
       types,
       run,
+      scoped: marks,
       setParam: commitParam,
       rename,
       updateGroup,
@@ -2332,17 +2626,18 @@ function Editor() {
       editing,
       setEditing,
       openSubgraph,
+      openConfig: (name: string) => void openConfig(name),
       innerSteps: (name: string) => (model === undefined ? [] : innerStepsOf(model, name)),
       browse,
       chooseSlot,
       editMap,
     }),
-    [shownGraph, host, form, types, run, commitParam, rename, updateGroup, ungroup, resizeGroup, editing, openSubgraph, model, browse, chooseSlot, editMap],
+    [shownGraph, host, drawnForm, types, run, marks, commitParam, rename, updateGroup, ungroup, resizeGroup, editing, openSubgraph, openConfig, model, browse, chooseSlot, editMap],
   );
 
-  const inspectedNode = graph !== null && inspected !== undefined ? findNode(graph.model, inspected) : undefined;
+  const inspectedNode = drawn !== null && inspected !== undefined ? findNode(drawn.model, inspected) : undefined;
   /** Run sends the host's record: a host is there and the graph has no source of its own (`host.runRecord`). */
-  const fromHost = graph !== null && host !== null && !hasOwnSource(graph.model);
+  const fromHost = drawn !== null && host !== null && !hasOwnSource(drawn.model);
   const targetShown: InsertTarget = graph ? insertTarget(shownView, shown, graph.kind, selectedAnchor(shownView, selection)) : { kind: "none" };
 
   // The full runs: a standalone editor's own (a host runs its graphs itself). The page asks for the jobs once — a run
@@ -2366,13 +2661,13 @@ function Editor() {
   }, [fullRuns, anyRunning, refreshJobs]);
   const heard = (job: Job): void => setJobs((held) => [job, ...held.filter((each) => each.id !== job.id)]);
   const startAll = async (scopes: string[]): Promise<void> => {
-    if (graph !== null) heard(await postRunAll(graph.name, scopes));
+    if (graph !== null) heard(await postRunAll(graph.name, scopes, passed));
   };
   const stopRun = (job: string): void => {
     postStopJob(job).then(heard, (exc) => push("error", errorMessage(exc)));
   };
   const noRunnable =
-    graph !== null && !graph.model.nodes.some((node) => node.name === "runnable")
+    drawn !== null && !drawn.model.nodes.some((node) => node.name === "runnable")
       ? "this graph has no runnable: — a full run runs the object under that key"
       : "";
   const stripJob = fullRuns ? firstRunning(jobs) : undefined;
@@ -2450,6 +2745,15 @@ function Editor() {
                 </option>
               ))}
             </select>
+            {!settingsOnly && graph !== null && (
+              <ScopeChooser
+                key={graph.name}
+                declared={declared}
+                scopes={chosenScopes}
+                onScopes={chooseScopes}
+                passed={origin?.scopes}
+              />
+            )}
           </div>
           <div className="bar-tools">
             <button
@@ -2530,9 +2834,9 @@ function Editor() {
               onClose={toggleSidebar}
             />
           )}
-          {settingsOnly ? null : graph !== null ? (
+          {settingsOnly ? null : graph !== null && drawn !== null ? (
             <Canvas
-              graph={graph}
+              graph={drawn}
               types={types}
               level={shown}
               showMinimap={minimap}
@@ -2551,6 +2855,54 @@ function Editor() {
               onMoveMember={(node, index) => void moveNode(node, index)}
               onOpenSubgraph={openSubgraph}
               onLevel={goTo}
+              onOpenConfig={(name) => void openConfig(name)}
+              origin={
+                origin ? (
+                  <div className="origin-strip" data-origin={origin.from} data-origin-node={origin.node}>
+                    <button
+                      type="button"
+                      className="origin-back"
+                      data-action="origin-back"
+                      title={`back to ${origin.from}`}
+                      onClick={() => void backToOrigin()}
+                    >
+                      ← {origins.map((each) => each.from).join(" › ")}
+                    </button>
+                    <span>
+                      › <b>{origin.title}</b> runs as the step <code>{origin.node}</code> of {origin.from}
+                    </span>
+                    <span data-origin-scopes={origin.scopes.join(",")}>scope passed on: {scopeLabel(origin.scopes)}</span>
+                    {undeclaredPassed(origin.scopes, declared).length > 0 && (
+                      <span className="origin-warn" data-origin-undeclared>
+                        not a scope of {origin.title}: {undeclaredPassed(origin.scopes, declared).join(", ")}
+                      </span>
+                    )}
+                    {Object.entries(origin.settings).map(([key, value]) => (
+                      <code key={key} data-passed={key}>
+                        {settingLine(key, value)}
+                      </code>
+                    ))}
+                    {Object.keys(origin.settings).length > 0 && (
+                      <button
+                        type="button"
+                        className="origin-back"
+                        data-action="origin-leave"
+                        title={`show ${origin.title} as its own file, without the step's settings: runs from here no longer send them`}
+                        onClick={() => setOrigins([])}
+                      >
+                        without the step
+                      </button>
+                    )}
+                    {isDrawn(chosenScopes, passed) && (
+                      <ScopeLine scopes={chosenScopes} step={Object.keys(passed).length > 0} view={scopedView} />
+                    )}
+                  </div>
+                ) : chosenScopes.length > 0 ? (
+                  <div className="origin-strip">
+                    <ScopeLine scopes={chosenScopes} step={false} view={scopedView} />
+                  </div>
+                ) : undefined
+              }
             />
           ) : (
             <div className="canvas empty-canvas">
@@ -2611,13 +2963,18 @@ function Editor() {
             {sideTab === "text" && (
               <>
                 <h2 title={graph?.path}>{graph ? fileTitle(graph) : ""}</h2>
+                {graph && (
+                  <button type="button" className="button" data-open-vscode onClick={() => runCommand("open-vscode")}>
+                    Open in VS Code
+                  </button>
+                )}
                 <pre data-yaml>{graph?.text ?? ""}</pre>
               </>
             )}
-            {sideTab === "settings" && graph !== null && (
+            {sideTab === "settings" && graph !== null && drawn !== null && (
               <SettingsForm
                 key={graph.name}
-                graph={graph}
+                graph={drawn}
                 level={shown}
                 all={allParams[graph.name] === true}
                 onAll={(all) => setAllParams((ticked) => ({ ...ticked, [graph.name]: all }))}
@@ -2638,7 +2995,7 @@ function Editor() {
                 inspectedName={inspected}
                 inspected={inspectedNode}
                 onInspect={setInspected}
-                form={form}
+                form={drawnForm}
                 busy={running}
                 host={host}
                 fromHost={fromHost}
@@ -2655,6 +3012,10 @@ function Editor() {
                       onAsked={() => setPlanAsked(false)}
                       onStart={startAll}
                       onStop={stopRun}
+                      scopes={chosenScopes}
+                      declared={declared}
+                      onScopes={chooseScopes}
+                      passed={passed}
                     />
                   ) : null
                 }
@@ -2673,7 +3034,7 @@ function Editor() {
             slot={slotAsked}
             specs={addable}
             types={types}
-            model={levelModel(graph.model, shown) ?? EMPTY_MODEL}
+            model={shownView}
             onSet={writeSlot}
             onCancel={() => setSlotAsked(null)}
           />

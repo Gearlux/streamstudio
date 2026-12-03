@@ -98,6 +98,8 @@ export interface ModelNode {
   source_file: string;
   note: string;
   alias_of: string;
+  /** The parameter naming a config this card's class starts (a workflow step that runs a config); `""` otherwise. */
+  opens?: string;
 }
 
 export interface Wire {
@@ -156,6 +158,10 @@ export interface Graph extends GraphSummary {
   /** The sidecar's `groups:` block — boxes drawn around nodes, never part of the document (`groups.ts`). */
   groups: Group[];
   history_depth: number;
+  /** Present (`true`) only while unsaved work is held AND a file of the graph says something else on disk now. */
+  disk_changed?: boolean;
+  /** The scopes the graph declares (`quick: !scope:quick`) — what the bar's scope chooser offers. */
+  scopes?: string[];
 }
 
 /** `GET api/graphs/<name>/form`: per node, the JSON-schema `properties` of its constructor. */

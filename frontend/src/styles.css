@@ -560,6 +560,36 @@ button { font: inherit; }
 .map-add { align-self: flex-start; margin-top: 4px; }
 .gnode .edit-map { margin-left: 4px; font-size: 11px; background: #2c2c3c; color: #cfcfdc; border: 1px solid #44445a; border-radius: 3px; cursor: pointer; }
 
+/* ---------------------------------------------------------------- the scope chooser and a config's origin (scopes.ts) */
+.scope-chooser { position: relative; display: inline-flex; }
+.scope-chooser .scope-list { position: absolute; top: calc(100% + 4px); left: 0; z-index: 30; display: flex; flex-direction: column; gap: 4px; min-width: 140px; padding: 6px 10px; background: var(--raised); border: 1px solid var(--line-2); border-radius: 6px; box-shadow: var(--shadow); font-size: 12px; }
+.scope-chooser .scope-option { display: flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; }
+.gnode .title .title-end { display: inline-flex; align-items: center; gap: 4px; }
+.gnode .title .config-open { padding: 0 6px; font-size: 10px; line-height: 14px; }
+.canvas .origin-strip { position: absolute; top: 8px; left: 10px; right: 10px; z-index: 6; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 4px 10px; background: #1b2733f0; border: 1px solid #4fc3f7; border-radius: 6px; font-size: 12px; box-shadow: var(--shadow); }
+.canvas .origin-strip .origin-back { background: transparent; color: #4fc3f7; border: 0; padding: 0; cursor: pointer; font: inherit; }
+.canvas .origin-strip .origin-back:hover { text-decoration: underline; }
+.canvas .origin-strip code { font-family: var(--mono); font-size: 11px; color: var(--text); }
+.canvas .origin-strip .origin-warn { color: #ffb74d; }
+.canvas.with-origin .crumbs { top: 44px; }
+.canvas .origin-strip .scope-line { display: contents; }
+.canvas .origin-strip .scope-line b { color: #4fc3f7; }
+/* the graph drawn under a scope: a value the scope sets is marked on its row, a card it writes is dashed; neither is
+   edited here (`scopes.ts`). The fieldset only carries `disabled` — the row's layout is the card's own. */
+.gnode .scope-lock { display: contents; }
+.gnode.scope-changed { border-color: #4fc3f7; }
+.gnode.scope-new { border: 1px dashed #4fc3f7; }
+.gnode .row.scope-set { background: #4fc3f724; box-shadow: inset 3px 0 0 #4fc3f7; }
+.gnode .row.scope-set label { color: #4fc3f7; opacity: 1; }
+.field.scope-set { box-shadow: inset 3px 0 0 #4fc3f7; padding-left: 8px; }
+.field.scope-set > span { color: #4fc3f7; }
+/* a value the step a config was opened from sets: marked as a scope's is, in its own colour (the strip's settings too) */
+.canvas .origin-strip code[data-passed] { color: #b39ddb; }
+.gnode.step-set.scope-changed, .gnode.step-set.scope-new { border-color: #b39ddb; }
+.gnode .row.scope-set.step-set { background: #b39ddb2e; box-shadow: inset 3px 0 0 #b39ddb; }
+.gnode .row.scope-set.step-set label { color: #b39ddb; }
+.field.scope-set.step-set { box-shadow: inset 3px 0 0 #b39ddb; }
+.field.scope-set.step-set > span { color: #b39ddb; }
 /* sequences: a runnable's list of runnables in one box (`sequences.ts`) — like a group's frame, but the canvas places
    what is in it; the `then` wires run between its members' title bars */
 .react-flow__node-sequence { padding: 0 !important; border: 0 !important; background: transparent !important; box-shadow: none !important; pointer-events: none !important; }

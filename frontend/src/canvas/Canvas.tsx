@@ -57,6 +57,7 @@ import {
   type DragEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
 import {
   Background,
@@ -184,6 +185,10 @@ export interface CanvasProps {
   onOpenSubgraph?: (name: string) => void;
   /** A breadcrumb was clicked: show that level. */
   onLevel?: (level: string) => void;
+  /** A card whose class starts a config (`opens`) was double-clicked: open that config (`scopes.ts`). */
+  onOpenConfig?: (name: string) => void;
+  /** The strip over the canvas naming the workflow step this graph was opened from, when it was. */
+  origin?: ReactNode;
 }
 
 /** The model a level draws — nothing when the document holds no such subgraph (the app falls back a level). */
@@ -245,6 +250,8 @@ export function Canvas({
   onMoveMember,
   onOpenSubgraph,
   onLevel,
+  onOpenConfig,
+  origin,
 }: CanvasProps) {
   const [drawnFrom, setDrawnFrom] = useState<Graph | null>(null);
   const [drawnLevel, setDrawnLevel] = useState(level);
@@ -551,7 +558,7 @@ export function Canvas({
   return (
     <div
       ref={wrapper}
-      className="canvas"
+      className={`canvas${origin ? " with-origin" : ""}`}
       data-graph={drawnFrom?.name ?? ""}
       data-level={level}
       data-view-level={viewLevel ?? undefined}
@@ -576,8 +583,9 @@ export function Canvas({
           onNodeDragStop={onNodeDragStop}
           onNodeClick={(_event, node) => node.type === "generic" && onNodeClick(node.id)}
           onNodeDoubleClick={(event, node) => {
-            if (node.type !== "generic" || node.data.node.kind !== "subgraph" || inField(event.target)) return;
-            onOpenSubgraph?.(node.id);
+            if (node.type !== "generic" || inField(event.target)) return;
+            if (node.data.node.kind === "subgraph") onOpenSubgraph?.(node.id);
+            else if (node.data.node.opens) onOpenConfig?.(node.id);
           }}
           onPaneContextMenu={(event) => {
             event.preventDefault();
@@ -634,6 +642,7 @@ export function Canvas({
           {showMinimap && <MiniMap pannable zoomable bgColor="#181822" nodeColor="#3949ab" maskColor="rgba(0, 0, 0, 0.55)" />}
         </ReactFlow>
       </DownContext.Provider>
+      {origin}
       {level !== "" && (
         <nav className="crumbs" data-breadcrumb aria-label="the subgraph shown">
           {crumbs.map((crumb, index) => (

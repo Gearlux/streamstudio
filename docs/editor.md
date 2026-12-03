@@ -243,13 +243,43 @@ both ways; Escape closes it. After **rerun this node** the pictures of that step
 the canvas draws no card for (a step inside a subgraph whose steps are a `!ref:`); such a step shows its entries and
 pictures and has no rerun form. A row never changes the selection, which is where the next run pauses.
 
+**The scope.** A graph that declares scopes (`quick: !scope:quick`) shows **scope: none ▾** in the bar, after the graph
+list: tick the scopes it runs under. The choice is the graph's for the page's life, and Run, Run all's plan and Start
+run all use it (Run all's tick boxes are the same choice).
+
+While a scope is ticked, the canvas and the settings tab show the graph **as it reads under it**: the values the scope
+sets, the cards it adds, replaces or leaves out, and the top-level keys it hands to same-named parameters (`quick: …
+max_files: 20` shows on the card that takes `max_files`). A value the scope sets is marked on its row and cannot be
+edited there — its tooltip says the value without the scope; a card the scope writes is dashed. A strip over the canvas
+counts the differences, names the cards left out and lists top-level values no card shows; **Check graph** checks the
+graph as drawn. Every other value is edited as usual, and that edit is the graph's own. Adding, removing, renaming and
+wiring cards wait for **scope: none**; a card only the scope draws can be moved, for as long as the page is open. The
+text tab shows the file, and a Save writes it, as without a scope.
+
+**A step that runs another config.** A workflow step that runs a config — a `RunConfig` card (`config:
+pkg://my-datasets/config/convert/dataset_a.yaml`) — has **open ▸** in its title; a double-click on the
+card does the same. It opens that config, and a strip over the canvas says where it came from and what the step hands
+it: the scopes it passes on and its `settings`, read off the step under the scope the graph runs under (standardize at
+`quick` hands `--scope quick`). Run, Run all's plan and Start run of the config then run it as the workflow would: its
+settings laid over the config, under the scopes it passes on. The scope chooser starts there and changes the config
+alone — tick a scope the step does not pass on, or untick one it does. **← <graph>** goes back, and so does
+Escape at the config's top level (inside a subgraph of it, Escape goes up a level first); showing any other graph
+forgets where the config came from. A config opened from a config opened this way gets the settings of both steps.
+
+The canvas and the settings tab show the opened config **with the step's settings**: every value they set is marked in
+its own colour (as in the strip) and cannot be edited there, also where the file spells the same value, because a run
+from here is handed the step's; its tooltip names the step and the value without it. Over a ticked scope the step's
+value wins, as in a run. With no scope ticked and settings that only set values, cards and wires are added and removed
+as usual. **without the step** in the strip forgets the step: the config is then drawn and run as its own file, and
+every value is its own to edit.
+
 **Running the whole graph.** Run and Step send ONE record through the graph. A graph that holds a `runnable:` — a
 conversion, a dataset build — is also run whole: **run all…** in the run tab, or **Run all…** in the bar, which opens
 the run tab on the same plan.
 
 1. The plan is shown first, and nothing runs yet: the checks a run makes, how many records it builds, the sink —
    what `recordstream run <graph>.yaml --dry_run` prints. A graph that declares scopes (`smoke: !scope:smoke`) has a
-   tick box for each; ticking one shows the plan under it.
+   tick box for each — the bar's scope chooser, the same choice; ticking one shows the plan under it.
 2. **Start run** runs every record as one job of the editor. Its count (`312 of 807 records`) and **Stop** show in
    the run tab and in a strip under the bar, in every tab.
 3. At the end the run tab says how it ended and how long it took: the records run, the error in words, or where it
@@ -307,6 +337,29 @@ nothing to read:
 ```
 /home/me/graphs/fresh.yaml is not on disk any more — Save writes it again
 ```
+
+## Open in VS Code — view or edit the YAML
+
+**File ▸ Open in VS Code**, or the button above the YAML in the **text** tab, opens the graph's file in VS Code.
+**Open in VS Code** in a card's right-click menu opens the file that spells that card — an included steps file for a
+step that came from one — with the cursor on its line. A card with no line of its own (the host's) opens the graph.
+
+VS Code starts on the **editor's machine**, through its command line: `code` on the `PATH`, or the one inside a macOS
+installation. Without either the editor says so; in VS Code, **Shell Command: Install 'code' command in PATH** adds it.
+An editor started from the terminal of a VS Code remote window opens the file in that window.
+
+**Reading what you saved there.** Come back to the editor's page and a graph whose files changed is read again and
+redrawn — the graph, a steps file it includes, its settings file. That happens while the editor holds nothing unsaved
+of the graph (a moved card counts as unsaved). So a graph with unsaved changes asks first:
+
+| you answer | what happens |
+| --- | --- |
+| **Save and open** | the changes are written, then the file opens |
+| **Open without saving** | the file opens as it is on disk; the editor keeps its own copy |
+| **Cancel** | nothing |
+
+When a file changes under unsaved work, the page says so; **File ▸ Revert** reads the file and drops the editor's copy.
+A graph a host ships, with no copy in its folder yet, opens the host's own file: an edit saved there changes that file.
 
 ## New, Open and the file browser
 
@@ -776,7 +829,7 @@ an op into the source slot       stream.source = !class:recordstream.ops.numpy.T
 | on | items |
 | --- | --- |
 | empty canvas | Add Node ▸ (by kind, with a search) · Add Group · Paste · Insert template ▸ · Insert steps file… · Arrange left to right · Arrange diagonally · Arrange top to bottom |
-| a node | Rename… · Delete · Copy · Group · Convert to subgraph · Save as template… · Run to here — on a `Stream` also Set source… ([above](#set-source--putting-a-source-into-a-stream)), and on a subgraph node also Open · Move to its own file… |
+| a node | Rename… · Delete · Copy · Group · Convert to subgraph · Save as template… · Run to here · Open in VS Code ([above](#open-in-vs-code--view-or-edit-the-yaml)) — on a `Stream` also Set source… ([above](#set-source--putting-a-source-into-a-stream)), and on a subgraph node also Open · Move to its own file… |
 | a group's title bar | Rename… · Colour ▸ · Ungroup · Convert group to subgraph |
 | a wire | Delete wire — and, for a wire into a map setting (`settings`), Edit settings… ([the map editor](#a-map-setting--the-map-editor)) |
 

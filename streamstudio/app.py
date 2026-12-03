@@ -106,7 +106,7 @@ from streamstudio import catalogue as catalogue_module
 from streamstudio import document as document_module
 from streamstudio import layout, lookups
 from streamstudio import page as page_module
-from streamstudio import palette
+from streamstudio import palette, vscode
 from streamstudio._yamltext import YamlText
 from streamstudio.catalogue import CatalogueUnavailable
 from streamstudio.document import (
@@ -503,6 +503,18 @@ def _model_dict(model: Model) -> Dict[str, Any]:
     }
 
 
+def _form_of(model: Model) -> Dict[str, Dict[str, Any]]:
+    """:meth:`Studio.form` of the nodes of ``model``."""
+    form: Dict[str, Dict[str, Any]] = {}
+    for node in (node for level in model.levels() for node in level.nodes):
+        try:
+            schema = palette.spec_for(node.class_path).params_schema if node.class_path else {}
+        except KeyError:
+            schema = {}
+        form[node.name] = {param: fragment for param, fragment in schema.items() if param != GATE_PARAM}
+    return form
+
+
 def _positions_dict(positions: Mapping[str, Tuple[float, float]]) -> Dict[str, PositionList]:
     return {name: [float(x), float(y)] for name, (x, y) in positions.items()}
 
@@ -874,9 +886,12 @@ class Studio:
     def graph(self, name: str) -> Dict[str, Any]:
         """``{name, path, kind, text, model, positions, groups, history_depth, dirty, shipped, scopes}`` of one graph —
         ``path`` is where its Save writes (for a shipped graph: where its copy would go), ``scopes`` the scopes it
-        declares (what the bar's scope chooser offers; none while the document does not load)."""
+        declares (what the bar's scope chooser offers; none while the document does not load).
+
+        ``disk_changed: true`` is there only while the editor holds unsaved work of the graph AND a file of it says
+        something else on disk now: what it holds is not read again (:meth:`document`), and its Save is refused."""
         document = self.document(name)
-        return {
+        answer = {
             "name": name,
             "shipped": document.is_shipped,
             "path": str(document.path),
@@ -889,6 +904,9 @@ class Studio:
             "dirty": document.dirty,
             "scopes": _declared_or_none(document),
         }
+        if document.dirty and document.changed_on_disk():
+            answer["disk_changed"] = True
+        return answer
 
     # -- new, open, the file browser ---------------------------------------------------------
 
@@ -1118,6 +1136,31 @@ class Studio:
     def check(self, name: str) -> Dict[str, List[Dict[str, str]]]:
         """``{problems: [{message, loc}]}`` of what the editor holds — the Check graph item."""
         return {"problems": [asdict(problem) for problem in self.document(name).check()]}
+
+    # -- VS Code --------------------------------------------------------------------------------
+
+    def open_in_vscode(self, name: str, node: str = "") -> Dict[str, Any]:
+        """Open the graph ``name`` in VS Code on the editor's machine (:func:`streamstudio.vscode.open_file`) and answer
+        ``{file, line, column, shipped}``. With ``node``: the file that spells it (an included file for a node an
+        ``include:`` brought) at the node's line, counted in the text the editor holds; a node with no line of its own
+        (the ``<host>`` card, a subgraph's ``<in>``) opens the graph's file. Nothing of the document changes: VS Code
+        shows what is on disk, and :meth:`document` reads a file saved there again while nothing is unsaved.
+
+        A shipped graph the folder holds no copy of opens the file its host ships it in (``shipped: true``)."""
+        document = self.document(name)
+        file, line, column = document.path.resolve(), 0, 0
+        if node:
+            loc = document.model.node(node).loc
+            if loc:
+                file, line, column = vscode.split_loc(loc)
+        shipped = document.is_shipped and file == document.path.resolve()
+        if shipped:
+            assert document.shipped is not None  # is_shipped says so
+            file = document.shipped
+        if not file.is_file():
+            raise ValueError(f"{file} is not on disk — Save writes it")
+        vscode.open_file(file, line, column)
+        return {"file": str(file), "line": line, "column": column, "shipped": shipped}
 
     # -- unsaved work of an earlier session: the recovery file ---------------------------------
 
@@ -1608,14 +1651,33 @@ class Studio:
         (:func:`streamstudio.palette.picker_of`); a synthetic node (the host's side, a subgraph's boundary) and a
         class the palette cannot describe get ``{}`` (the model reports why). The gate a branch sets
         (``requires``) is never a field: it is drawn as the gate wire, not typed."""
-        form: Dict[str, Dict[str, Any]] = {}
-        for node in (node for level in self.document(name).model.levels() for node in level.nodes):
-            try:
-                schema = palette.spec_for(node.class_path).params_schema if node.class_path else {}
-            except KeyError:
-                schema = {}
-            form[node.name] = {param: fragment for param, fragment in schema.items() if param != GATE_PARAM}
-        return form
+        return _form_of(self.document(name).model)
+
+    def scoped(
+        self, name: str, scopes: Sequence[str], passed: Optional[Mapping[str, Any]] = None
+    ) -> Dict[str, Any]:  # passed: settings of any YAML type
+        """The graph as it reads UNDER ``scopes``, which the canvas draws while the bar's chooser holds them, and with
+        ``passed`` over it (the settings the workflow step it was opened from hands it):
+        ``{name, scopes, passed, model, positions, form, problems, changes, removed, values}`` — ``model``,
+        ``positions`` and
+        ``form`` in :meth:`graph`'s and :meth:`form`'s shapes; ``problems``, ``changes``, ``removed`` and ``values``
+        as :class:`~streamstudio.document.Scoped` has them. Read-only: every edit stays an edit of the graph without a
+        scope. A scope the graph does not declare is refused by name."""
+        document = self.document(name)
+        _refuse_undeclared(document, scopes)
+        read = document.under(scopes, passed)
+        return {
+            "name": name,
+            "scopes": list(scopes),
+            "passed": dict(passed or {}),
+            "model": _model_dict(read.model),
+            "positions": _positions_dict(document.positions_of(read.model)),
+            "form": _form_of(read.model),
+            "problems": [asdict(problem) for problem in read.problems],
+            "changes": _plain(read.changes),
+            "removed": read.removed,
+            "values": _plain(read.values),
+        }
 
     def app_form(self, name: str) -> Dict[str, Any]:
         """The graph's SETTINGS: the fields its ``app:`` block lists — ``{declared, graph, fields, form, problems}``.
@@ -2180,6 +2242,11 @@ def _mapping(body: Mapping[str, Any], key: str) -> Dict[str, Any]:  # one JSON-o
     return value
 
 
+def _query_mapping(key: str) -> Dict[str, Any]:  # one query argument spelled as a JSON object, absent: {}
+    raw = request.args.get(key, "")
+    return _mapping({key: json.loads(raw)}, key) if raw else {}
+
+
 def jsonify(data: Any) -> Response:
     """One answer of the editor's API as JSON, every mapping's names in the order the editor holds them — a map
     setting's rows are the order a person typed. Flask's own ``jsonify`` sorts names unless the APP says otherwise,
@@ -2436,6 +2503,11 @@ def editor_blueprint(
     def revert(name: str) -> Response:
         return jsonify(_studio().revert(name))
 
+    @blueprint.post("/api/graphs/<name>/vscode")
+    def open_in_vscode(name: str) -> Response:
+        # `node` is required, "" for the graph's file: a request without a JSON body starts nothing
+        return jsonify(_studio().open_in_vscode(name, str(_field(_body(), "node"))))
+
     @blueprint.get("/api/graphs/<name>/check")
     def check(name: str) -> Response:
         return jsonify(_studio().check(name))
@@ -2612,6 +2684,10 @@ def editor_blueprint(
     @blueprint.get("/api/palette/<class_path>")
     def class_route(class_path: str) -> Response:
         return jsonify(_studio().class_spec(class_path))
+
+    @blueprint.get("/api/graphs/<name>/scoped")
+    def scoped(name: str) -> Response:
+        return jsonify(_studio().scoped(name, request.args.getlist("scope"), _query_mapping("passed")))
 
     @blueprint.get("/api/graphs/<name>/form")
     def form(name: str) -> Response:

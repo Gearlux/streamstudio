@@ -55,7 +55,7 @@ from recordstream import Algorithm, Image, Input, Label, Output, Record
 from werkzeug.serving import make_server
 
 import streamstudio
-from streamstudio import layout
+from streamstudio import layout, vscode
 from streamstudio.app import (
     EXTENSION,
     PLACE_VARIABLES,
@@ -6470,4 +6470,222 @@ class TestTheFullRun:
         assert page.locator('button[data-command="run-all"]').is_disabled()
         assert page.locator('button[data-command="run-all"]').get_attribute("title") == why
         assert page.locator(".run-all-why").inner_text() == why
+        assert opened.errors == []
+
+
+def _under_a_scope_text() -> str:
+    return f"""\
+knobs:
+  stop: 5
+  top: 1.0
+
+quick: !scope:quick
+  knobs:
+    stop: 2
+
+longer: !scope:longer
+  max_rows: 3
+
+runnable: !class:recordstream.processing.DatasetProcessor
+  stop: !ref:knobs.stop
+  stream: !class:recordstream.core.stream.Stream
+    source: !class:{MOD}.TinyRows {{}}
+    ops:
+      - !class:recordstream.ops.numpy.Scale
+        target_max: !ref:knobs.top
+  sink: !class:{MOD}.TinyGatedSink {{gated: false}}
+"""
+
+
+class TestTheCanvasUnderAScope:
+    """With a scope ticked the canvas draws the graph as it reads under it (user request 2026-12-03): the values it
+    sets, marked and read-only; the graph's cards and wires are changed with ``scope: none``."""
+
+    @staticmethod
+    def _tick(page: Any, scope: str, on: bool = True) -> None:
+        page.locator("[data-scope-chooser]").click()
+        box = page.locator(f'[data-scope-option="{scope}"]')
+        box.check() if on else box.uncheck()
+        page.locator("[data-scope-chooser]").click()
+
+    def test_the_cards_show_what_the_scope_sets_and_the_rest_is_still_edited(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path
+    ) -> None:
+        (graph_dir / "scoped.yaml").write_text(_under_a_scope_text())
+        opened = open_graph("scoped")
+        page = opened.page
+        stop = f'{node_root("knobs")} input[data-param="stop"]'
+        top = f'{node_root("knobs")} input[data-param="top"]'
+        assert page.locator(stop).input_value() == "5"
+        self._tick(page, "quick")
+        page.locator("[data-scope-line][data-scope-read]").wait_for()
+        assert "2 values set" in page.locator("[data-scope-line]").inner_text()
+        assert page.locator(stop).input_value() == "2"
+        assert page.locator(stop).is_disabled()
+        assert page.locator(f'{node_root("knobs")} [data-scope-set="stop"]').count() == 1
+        assert page.locator(node_root("knobs")).get_attribute("data-scope-mark") == "changed"
+        assert page.locator(node_root("runnable")).get_attribute("data-scope-mark") == "changed"
+        assert page.locator(top).is_enabled()
+        set_widget(page, node_root("knobs"), "top", "4")  # a value the scope leaves alone is an edit of the graph
+        wait_saves(page, 1)
+        assert page.locator(top).input_value() == "4"
+        assert page.locator(stop).input_value() == "2"
+        self._tick(page, "quick", on=False)
+        page.locator("[data-scope-line]").wait_for(state="detached")
+        assert page.locator(stop).input_value() == "5"
+        assert page.locator(stop).is_enabled()
+        assert page.locator(top).input_value() == "4"
+        assert page.locator("[data-scope-mark]").count() == 0
+        assert opened.errors == []
+
+    def test_a_card_is_not_removed_under_a_scope_and_a_value_it_hands_down_is_listed(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path
+    ) -> None:
+        (graph_dir / "scoped.yaml").write_text(_under_a_scope_text())
+        opened = open_graph("scoped")
+        page = opened.page
+        self._tick(page, "longer")
+        page.locator("[data-scope-line][data-scope-read]").wait_for()
+        assert page.locator('[data-scope-value="max_rows"]').inner_text() == "max_rows = 3"
+        op = "runnable.stream.ops[0]"
+        page.locator(f"{node_root(op)} .title .cls").click()
+        page.keyboard.press("Delete")
+        page.locator("[data-toast]", has_text="choose scope: none to add, remove, rename or wire cards").wait_for()
+        assert page.locator(node_root(op)).count() == 1
+        assert page.locator(".app").get_attribute("data-saves") == "0"
+        assert opened.errors == []
+
+
+_STEP_PARENT = """\
+runnable: !class:recordstream.workflow.Sequence()
+  steps:
+    - !class:recordstream.workflow.RunConfig()
+      name: the_child
+      config: child.yaml
+      settings:
+        knobs.stop: 9
+"""
+
+
+class TestTheCanvasOfAConfigAStepOpened:
+    """A config opened from a step is drawn with the settings the step hands it (user request 2026-12-03): marked as
+    the step's and read-only, over a ticked scope too, until ``without the step`` draws the file alone."""
+
+    def test_the_cards_show_what_the_step_sets_until_the_step_is_left(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path
+    ) -> None:
+        (graph_dir / "child.yaml").write_text(_under_a_scope_text())
+        (graph_dir / "parent.yaml").write_text(_STEP_PARENT)
+        opened = open_graph("parent")
+        page = opened.page
+        page.locator('[data-open-config="runnable.steps[0]"]').click()
+        page.locator("[data-scope-line][data-scope-step][data-scope-read]").wait_for()
+        stop = f'{node_root("knobs")} input[data-param="stop"]'
+        top = f'{node_root("knobs")} input[data-param="top"]'
+        row = f'{node_root("knobs")} [data-scope-set="stop"]'
+        assert (
+            page.locator("[data-scope-line]")
+            .inner_text()
+            .startswith("drawn with the step's settings: 2 values set by the step")
+        )
+        assert "add, remove and wire" not in page.locator("[data-scope-line]").inner_text()
+        assert page.locator(stop).input_value() == "9"
+        assert page.locator(stop).is_disabled()
+        assert page.locator(row).get_attribute("data-set-by") == "step"
+        assert page.locator(top).is_enabled()
+        set_widget(page, node_root("knobs"), "top", "4")  # a value the step leaves alone is an edit of the config
+        wait_saves(page, 1)
+        assert page.locator(top).input_value() == "4"
+        TestTheCanvasUnderAScope._tick(page, "quick")
+        page.locator('[data-scope-line="quick"][data-scope-read]').wait_for()
+        assert page.locator(stop).input_value() == "9"  # the step's value wins over the scope's, as in a run
+        assert page.locator(row).get_attribute("data-set-by") == "step"
+        TestTheCanvasUnderAScope._tick(page, "quick", on=False)
+        page.locator('[data-action="origin-leave"]').click()
+        page.locator("[data-scope-line]").wait_for(state="detached")
+        assert page.locator(stop).input_value() == "5"
+        assert page.locator(stop).is_enabled()
+        assert page.locator("[data-scope-mark]").count() == 0
+        assert opened.errors == []
+
+
+class TestOpenInVsCode:
+    """View or edit a graph's YAML in VS Code, and read it again once back at the page. VS Code is never started:
+    what it would be asked is recorded."""
+
+    @pytest.fixture
+    def launched(self, monkeypatch: pytest.MonkeyPatch) -> List[Any]:
+        asked: List[Any] = []
+        monkeypatch.setattr(vscode, "open_file", lambda path, line=0, column=0: asked.append((Path(path), line)))
+        return asked
+
+    def test_the_file_menu_and_the_text_tab_open_the_graphs_file(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path, launched: List[Any]
+    ) -> None:
+        opened = open_graph("wires")
+        page = opened.page
+        wires = (graph_dir / "wires.yaml").resolve()
+        menu_command(page, "file", "open-vscode")
+        page.locator('[data-toast="info"]', has_text=f"opened {wires} in VS Code").wait_for()
+        page.locator('[data-tab="text"]').click()
+        with page.expect_response(lambda response: response.url.endswith("/vscode")):
+            page.locator("[data-open-vscode]").click()
+        assert launched == [(wires, 0), (wires, 0)]
+        assert opened.errors == []
+
+    def test_a_cards_menu_opens_at_its_line(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path, launched: List[Any]
+    ) -> None:
+        opened = open_graph("wires")
+        page = opened.page
+        page.locator(f'{node_root("boost")} .title .cls').click(button="right")
+        page.locator('[data-command="vscode-node"]').click()
+        page.locator('[data-toast="info"]', has_text="in VS Code").wait_for()
+        ((path, line),) = launched
+        assert path == (graph_dir / "wires.yaml").resolve()
+        assert "gain: 3.0" in WIRES_TEXT.splitlines()[line - 1]
+        assert opened.errors == []
+
+    def test_back_at_the_page_the_file_saved_elsewhere_is_drawn(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path
+    ) -> None:
+        opened = open_graph("wires")
+        page = opened.page
+        page.locator('[data-tab="text"]').click()
+        (graph_dir / "wires.yaml").write_text(WIRES_TEXT.replace("gain: 3.0", "gain: 7.5"))
+        page.evaluate("() => window.dispatchEvent(new Event('focus'))")
+        page.wait_for_function("() => document.querySelector('[data-yaml]').textContent.includes('gain: 7.5')")
+        page.locator('[data-toast="info"]', has_text="wires.yaml changed — read again").wait_for()
+        assert opened.errors == []
+
+    def test_unsaved_work_is_asked_about_first(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path, launched: List[Any]
+    ) -> None:
+        api_post(server, "api/graphs/wires/param", {"node": "boost", "param": "gain", "value": 4.0})
+        opened = open_graph("wires")
+        page = opened.page
+        menu_command(page, "file", "open-vscode")
+        page.locator("[data-ask-cancel]").click()
+        assert launched == []
+        menu_command(page, "file", "open-vscode")
+        page.locator("[data-ask-other]").click()  # open the saved file: nothing is written
+        page.locator('[data-toast="info"]', has_text="in VS Code").wait_for()
+        assert len(launched) == 1 and (graph_dir / "wires.yaml").read_text() == WIRES_TEXT
+        (graph_dir / "wires.yaml").write_text(WIRES_TEXT + "# saved elsewhere\n")
+        page.evaluate("() => window.dispatchEvent(new Event('focus'))")
+        page.locator('[data-toast="warning"]', has_text="Revert to load the file").wait_for()
+        assert api_get(server, "api/graphs/wires")["dirty"] is True
+        assert opened.errors == []
+
+    def test_save_and_open_writes_first(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path, launched: List[Any]
+    ) -> None:
+        api_post(server, "api/graphs/wires/param", {"node": "boost", "param": "gain", "value": 4.0})
+        opened = open_graph("wires")
+        page = opened.page
+        menu_command(page, "file", "open-vscode")
+        page.locator("[data-ask-confirm]").click()
+        page.locator('[data-toast="info"]', has_text="in VS Code").wait_for()
+        assert len(launched) == 1 and "gain: 4.0" in (graph_dir / "wires.yaml").read_text()
+        page.wait_for_selector('.app[data-dirty="false"]')
         assert opened.errors == []

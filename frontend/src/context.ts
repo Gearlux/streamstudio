@@ -16,6 +16,7 @@ import type { Run } from "./api";
 import type { Group, Rect } from "./groups";
 import type { HostInfo } from "./host";
 import type { Form, Json, Supertypes } from "./model";
+import type { ScopeMarks } from "./scopes";
 
 /** What is being renamed in place: `node:<name>` (a node's title) or `group:<id>` (a box's title). */
 export type Editing = `node:${string}` | `group:${string}` | null;
@@ -33,6 +34,9 @@ export interface EditorApi {
   types: Supertypes;
   /** The latest run of this graph, or `null` — what the nodes paint their status from. */
   run: Run | null;
+  /** What the scopes and a step's settings drawn change, `null` while neither is — what the cards and the settings tab
+   * mark and lock. */
+  scoped: ScopeMarks | null;
   /** `POST api/graphs/<name>/param`. */
   setParam: (node: string, param: string, value: Json) => Promise<boolean>;
   /** `POST api/graphs/<name>/rename` — the key, every reference, the sidecar entry and group membership. */
@@ -48,6 +52,8 @@ export interface EditorApi {
   setEditing: (editing: Editing) => void;
   /** Show the inside of the subgraph node `name` (its open button, a double-click, Open in its menu). */
   openSubgraph: (name: string) => void;
+  /** Open the config the workflow step `name` starts (its card's `opens`), with what the step hands it. */
+  openConfig: (name: string) => void;
   /** The steps inside the subgraph node `name`, by their own names — what its card lists. */
   innerSteps: (name: string) => string[];
   /**
@@ -69,6 +75,7 @@ export const EditorContext = createContext<EditorApi>({
   form: {},
   types: {},
   run: null,
+  scoped: null,
   setParam: refused,
   rename: refused,
   updateGroup: refused,
@@ -77,6 +84,7 @@ export const EditorContext = createContext<EditorApi>({
   editing: null,
   setEditing: () => undefined,
   openSubgraph: () => undefined,
+  openConfig: () => undefined,
   innerSteps: () => [],
   browse: async () => null,
   chooseSlot: () => undefined,

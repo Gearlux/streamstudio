@@ -17,7 +17,7 @@ import type { MapRow } from "./maps";
 import { oncePerClass } from "./catalogue";
 import type { Group } from "./groups";
 import type { HostRun } from "./host";
-import type { Form, Graph, GraphSummary, Json, NewGraphKind, Positions, Problem, Supertypes } from "./model";
+import type { Form, Graph, GraphSummary, Json, Model, NewGraphKind, Positions, Problem, Supertypes } from "./model";
 import type { NameShift } from "./levels";
 import type { RestoredSummary, Workspace } from "./recovery";
 import type { WireEnds } from "./wires";
@@ -145,6 +145,21 @@ export const saveGraphAs = (name: string, path: string, overwrite = false): Prom
 
 /** `POST api/graphs/<name>/revert` — read the file again; the in-memory history, positions and groups are dropped. */
 export const revertGraph = (name: string): Promise<Graph> => call("POST", `${graphPath(name)}/revert`);
+
+/** What `POST …/vscode` opened: the file, the node's line and column in it (0: none), and whether it is a host's own. */
+export interface OpenedInVsCode {
+  file: string;
+  line: number;
+  column: number;
+  shipped: boolean;
+}
+
+/**
+ * `POST api/graphs/<name>/vscode` `{node}` — open the graph's file in VS Code on the EDITOR's machine; with a node, the
+ * file that spells it at its line (`node` "" for the graph's file). Changes nothing of the document.
+ */
+export const openGraphInVsCode = (name: string, node: string): Promise<OpenedInVsCode> =>
+  call("POST", `${graphPath(name)}/vscode`, { node });
 
 /** `GET api/graphs/<name>/check` — every problem of the document, each with its `file:line:col`. */
 export const checkGraph = (name: string): Promise<{ problems: Problem[] }> => call("GET", `${graphPath(name)}/check`);
@@ -615,8 +630,74 @@ export interface Run {
  * the record the host the editor is mounted in supplies — its selection, with the window and band it fills in. Either
  * way the editor's UNSAVED text is what runs.
  */
-export const trace = (name: string, record: number | null = 0, until?: string): Promise<Run> =>
-  call("POST", `${graphPath(name)}/trace`, { ...(record === null ? {} : { record }), ...(until === undefined ? {} : { until }) });
+export const trace = (
+  name: string,
+  record: number | null = 0,
+  until?: string,
+  scopes: string[] = [],
+  passed: Passed = {},
+): Promise<Run> =>
+  call("POST", `${graphPath(name)}/trace`, {
+    ...(record === null ? {} : { record }),
+    ...(until === undefined ? {} : { until }),
+    ...runUnder(scopes, passed),
+  });
+
+/** The settings a workflow step hands the config it starts (`recordstream run <config> key=value`), by key. */
+export type Passed = Record<string, Json>;
+
+/** What a run is asked under: the bar's scopes, and the settings the step the graph was opened from hands it. */
+const runUnder = (scopes: string[], passed: Passed): { scopes?: string[]; passed?: Passed } => ({
+  ...(scopes.length > 0 ? { scopes } : {}),
+  ...(Object.keys(passed).length > 0 ? { passed } : {}),
+});
+
+/**
+ * `POST api/graphs/<name>/config-of {node, scopes, passed}` — open the config the workflow step `node` starts (a card
+ * whose `opens` names its parameter): the config's graph, added to the list, and what the step hands it — its scopes and
+ * settings read off the step built under the graph's own scopes and passed settings.
+ */
+export type ConfigOpened = {
+  graph: Graph;
+  from: string;
+  node: string;
+  title: string;
+  scopes: string[];
+  settings: Passed;
+};
+
+export const configOf = (name: string, node: string, scopes: string[] = [], passed: Passed = {}): Promise<ConfigOpened> =>
+  call("POST", `${graphPath(name)}/config-of`, { node, ...runUnder(scopes, passed) });
+
+/** One card the scopes or a step's settings change (`step`: the settings do): written by them (`new`: no edit by its
+ * name reaches what is drawn), or the parameters they set, each with the value it has without (none for a parameter
+ * only they bring). */
+export type NodeChange = { new: boolean; step?: boolean; params: Record<string, { was?: Json; step?: boolean }> };
+
+/**
+ * `GET api/graphs/<name>/scoped?scope=…&passed=…` — the graph as it reads UNDER scopes, and with a workflow step's
+ * settings (`passed`, JSON) over it: its drawing, the places and field schemas of that drawing, and what they make
+ * different (`changes` per card, `removed` cards left out, `values`
+ * the top-level values they set that no card draws). Read-only: every edit stays the graph's without a scope.
+ */
+export type ScopedGraph = {
+  name: string;
+  scopes: string[];
+  passed: Passed;
+  model: Model;
+  positions: Positions;
+  form: Form;
+  problems: Problem[];
+  changes: Record<string, NodeChange>;
+  removed: string[];
+  values: Record<string, Json>;
+};
+
+export const getScoped = (name: string, scopes: string[], passed: Passed = {}): Promise<ScopedGraph> => {
+  const asked = scopes.map((scope) => `scope=${encodeURIComponent(scope)}`);
+  if (Object.keys(passed).length > 0) asked.push(`passed=${encodeURIComponent(JSON.stringify(passed))}`);
+  return call("GET", `${graphPath(name)}/scoped?${asked.join("&")}`);
+};
 
 /** `POST api/runs/<run>/rerun` `{node, params}` — rebuild one node through its constructor and rerun from it. */
 export const rerun = (run: string, node: string, params: Record<string, Json>): Promise<Run> =>
@@ -658,7 +739,7 @@ export type Job = {
   done: number;
   total: number | null;
   message: string;
-  detail: { graph: string; scopes?: string[] };
+  detail: { graph: string; scopes?: string[]; passed?: Passed };
   status: "running" | "done" | "stopped" | "failed";
   running: boolean;
   stop: boolean;
@@ -666,11 +747,11 @@ export type Job = {
   elapsed_s: number;
 };
 
-export const planRun = (name: string, scopes: string[]): Promise<PlanAnswer> =>
-  call("POST", `${graphPath(name)}/plan`, { scopes });
+export const planRun = (name: string, scopes: string[], passed: Passed = {}): Promise<PlanAnswer> =>
+  call("POST", `${graphPath(name)}/plan`, { scopes, ...runUnder([], passed) });
 
-export const runAll = (name: string, scopes: string[]): Promise<Job> =>
-  call("POST", `${graphPath(name)}/run-all`, { scopes });
+export const runAll = (name: string, scopes: string[], passed: Passed = {}): Promise<Job> =>
+  call("POST", `${graphPath(name)}/run-all`, { scopes, ...runUnder([], passed) });
 
 export const getJobs = (): Promise<Job[]> => call("GET", "api/jobs");
 

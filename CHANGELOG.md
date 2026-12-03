@@ -7,6 +7,19 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **Open in VS Code** — view or edit a graph's YAML there: File ▸ Open in VS Code and the button on the text tab open
+  the graph's file; a card's right-click menu opens the file that spells it, at its line. Unsaved changes are asked
+  about first, and coming back to the page reads a graph whose files changed again. VS Code starts on the editor's
+  machine (`code` on the `PATH`, or a macOS installation). New route: `POST /api/graphs/<name>/vscode`; the graph
+  answer carries `disk_changed` while a file changed under unsaved work.
+- **A config opened from a workflow step shows the step's settings on its cards.** Every value they set is marked in
+  its own colour, with the settings tab, and is read-only there — over a ticked scope too, where the step's value wins
+  as in a run. **without the step** in the strip draws and runs the file alone. `GET /api/graphs/<name>/scoped` takes
+  `passed`.
+- **The canvas shows the graph under the ticked scope.** The values a scope sets are marked on their cards and in the
+  settings tab (read-only there), the cards it adds or replaces are dashed, those it leaves out are named in a strip
+  over the canvas, with the top-level values no card shows; the other values are edited as usual, and cards and wires
+  are changed with **scope: none**. New route: `GET /api/graphs/<name>/scoped`.
 - **A block of values at the top of the graph is a card.** A top-level mapping of plain values (`standardize: {only:
   [], workers: auto}`) is drawn as ONE card with a row per key: the key's field and, on the right, its output. Every
   setting that reads a key (`only: !ref:standardize.only`) is wired from that output and shows
@@ -22,6 +35,8 @@ All notable changes to this project are documented here. The format follows
   `GET /api/graphs/<name>/map`, `POST /api/graphs/<name>/map`.
 
 ### Fixed
+- **A steps file saved in another editor is read again.** A graph holding nothing unsaved is re-read when an included
+  file it had not edited changed on disk — as it already was for the graph's own file.
 - **A plain value read from a list, a map or a chain of keys is no problem.** `sets: [!ref:folder]`,
   `lr: !ref:learning_rate` inside a settings map, and `class_names: !ref:label_names` where `label_names:` is itself a
   `!ref:` to a list were reported as "names the top-level value … and a card is wired here" (or "names no node") on

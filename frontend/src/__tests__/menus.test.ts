@@ -72,6 +72,8 @@ describe("barMenus", () => {
       "Save As…",
       "-",
       "Revert",
+      "-",
+      "Open in VS Code",
     ]);
   });
 
@@ -139,7 +141,7 @@ describe("paneMenu — right-click on empty canvas", () => {
 });
 
 describe("nodeMenu — right-click on a node", () => {
-  const actions = { runTo: vi.fn(), extract: vi.fn() };
+  const actions = { runTo: vi.fn(), extract: vi.fn(), openInVsCode: vi.fn() };
 
   it("acts on the node: rename, delete, copy, group, convert, template, run to it", () => {
     const entries = nodeMenu({ ...context(), node: node("op"), ...actions });
@@ -151,6 +153,7 @@ describe("nodeMenu — right-click on a node", () => {
       "Convert to subgraph",
       "Save as template…",
       "Run to here",
+      "Open in VS Code",
     ]);
   });
 

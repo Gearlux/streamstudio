@@ -2175,6 +2175,117 @@ its field and draws no wire across the level.
 reader's parameter stays a field; the editor never replaces a reference by a literal. Pins:
 `tests/test_values_cards.py`, `tests/test_canvas.py::TestAValuesCard`, `frontend/src/__tests__/model.test.ts`.
 
+## A step that runs a config opens it, and the bar holds the scope (`Studio.config_of`, `passed_over`, `scopes.ts`, 2026-12-02)
+
+**Context.** A workflow graph (`standardize.yaml`) runs one config per dataset through `RunConfig` steps, each handing
+its config `scopes: !ref:standardize.scopes` and `settings` (`runnable.workers`, `standard_folder`). The editor drew
+the step as a card and nothing more: its config could only be opened by path, and then ran with none of what the step
+hands it — a Run of the config was not the run the workflow makes. A scope could be ticked only in Run all's plan; Run
+(one record) ran under none. User request 2026-12-02: the step opens its config, the config runs there with the
+settings passed on from the main graph, and the scope is set in the editor — one chooser in the bar, which can be
+changed for an opened config (a scope the step does not pass on).
+
+**Decision.** A class an installed package registers under liquifai's `liquifai.config_refs` entry points (recordstream
+registers `RunConfig.config`) marks its card `opens: <parameter>` (`config_parameter`) — no class is named here.
+`POST …/config-of {node, scopes, passed}` builds the graph under the bar's scopes with its own passed settings, reads the
+step (`config`, `scopes`, `settings`, `label`), resolves the config as confluid does (`pkg://` the distribution's file, a
+relative path from the graph's folder), opens it like File ▸ Open and answers it with what the step hands it. The page
+keeps the chain (`scopes.ts`'s `Origin`), shows it in a strip over the canvas, starts the config's chooser at the scopes
+the step passes on that it declares, and sends the step's settings as `passed` with every Run, plan and Run all of it.
+`Document.load(scopes, passed)` lays `passed` over the graph and its settings file as a HELD text included last
+(`passed_over`, each value spelled as JSON) — the same precedence as `recordstream run <config> key=value`: measured
+2026-12-02 on `dataset_b.yaml` from `standardize.yaml` at `quick`, the editor's plan (101 records) and the step's own
+`recordstream run … --scope quick runnable.workers=auto standard_folder=… --dry-run` (101 records) agree; the passed
+`standard_folder` wins over the config's `quick` scope both ways. Run all of an opened config is an editor job like any
+full run (count, Stop) — not the step's own subprocess (user left the choice open; the one-record Run needs the
+overlay anyway, so both agree). The scope choice is per graph for the page's life; the model stays the document's own,
+before any scope.
+
+**Rejected.** Running the step's own command (`RunConfig.run`) for Run all: no count, no Stop between records, and a
+Run of one record could not share it. Re-reading the step at each run instead of sending its settings: the strip shows
+what is sent, and a parent edited meanwhile is read again by opening the step again.
+
+**What you may change.** The strip's wording and look. What must hold: no class is named by the editor (the entry point
+decides); a passed setting wins over the config's own and over its scope; the chain is forgotten when any other graph is
+shown. Pins: `tests/test_run_config.py`, `frontend/src/__tests__/scopes.test.ts`.
+
+## The canvas shows the graph under the ticked scope, and edits stay the graph's own (`Document.under`, 2026-12-03)
+
+**Context.** The bar's scope chooser reached Run, the plan and Run all, while the canvas kept drawing the document before
+any scope: `standardize.yaml` at `quick` still showed `min_free_gb: 180` and `scopes: []` on every step. User request
+2026-12-03: when a scope is selected the editor must reflect the changes of the scope applied.
+
+**Decision.** `Document.under(scopes)` derives the drawing from the same held texts loaded with the scopes, and
+`GET …/scoped` answers it beside what differs from the drawing without them. The document stage alone does not show
+everything a scope changes: a top-level key it sets reaches a same-named parameter only at confluid's broadcast
+(measured 2026-12-03 on a render config: `quick: {max_files_per_folder: 20}` left the file selection card at 0 while a
+run read 20). So both readings are also loaded to the `settled` stage and every plain value that differs there is shown
+on its card (`_deliver`) — confluid's own delivery, no rule of the editor's. Top-level values no card draws are listed
+in the strip, so a scope that sets something never looks like one that sets nothing.
+
+The page draws the answer in place of the graph's model and keeps the graph's own answer for every write
+(`scopes.drawnGraph`). A value the scope sets is read-only, and so is a card the scope writes (another class, kind or
+place in the text under that name); cards and wires are not added, removed, renamed or rewired while a scope is drawn. A
+node is addressed by its name, and a scope that replaces a list renumbers its members: an edit by a name read off the
+scoped drawing could land on another card of the graph.
+
+**Rejected.** Writing an edit made under a scope into the scope's block: the block may sit in an included file, merge
+into a mapping, or apply with a second scope — which line an edit means would be the editor's guess. A read-only canvas:
+the values a scope leaves alone are the graph's own lines, and editing them is safe.
+
+**What you may change.** The marks' look and the strip's wording; allowing structural edits under a scope that writes
+and leaves out no card. What must hold: the drawing under a scope is confluid's reading, never the editor's own merge; an
+edit is a patch of the graph without a scope and never changes a value the person sees as the scope's. Pins:
+`tests/test_scoped.py`, `tests/test_canvas.py::TestTheCanvasUnderAScope`, `frontend/src/__tests__/scopes.test.ts`.
+
+## A config a step opened is drawn with the step's settings (`_under_step`, 2026-12-03)
+
+**Context.** **open ▸** on a `RunConfig` card listed the step's settings in the strip and sent them with every run, while
+the cards kept showing the config's own values: a dataset's conversion opened from the graph that runs them all, at
+`quick`, showed its writer's folder as the config's own `…/quick`, and a run from there was handed the step's `…/1.0`.
+User request 2026-12-03: show on the cards the settings a step passes in.
+
+**Decision.** `GET …/scoped` also takes `passed`, and `Document.under(scopes, passed)` loads the same held include a run
+from the editor does (`passed_over`). The drawing under the scopes alone is the base: what differs from it is the
+step's. Difference is not enough — a step handing `runnable.workers: auto` to a file that spells `auto` still decides
+what a run gets, and an edit of that field would silently do nothing from here. So the settings are loaded once more
+with each value replaced by a mark of its own, and every parameter the settled document hands a mark is the step's.
+
+A value the step sets is read-only. Without a scope, and while the settings only set values, the drawn cards are the
+graph's own by name, so adding, removing and wiring stay open; a wire into a step's value is refused. Where the settings
+write or leave out a card, structure is closed as under a scope. **without the step** forgets the chain, so the file's
+own value can always be reached.
+
+**Rejected.** Leaving the fields editable with a note: the typed value would show nowhere and reach no run from this
+view. Reading what a setting reaches from its key (`runnable.workers` → card `runnable`): a top-level key reaches
+parameters by reference, interpolation and broadcast, which is confluid's rule, not one to rebuild here.
+
+**What you may change.** The colour and wording; how a reach is found, as long as a value equal to the file's still
+shows as the step's. Pins: `tests/test_scoped.py::TestTheDrawingWithAStepsSettings`,
+`tests/test_canvas.py::TestTheCanvasOfAConfigAStepOpened`, `frontend/src/__tests__/scopes.test.ts`.
+
+## VS Code shows the files, the editor reads them back (`vscode.py`, `Studio.open_in_vscode`, `App.followDisk`, 2026-12-03)
+
+**Asked.** Launch VS Code from the editor and view or edit a graph's YAML there.
+
+**Decided.** The server starts VS Code's command line on a file of the graph (`code --goto file:line:col`); VS Code is
+the second editor of the same files, and the editor's existing rule decides who wins: a document holding nothing
+unsaved is read again, one holding unsaved work is kept and its Save refused. So the page asks before opening unsaved
+work, and reads the graph again when the person comes back to it.
+
+**Measured before.** `changed_on_disk` compared only the texts the editor HOLDS, and a file an `include:` brings is
+held only once an edit touched it: a graph including `prep.steps.yaml` showed `mode: L` after the file said
+`mode: RGB`, with Revert greyed. The drawing now keeps what each such file read as (`_note_spanned`) — keeping it holds
+nothing, so Copy and the other read-only operations behave as they did.
+
+**Rejected.** A `vscode://file/…` link the browser opens: it names a path of the SERVER's machine to the browser's, and
+needs no answer, so a missing VS Code is silence. A text editor inside the page: VS Code is what was asked for, and a
+second YAML editor would need the document's refusals while typing. Polling the disk while VS Code is open: the focus
+coming back is when the person looks. Saving unasked before opening: Save is the person's gesture.
+
+**What you may change.** The command line's search, the question's words, a poll beside the focus. What must hold: the
+page never names a file or a command; unsaved work is never replaced by a file read from disk.
+
 ## A sequence is a box of runnables chained in list order, and a drag in it moves the member in the list (`RunnableList`, `Document.move_member`, `sequences.ts`, `POST /api/graphs/<name>/steps/move`, 2026-12-03)
 
 **Context.** A workflow is a `Sequence` whose `steps` are runnables run in list order. Measured 2026-12-03 on a

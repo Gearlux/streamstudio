@@ -31,6 +31,7 @@ import { errorMessage, getApp, type AppForm } from "../api";
 import { useEditor } from "../context";
 import type { Graph, Json } from "../model";
 import { shortClass } from "../model";
+import { paramLock, setBy } from "../scopes";
 import { fieldCount, offReason, settingsEmpty, settingsMode, settingsSections } from "../settings";
 import { ParamWidget, valuesOf } from "../canvas/ParamWidget";
 
@@ -49,7 +50,7 @@ export interface SettingsFormProps {
 }
 
 export function SettingsForm({ graph, level = "", all: allTicked, onAll, fixed = false, hostValues, hints = {} }: SettingsFormProps) {
-  const { form, setParam } = useEditor();
+  const { form, scoped, setParam } = useEditor();
   /** The graph's `app:` answer (or why there is none); `undefined` until the first one arrives. */
   const [app, setApp] = useState<{ app: AppForm | null; error: string | null } | undefined>(undefined);
   useEffect(() => {
@@ -100,17 +101,21 @@ export function SettingsForm({ graph, level = "", all: allTicked, onAll, fixed =
             </h3>
             {fields.map(({ name, param, schema }) => {
               const off = offReason(schema, values, hostValues);
+              const set = setBy(scoped, node.name, name);
+              const lock = paramLock(scoped, node.name, name);
               const description = typeof schema.description === "string" ? schema.description : "";
               return (
                 <label
-                  className={off === "" ? "field" : "field off"}
+                  className={`field${off === "" ? "" : " off"}${set ? " scope-set" : ""}${set === "step" ? " step-set" : ""}`}
                   key={name}
-                  title={off === "" ? description : `${off}${description === "" ? "" : `\n${description}`}`}
+                  title={[off, lock, description].filter(Boolean).join("\n")}
                   data-param-off={off === "" ? undefined : off}
+                  data-scope-set={set ? name : undefined}
+                  data-set-by={set || undefined}
                 >
                   <span>{name}</span>
                   {param ? (
-                    <fieldset className="field-widget" disabled={off !== ""}>
+                    <fieldset className="field-widget" disabled={off !== "" || lock !== ""}>
                       <ParamWidget param={param} schema={schema} values={values} onCommit={(value) => setParam(node.name, name, value)} />
                     </fieldset>
                   ) : (

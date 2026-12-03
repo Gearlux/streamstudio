@@ -7,7 +7,7 @@
  * The scope (the approved "menu scope", ComfyUI style — only entries that do something):
  *
  *     New       Flow graph… | Pipeline… | Source graph (with its contract)…
- *     File      Open… Ctrl+O · Save Ctrl+S · Save As… Ctrl+Shift+S · Revert
+ *     File      Open… Ctrl+O · Save Ctrl+S · Save As… Ctrl+Shift+S · Revert · Open in VS Code
  *     Edit      Undo Ctrl+Z · Redo Ctrl+Shift+Z · Cut / Copy / Paste · Delete · Select all · Rename… F2
  *     View      Nodes sidebar N · Fit to view · Arrange left to right / diagonally / top to bottom · Arrange in columns · Minimap
  *     Graph     Add group · Group selection G · Convert selection to subgraph · templates · Check graph
@@ -28,6 +28,7 @@ export const COMMAND_IDS = [
   "save",
   "save-as",
   "revert",
+  "open-vscode",
   "undo",
   "redo",
   "cut",
@@ -95,6 +96,9 @@ export const COMMANDS: Record<CommandId, Command> = {
     hint: "write this graph to another file; the old one is left as it is",
   }),
   revert: command("revert", "Revert", [], { hint: "drop the unsaved changes and read the file again" }),
+  "open-vscode": command("open-vscode", "Open in VS Code", [], {
+    hint: "view or edit the graph's YAML in VS Code on the editor's machine",
+  }),
   undo: command("undo", "Undo", [{ key: "z", mod: true }], { action: "undo" }),
   redo: command(
     "redo",
@@ -157,7 +161,7 @@ export interface MenuSpec {
 
 export const MENUS: MenuSpec[] = [
   { id: "new", label: "New", items: ["new-flow", "new-pipeline", "new-source"] },
-  { id: "file", label: "File", items: ["open", "-", "save", "save-as", "-", "revert"] },
+  { id: "file", label: "File", items: ["open", "-", "save", "save-as", "-", "revert", "-", "open-vscode"] },
   {
     id: "edit",
     label: "Edit",

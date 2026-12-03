@@ -367,6 +367,33 @@ class Problem:
 
 
 @dataclass(frozen=True)
+class Scoped:
+    """The document read under scopes (:meth:`Document.under`).
+
+    Args:
+        model: Its drawing, each value a scope delivers to a card shown on that card.
+        problems: Every problem of that reading (:func:`check`'s).
+        changes: What differs from the drawing without a scope, ``{node: {new, params}}``. A node is ``new`` when
+            that drawing has none of its name, or has another thing there — another class, kind or place in the text:
+            the scope's block wrote it, so an edit by its name would not reach what is drawn. Of any other node,
+            ``params`` names each parameter whose value, reference or spelling differs, with the value it has without
+            the scope (``{param: {"was": value}}``; ``{}`` for a parameter that drawing does not have).
+        removed: The nodes of the drawing without a scope that this one leaves out.
+        values: The top-level plain values the scopes set that no card draws (``max_files: 20``), by key.
+
+    Read with a workflow step's settings (``passed``), every parameter they set is in ``changes`` with ``step: True``,
+    whether or not its value differs — an edit of it would not reach a run that is handed the step's — and ``was`` is
+    what it reads without the step, under the same scopes. A node the settings write is ``{new: True, step: True}``.
+    """
+
+    model: "Model"
+    problems: List[Problem]
+    changes: Dict[str, Dict[str, Any]]
+    removed: List[str]
+    values: Dict[str, Any]
+
+
+@dataclass(frozen=True)
 class RunnableList:
     """A SEQUENCE: a runnable's list slot whose every item is a runnable written in place, run in list order — a
     ``Sequence``'s ``steps``. The canvas draws the holder as a box around its members, chained by ``then`` wires; a
@@ -2045,6 +2072,7 @@ def _load_document(
     build: bool = False,
     solidify: bool = False,
     scopes: Optional[List[str]] = None,
+    settled: bool = False,
 ) -> Tuple[Any, List[Path]]:
     """``confluid.load(until="document")`` of the graph as the FILE it is — its path — with every text the editor
     holds, the graph's own among them, handed over as ``texts=``. confluid parses a held text in place of the file
@@ -2065,11 +2093,13 @@ def _load_document(
     consumer loads to, and the only one where a top-level key is handed to a same-named constructor
     parameter. ``solidify=True`` adds the finish, which is what a RUN needs (:meth:`Document.load`).
 
-    ``scopes`` are the scopes the load runs under (``recordstream run --scope``'s): a full run's, never the model's.
+    ``scopes`` are the scopes the load runs under (``recordstream run --scope``'s): a full run's, and a drawing's under
+    scopes (:meth:`Document.under`) — never the document's own model. ``settled=True`` stops with every value delivered
+    to the markers that take it (a top-level key broadcast into a same-named parameter), no object built.
 
     The load runs under :data:`_DISK_LOCK`: an included file the editor does not hold is read from disk, and a save
     (of another graph including the same file) is never read half-written."""
-    until: Literal["objects", "document"] = "objects" if build else "document"  # ``solidify`` acts at "objects" only
+    until: Literal["objects", "document", "settled"] = "objects" if build else "settled" if settled else "document"
     with _DISK_LOCK:
         doc, paths = confluid.load(
             path.resolve(), until=until, solidify=solidify, return_paths=True, texts=texts, scopes=scopes
@@ -2294,22 +2324,37 @@ def _apply_settings(model: Model, path: Path, texts: Mapping[Path, str], setting
     model.problems.extend(Problem(message, loc) for message, loc in problems)
 
 
-def derive(path: Path, texts: Mapping[Path, str], settings: Optional[Path] = None) -> _Derivation:
+def derive(
+    path: Path,
+    texts: Mapping[Path, str],
+    settings: Optional[Path] = None,
+    scopes: Optional[List[str]] = None,
+    passed: Optional[Mapping[str, Any]] = None,  # a workflow step's settings, of any YAML type
+) -> _Derivation:
     """The model of the document at ``path`` as the texts spell it — never raises.
+
+    ``scopes`` are the scopes the document is read under (``recordstream run --scope``'s): the drawing is then of the
+    document with their blocks applied — what a run under them builds. Without any, no scope block is applied.
+    ``passed`` are the settings a workflow step hands the graph, laid over it as a run's are (:func:`passed_over`).
 
     ``settings`` is the graph's settings file when its text is among ``texts`` (resolved, as every key): the graph is
     then loaded with the settings over it (:func:`_entry`), each setting shows on its node, and a line that is none of
     the graph's settings is a located problem (:func:`_apply_settings`). Every message and location names the graph or
     the settings file — never the held document that joins them."""
     entry, loaded = _entry(path, texts, settings)
+    joined = {entry.resolve()}  # the held documents confluid reads on the graph's behalf: never one of its files
+    if passed:
+        entry, handed = passed_over(path, entry, loaded, passed)
+        joined |= {held.resolve() for held in set(handed) - set(loaded)}
+        loaded = handed
     try:
-        doc, included = _load_document(entry, loaded)
+        doc, included = _load_document(entry, loaded, scopes=scopes)
     except Exception as exc:  # noqa: BLE001 — every failure to load is reported as a problem
         problem = _load_problem(path, exc, texts=loaded)
         return _Derivation(Model(problems=[problem]), {}, None, [], None, (), [path.resolve()], {})
     derivation = _Builder(path, block_locs=_block_locs(path, texts)).derive(doc)
     _interpolation_wires(derivation.model, path, texts)
-    aside = {path.resolve(), entry.resolve()} | ({settings} if settings is not None else set())
+    aside = {path.resolve()} | joined | ({settings} if settings is not None else set())
     files = [path.resolve()] + [p for p in included if p not in aside]
     if settings is not None:
         _apply_settings(derivation.model, path, texts, settings)
@@ -2319,12 +2364,162 @@ def derive(path: Path, texts: Mapping[Path, str], settings: Optional[Path] = Non
         # placed before a flow whose ``outputs:`` line the contract then received. Only when deriving
         # found nothing, so one defect is one message.
         try:
-            _load_document(entry, loaded, build=True)
+            _load_document(entry, loaded, build=True, scopes=scopes)
         except Exception as exc:  # noqa: BLE001 — every failure to build is reported as a problem
             known = [*files, *([settings] if settings is not None else [])]
             problem = _load_problem(path, exc, "does not build", texts=loaded, included=known)
             derivation.model.problems.append(problem)
     return derivation._replace(files=files)
+
+
+# ================================================================================================
+# a drawing under scopes
+# ================================================================================================
+
+
+def _by_name(model: Model) -> Dict[str, Node]:
+    """Every node of every level, by its qualified name."""
+    return {node.name: node for level in model.levels() for node in level.nodes}
+
+
+def _spelled_value(value: Any) -> str:  # any document value → a text two loads of it agree on
+    return json.dumps(value, default=repr)
+
+
+def _delivered_values(
+    path: Path, entry: Path, texts: Mapping[Path, str], scopes: Optional[List[str]]
+) -> Dict[Tuple[str, str], Any]:  # {(node, param): the value, of any YAML type}
+    """What each card's parameter is HANDED under ``scopes``: confluid's settled document, where a top-level key has
+    reached every same-named parameter — plain values only. Empty when the document does not settle."""
+    try:
+        doc, _included = _load_document(entry, texts, scopes=scopes, settled=True)
+        model = _Builder(path, block_locs=_block_locs(path, texts)).derive(doc).model
+    except Exception:  # noqa: BLE001 — a document that does not settle delivers nothing; its problems say why
+        return {}
+    return {
+        (name, param.name): param.value
+        for name, node in _by_name(model).items()
+        for param in node.params.values()
+        if not _holds_fluid(param.value)
+    }
+
+
+def _deliver(
+    model: Model, plain: Mapping[Tuple[str, str], Any], scoped: Mapping[Tuple[str, str], Any]
+) -> Dict[Tuple[str, str], Any]:
+    """Show on the cards of ``model`` every value the scopes change by DELIVERY — a top-level key a scope sets reaches
+    a parameter no line of its card spells, which the document stage does not show — and answer what each such
+    parameter was handed without them. ``plain`` and ``scoped`` are :func:`_delivered_values` of both readings."""
+    nodes = _by_name(model)
+    was: Dict[Tuple[str, str], Any] = {}
+    for (name, param), value in scoped.items():
+        if (name, param) not in plain or _spelled_value(plain[(name, param)]) == _spelled_value(value):
+            continue
+        node = nodes.get(name)
+        if node is None or param not in node.params:
+            continue
+        was[(name, param)] = plain[(name, param)]
+        node.params[param] = replace(node.params[param], value=value, spelled=True)
+    return was
+
+
+def _scope_changes(
+    plain: Model, scoped: Model, delivered: Mapping[Tuple[str, str], Any]
+) -> Tuple[Dict[str, Dict[str, Any]], List[str]]:
+    """:attr:`Scoped.changes` and :attr:`Scoped.removed` of ``scoped`` against ``plain``; ``delivered`` names the
+    parameters a scope changes by delivery, with what each was handed without it (:func:`_deliver`)."""
+    before, after = _by_name(plain), _by_name(scoped)
+    changes: Dict[str, Dict[str, Any]] = {}
+    for name, node in after.items():
+        was = before.get(name)
+        if was is None or (was.class_path, was.kind, was.loc) != (node.class_path, node.kind, node.loc):
+            changes[name] = {"new": True, "params": {}}
+            continue
+        params: Dict[str, Dict[str, Any]] = {}
+        for param, now in node.params.items():
+            old = was.params.get(param)
+            if (name, param) in delivered:
+                params[param] = {"was": delivered[(name, param)]}
+            elif old is None:
+                params[param] = {}
+            elif _spelled_value([old.value, old.ref, old.spelled]) != _spelled_value([now.value, now.ref, now.spelled]):
+                params[param] = {"was": old.value}
+        if params:
+            changes[name] = {"new": False, "params": params}
+    return changes, [name for name in before if name not in after]
+
+
+#: The head of the value a passed setting is replaced by to find what it reaches (:func:`_under_step`).
+_STEP_MARK = "streamstudio-step-setting-"
+
+
+def _under_step(
+    path: Path,
+    entry: Path,
+    texts: Mapping[Path, str],
+    scopes: Optional[List[str]],
+    passed: Mapping[str, Any],  # a workflow step's settings, of any YAML type
+    plain: Mapping[Tuple[str, str], Any],
+    without: Tuple[Model, Mapping[Tuple[str, str], Any]],
+    handed: Model,
+) -> Tuple[Dict[str, Dict[str, Any]], List[str]]:
+    """Show on the cards of ``handed`` (the drawing with the ``passed`` settings) every value they hand over, and answer
+    what they set, in :attr:`Scoped.changes`' and :attr:`Scoped.removed`'s shapes, each marked ``step``. ``plain`` is
+    what the cards are handed with neither scope nor step; ``without`` the drawing under ``scopes`` alone and what its
+    cards are handed.
+
+    What a setting REACHES is found by loading once more with each value replaced by a mark of its own: a step that
+    hands a card the value its file already spells still sets it, which no comparison of the two readings shows."""
+    drawing, scoped = without
+    delivered = _delivered_values(path, *passed_over(path, entry, texts, passed), scopes)
+    marked = {key: f"{_STEP_MARK}{index}" for index, key in enumerate(passed)}
+    reached = {
+        at
+        for at, value in _delivered_values(path, *passed_over(path, entry, texts, marked), scopes).items()
+        if _STEP_MARK in _spelled_value(value)
+    }
+    _deliver(handed, plain, delivered)
+    changes, removed = _scope_changes(drawing, handed, _deliver(handed, scoped, delivered))
+    for change in changes.values():
+        change["params"] = {param: {**found, "step": True} for param, found in change["params"].items()}
+        if change["new"]:
+            change["step"] = True
+    before, after = _by_name(drawing), _by_name(handed)
+    for name, param in sorted(reached):
+        node, was = after.get(name), before.get(name)
+        if node is None or param not in node.params or changes.get(name, {}).get("new"):
+            continue
+        if (name, param) in delivered:
+            node.params[param] = replace(node.params[param], value=delivered[(name, param)], spelled=True)
+        found: Dict[str, Any] = {"step": True}
+        if (name, param) in scoped:
+            found["was"] = scoped[(name, param)]
+        elif was is not None and param in was.params:
+            found["was"] = was.params[param].value
+        changes.setdefault(name, {"new": False, "params": {}})["params"][param] = found
+    return changes, removed
+
+
+def _undrawn_values(
+    path: Path, entry: Path, texts: Mapping[Path, str], scopes: List[str], model: Model
+) -> Dict[str, Any]:  # {top-level key: its value, of any YAML type}
+    """:attr:`Scoped.values`: the top-level plain values ``scopes`` set or change that ``model`` draws no card for."""
+    try:
+        plain, _ = _load_document(entry, texts)
+        scoped, _ = _load_document(entry, texts, scopes=scopes)
+    except Exception:  # noqa: BLE001 — a document that does not load sets nothing; its problems say why
+        return {}
+    if not isinstance(plain, dict) or not isinstance(scoped, dict):
+        return {}
+    drawn = {name.split(".")[0].split("[")[0] for name in model.names()}
+    return {
+        str(key): value
+        for key, value in scoped.items()
+        if str(key) not in _TOP_LEVEL_NOT_NODES
+        and str(key) not in drawn
+        and not _holds_fluid(value)
+        and (key not in plain or _spelled_value(plain[key]) != _spelled_value(value))
+    }
 
 
 # ================================================================================================
@@ -2988,6 +3183,11 @@ class Document:
         # What each file the editor does NOT hold read as, the last time an operation read it
         # (:meth:`_text_of`): the baseline an edit of that file starts from, kept when the edit holds it.
         self._read: _Texts = {}
+        # What each included file the editor does NOT hold said on disk when the drawing was derived
+        # (:meth:`_note_spanned`) — an edit of one in another editor is a change on disk like any other.
+        self._spanned: _Texts = {}
+        # A shipped graph's file as :meth:`open_shipped` read it.
+        self._shipped_text: Optional[str] = None
         # While set, commits join ONE edit (:meth:`_one_edit`): no history entry each — and the member shifts the
         # joined commits made, with what each dropped, are collected here, for the one entry.
         self._joining = False
@@ -3017,10 +3217,12 @@ class Document:
         no node — ``includes pane_view.yaml: Not found``)."""
         given = Path(path)
         with _DISK_LOCK:
-            text = rebase_includes(Path(shipped).read_text(), Path(shipped).parent, given.parent)
-            texts = {given.resolve(): text}
+            read = Path(shipped).read_text()
+            texts = {given.resolve(): rebase_includes(read, Path(shipped).parent, given.parent)}
             texts.update(_settings_texts(given))
-        return cls(given, texts, history_depth=history_depth, shipped=Path(shipped))
+        document = cls(given, texts, history_depth=history_depth, shipped=Path(shipped))
+        document._shipped_text = read
+        return document
 
     @classmethod
     def create(cls, path: Union[str, Path], text: str, *, history_depth: int = 50) -> "Document":
@@ -3121,21 +3323,26 @@ class Document:
         return ("gone", None) if gone else ("unchanged", None)
 
     def changed_on_disk(self) -> bool:
-        """Whether a file this document holds a text of says something else on disk than the editor last read or wrote
-        — what makes ``streamstudio.app.Studio.document`` read a document holding nothing unsaved again. A file gone
-        from disk, one never written yet, and one that cannot be read do not count: never raises."""
+        """Whether a file this document spans says something else on disk than the editor last read or wrote — a text
+        it holds, an included file its drawing was derived from, the file a host ships it in — what makes
+        ``streamstudio.app.Studio.document`` read a document holding nothing unsaved again. A file gone from disk, one
+        never written yet, and one that cannot be read do not count: never raises."""
         with _DISK_LOCK:
             beside = self.settings_path.resolve()
             if beside not in self._texts and beside.is_file():
                 return True  # a settings file written since the graph was read: what the graph runs changed
-            for key in self._texts:
-                if key not in self._saved or not key.is_file():
+            read: Dict[Path, str] = {key: text for key, text in self._spanned.items() if key not in self._texts}
+            read.update({key: self._saved[key] for key in self._texts if key in self._saved})
+            if self.is_shipped and self.shipped is not None and self._shipped_text is not None:
+                read[self.shipped] = self._shipped_text
+            for key, before in read.items():
+                if not key.is_file():
                     continue
                 try:
                     text = key.read_text()
                 except (OSError, UnicodeDecodeError):
                     continue
-                if text != self._saved[key]:
+                if text != before:
                     return True
         return False
 
@@ -3189,7 +3396,7 @@ class Document:
         """The document BUILT from the texts the editor holds — saved or not, what the canvas shows — to
         the objects stage, solidified: what a run executes. Every call builds fresh objects (a run's ops
         keep state), and a document that does not build raises confluid's own located error. ``scopes`` are the
-        scopes a run is asked under (``recordstream run --scope``'s); the canvas runs under none. ``passed`` are the
+        scopes a run is asked under (``recordstream run --scope``'s); :meth:`under` draws them. ``passed`` are the
         settings a workflow step hands this config (``recordstream run <config> key=value``'s, :func:`passed_over`):
         laid over the graph and its settings file, so each wins over what they spell, a scope's value included."""
         entry, texts = _entry(self.path, self._texts, self._settings_in(self._texts))
@@ -3197,6 +3404,43 @@ class Document:
             entry, texts = passed_over(self.path, entry, texts, passed)
         built, _paths = _load_document(entry, texts, build=True, solidify=True, scopes=scopes)
         return built
+
+    def under(self, scopes: Sequence[str], passed: Optional[Mapping[str, Any]] = None) -> Scoped:
+        """The document READ UNDER ``scopes``: each active scope's block applied — the values it sets, the nodes it
+        adds, replaces or leaves out, the top-level keys it hands to same-named parameters — and how that differs from
+        the drawing without them. ``passed`` are the settings a workflow step hands the graph, read over that as a run
+        from the step reads them (:meth:`load`). Never raises for a document's problems, changes nothing:
+        :attr:`model` and every edit stay those of the text without either."""
+        asked, handed = list(scopes), dict(passed or {})
+        settings = self._settings_in(self._texts)
+        entry, texts = _entry(self.path, self._texts, settings)
+        plain = _delivered_values(self.path, entry, texts, None) if asked or handed else {}
+        changes: Dict[str, Dict[str, Any]] = {}
+        removed: List[str] = []
+        values: Dict[str, Any] = {}
+        # under the scopes alone: the drawing they are marked on, and what a step's settings are compared with
+        derivation = derive(self.path, self._texts, settings, asked or None)
+        problems = check(derivation, self.path)
+        model, scoped = derivation.model, plain
+        if asked:
+            scoped = _delivered_values(self.path, entry, texts, asked)
+            changes, removed = _scope_changes(self.model, model, _deliver(model, plain, scoped))
+            values = _undrawn_values(self.path, entry, texts, asked, model)
+        if handed:
+            derivation = derive(self.path, self._texts, settings, asked or None, handed)
+            problems = check(derivation, self.path)
+            by_step, gone = _under_step(
+                self.path, entry, texts, asked or None, handed, plain, (model, scoped), derivation.model
+            )
+            model = derivation.model
+            for name, change in by_step.items():
+                if change["new"] or name not in changes:
+                    changes[name] = change
+                else:  # a card both touch keeps the scope's marks; what the step sets is the step's
+                    changes[name]["params"].update(change["params"])
+            removed = removed + [name for name in gone if name not in removed]
+            values = {key: value for key, value in values.items() if key not in handed}
+        return Scoped(model, problems, changes, removed, values)
 
     def declared_scopes(self) -> List[str]:
         """The scopes the graph declares by name (``smoke: !scope:smoke``), its included files' among them, sorted —
@@ -3283,7 +3527,22 @@ class Document:
         key = self._key()
         if self._cache is None or self._cache[0] != key:
             self._cache = (key, derive(self.path, self._texts, self._settings_in(self._texts)), None)
+            self._note_spanned(self._cache[1])
         return self._cache[1]
+
+    def _note_spanned(self, derivation: _Derivation) -> None:
+        """Keep what the included files ``derivation`` read from disk say (:meth:`changed_on_disk`). Reading them here
+        holds none of them (:meth:`_text_of`)."""
+        spanned: _Texts = {}
+        with _DISK_LOCK:
+            for key in derivation.files:
+                if key in self._texts or not key.is_file():
+                    continue
+                try:
+                    spanned[key] = key.read_text()
+                except (OSError, UnicodeDecodeError):
+                    continue
+        self._spanned = spanned
 
     # -- editing -----------------------------------------------------------------------------
 
@@ -4358,6 +4617,7 @@ class Document:
         self._history.clear()
         self._redo.clear()
         self._cache = (self._key(), derivation, after)
+        self._note_spanned(derivation)
 
     def save_settings(self) -> List[Path]:
         """Write the graph's SETTINGS file alone — what a settings sheet saves after each change (``?only=settings``):
@@ -4616,9 +4876,14 @@ class Document:
         laid out — each subgraph's inside on its own, by the same layered rule, so a first open of a subgraph
         is arranged; positions set on this document (not yet saved) win. Once the held positions are WHOLE (a
         list's members shifted, :meth:`_shift_members`) they are the only places kept: a name they lack is laid out."""
+        return self.positions_of(self.model)
+
+    def positions_of(self, model: Model) -> Dict[str, Tuple[float, float]]:
+        """:attr:`positions` for the nodes of ``model`` — the document's own drawing, or one :meth:`under` scopes,
+        whose added nodes the sidecar does not place and are laid out."""
         laid: Dict[str, Tuple[float, float]] = {}
         kept = self._positions if self._positions_whole else None
-        for level in self.model.levels():
+        for level in model.levels():
             laid.update(_layout().positions(level, self.sidecar_path, kept=kept))
         if self._positions and not self._positions_whole:
             for name, xy in self._positions.items():
@@ -5711,6 +5976,7 @@ class Document:
             self._redo.clear()
         self._texts = candidate
         self._cache = (self._key(), derivation, after)
+        self._note_spanned(derivation)
 
     def _refuse_locked(self, changes: Mapping[Path, str]) -> None:
         """Refuse every change but the settings file's of a graph that offers its settings only

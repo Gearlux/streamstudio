@@ -117,6 +117,16 @@ Invariants:
   folder under the test's tmp dir); a test that starts a real editor gives it a free port and a `HOME` of its own and
   stops only the pid it started; recovery tests use temporary folders.
 
+- **VS Code is started on the editor's machine, never named by the page** (user request 2026-12-03): `POST …/vscode
+  {node}` → `Studio.open_in_vscode` → `vscode.open_file` (`code --goto`, else a macOS installation's command line) on
+  a file of the graph only — the node's `loc`, else the graph's own. It changes nothing; a body without `node` starts
+  nothing (what another site can post unasked). The page asks before opening unsaved work (`vscode.saveFirstQuestion`)
+  and reads the graph again when it gets the focus back (`App.followDisk`): drawn when it differs, and under unsaved
+  work only SAID (`disk_changed`), never taken. `Document.changed_on_disk` covers every file the drawing read — an
+  included file the editor does not hold (`_note_spanned`) and a shipped graph's own: measured before, a saved
+  include was never read again. No test starts VS Code. (`tests/test_vscode.py`, `tests/test_canvas.py::TestOpenInVsCode`,
+  `frontend/src/__tests__/vscode.test.ts`) arch: "VS Code shows the files, the editor reads them back".
+
 ## Subgraphs, reuse, op lists
 
 - A `Subgraph` marker is one node of kind `subgraph` whose only parameter is `result`; **`steps` is never a form
@@ -385,6 +395,32 @@ arch: "A host mounts the editor through three methods"; pins `tests/test_host.py
   said, never a second confirm, and never computed by the editor — a sink says them (`planned_changes()`). `recordstream.workflow` is imported at the
   call, so `import streamstudio.app` stays light. (`tests/test_run_all.py`, `tests/test_canvas.py::TestTheFullRun`,
   `frontend/src/__tests__/runall.test.ts`)
+- **The scope is the bar's; a step that runs a config opens it** (user request 2026-12-02): ONE chooser in the bar
+  (`panels/ScopeChooser.tsx`) holds a graph's scopes for the page's life; Run, the plan and Run all send them (Run all's
+  tick boxes are the same choice), and the graph answer carries `scopes` (`declared_scopes`). A card whose class an
+  installed package registers under `liquifai.config_refs` has `opens` (`document.config_parameter`) — never a class
+  named here — and opens its config through `POST …/config-of` (`Studio.config_of`: the step BUILT under the bar's
+  scopes and the graph's own `passed`). The page keeps the chain (`scopes.ts`, `Origin`), starts the config's chooser at
+  the scopes the step passes on that it declares, and sends the step's settings as `passed` with every run of it;
+  showing any other graph forgets the chain. `Document.load(scopes, passed)` lays `passed` over the graph and its
+  settings as a HELD text included last (`passed_over`) — the precedence of `recordstream run <config> key=value`: a
+  passed value wins over the config's own and its scope's. Never a subprocess for it. (`tests/test_run_config.py`,
+  `frontend/src/__tests__/scopes.test.ts`) arch: "A step that runs a config opens it, and the bar holds the scope".
+- **A ticked scope is DRAWN** (user request 2026-12-03): `GET …/scoped` (`Document.under`) is the graph as confluid
+  reads it under the scopes — the `document` stage's drawing, with every plain value the `settled` stage delivers
+  differently laid on its card (`_deliver`: a top-level key a scope sets) — never a merge of the editor's own. The page
+  draws that model in place of the graph's (`scopes.drawnGraph`) and keeps the graph's answer for every write. **An edit
+  under a scope is the graph's own line or nothing:** a value the scope sets and a card it writes are read-only
+  (`paramLock`), every gesture that adds, removes, renames or rewires is refused in words (`structureRefused` — a new
+  such gesture calls it), and a move of a card only the scope draws is the page's alone. (`tests/test_scoped.py`,
+  `tests/test_canvas.py::TestTheCanvasUnderAScope`, `frontend/src/__tests__/scopes.test.ts`) arch: "The canvas shows
+  the graph under the ticked scope".
+- **A step's settings are drawn too** (user request 2026-12-03): `under(scopes, passed)` lays them as a run does
+  (`passed_over`) and marks every parameter they REACH — found by loading once with each value replaced by a mark
+  (`_under_step`), never by comparing values alone: a step that hands the file's own value still sets it. Those values
+  are read-only; structural gestures stay open without a scope while the settings write or leave out no card
+  (`scopes.structureLocked`), and a new gesture that overwrites a value asks `valueRefused`. (`tests/test_scoped.py`,
+  `tests/test_canvas.py::TestTheCanvasOfAConfigAStepOpened`, `frontend/src/__tests__/scopes.test.ts`)
 - **A traced entry's picture is recordstream's** (`Tracer.picture`; user pick A 2026-11-25): `Studio.picture` names the
   node as the document does and answers the PNG (`GET /api/runs/<run>/picture`, in `TURN_FREE`, `no-store`); the
   editor never renders or imports numpy / Pillow for it. The page shows it in the run tab only (`RunPanel`'s
