@@ -422,7 +422,8 @@ arch: "A host mounts the editor through three methods"; pins `tests/test_host.py
   call, so `import streamstudio.app` stays light. (`tests/test_run_all.py`, `tests/test_canvas.py::TestTheFullRun`,
   `frontend/src/__tests__/runall.test.ts`)
 - **The scope is the bar's; a step that runs a config opens it** (user request 2026-12-02): ONE chooser in the bar
-  (`panels/ScopeChooser.tsx`) holds a graph's scopes for the page's life; Run, the plan and Run all send them (Run all's
+  (`panels/ScopeChooser.tsx`) holds a graph's scopes for the tab's life — and the chain of opened configs with them, in
+  `sessionStorage` (`scopes.REMEMBERED_KEY`), so a reload keeps both, never another tab or a file; Run, the plan and Run all send them (Run all's
   tick boxes are the same choice), and the graph answer carries `scopes` (`declared_scopes`). A card whose class an
   installed package registers under `liquifai.config_refs` has `opens` (`document.config_parameter`) — never a class
   named here — and opens its config through `POST …/config-of` (`Studio.config_of`: the step BUILT under the bar's

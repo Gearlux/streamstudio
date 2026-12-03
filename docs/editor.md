@@ -250,7 +250,7 @@ the canvas draws no card for (a step inside a subgraph whose steps are a `!ref:`
 pictures and has no rerun form. A row never changes the selection, which is where the next run pauses.
 
 **The scope.** A graph that declares scopes (`quick: !scope:quick`) shows **scope: none ▾** in the bar, after the graph
-list: tick the scopes it runs under. The choice is the graph's for the page's life, and Run, Run all's plan and Start
+list: tick the scopes it runs under. The choice is the graph's for the tab's life (a reload keeps it), and Run, Run all's plan and Start
 run all use it (Run all's tick boxes are the same choice).
 
 While a scope is ticked, the canvas and the settings tab show the graph **as it reads under it**: the values the scope

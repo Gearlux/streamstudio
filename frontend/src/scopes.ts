@@ -221,3 +221,52 @@ export function escapeGoesTo(level: string, fromStep: boolean): "level" | "origi
   if (level !== "") return "level";
   return fromStep ? "origin" : "nowhere";
 }
+
+/**
+ * What a tab keeps across a reload: the bar's scopes per graph and the chain of steps the shown config was opened
+ * through. It lives in the tab's `sessionStorage` (`REMEMBERED_KEY`) — never in a file, never shared by another tab —
+ * so a reload of a config opened from a step still runs and draws it with the step's scopes and settings.
+ */
+export interface Remembered {
+  scopesOf: Record<string, string[]>;
+  origins: Origin[];
+}
+
+export const REMEMBERED_KEY = "streamstudio.scopes";
+
+const NOTHING_REMEMBERED: Remembered = { scopesOf: {}, origins: [] };
+
+const isTexts = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((each) => typeof each === "string");
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function isOrigin(value: unknown): value is Origin {
+  if (!isRecord(value)) return false;
+  const texts = ["from", "fromLevel", "node", "title", "graph"].every((key) => typeof value[key] === "string");
+  return texts && isTexts(value.scopes) && isRecord(value.settings);
+}
+
+/**
+ * What `text` (the stored value, `null` when none) remembers. Anything it cannot read is forgotten, never half read:
+ * a scope list that is not texts drops that graph's choice, a chain with one step it cannot read drops the chain.
+ */
+export function readRemembered(text: string | null): Remembered {
+  if (text === null) return NOTHING_REMEMBERED;
+  let held: unknown;
+  try {
+    held = JSON.parse(text);
+  } catch {
+    return NOTHING_REMEMBERED;
+  }
+  if (!isRecord(held)) return NOTHING_REMEMBERED;
+  const scopesOf: Record<string, string[]> = {};
+  if (isRecord(held.scopesOf))
+    for (const [graph, scopes] of Object.entries(held.scopesOf)) if (isTexts(scopes)) scopesOf[graph] = scopes;
+  const origins = Array.isArray(held.origins) && held.origins.every(isOrigin) ? held.origins : [];
+  return { scopesOf, origins };
+}
+
+/** The stored value for `remembered`. */
+export const rememberedText = (remembered: Remembered): string => JSON.stringify(remembered);

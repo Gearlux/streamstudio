@@ -226,6 +226,9 @@ import {
   isDrawn,
   marksOf,
   originOf,
+  readRemembered,
+  rememberedText,
+  REMEMBERED_KEY,
   paramLock,
   passedFor,
   scopeLabel,
@@ -274,6 +277,23 @@ export default function App() {
 const CARD = { width: 240, height: 120 };
 
 const SIDEBAR_KEY = "streamstudio.nodes.open";
+
+/** The tab's kept scopes and chain (`scopes.ts`), or `null` — a storage the browser refuses keeps nothing. */
+function storedScopes(): string | null {
+  try {
+    return window.sessionStorage.getItem(REMEMBERED_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function storeScopes(text: string): void {
+  try {
+    window.sessionStorage.setItem(REMEMBERED_KEY, text);
+  } catch {
+    // a storage the browser refuses (full, or off): the choice lasts the page's life only
+  }
+}
 
 type Dialog =
   | { kind: "file"; request: FileRequest; resolve: (answer: FileAnswer | null) => void }
@@ -391,10 +411,14 @@ function Editor() {
   const [editing, setEditing] = useState<Editing>(null);
   /** The subgraph level asked for (`""` = the top); what is DRAWN is the deepest part of it the document holds. */
   const [level, setLevel] = useState("");
-  /** The bar's scope choice per graph, for the page's life: what Run and Run all run it under (`scopes.ts`). */
-  const [scopesOf, setScopesOf] = useState<Record<string, string[]>>({});
+  /** What the tab kept across a reload (`scopes.ts`'s `Remembered`): read once, as the page starts. */
+  const [remembered] = useState(() => readRemembered(storedScopes()));
+  /** The bar's scope choice per graph, for the tab's life: what Run and Run all run it under (`scopes.ts`). */
+  const [scopesOf, setScopesOf] = useState<Record<string, string[]>>(remembered.scopesOf);
   /** The workflow steps the shown config was opened through, the outermost first (`scopes.ts`). */
-  const [origins, setOrigins] = useState<Origin[]>([]);
+  const [origins, setOrigins] = useState<Origin[]>(remembered.origins);
+  // kept for a reload of this tab, never for another
+  useEffect(() => storeScopes(rememberedText({ scopesOf, origins })), [scopesOf, origins]);
   /** The scopes each graph declares, as its last answer carrying them said. */
   const declaredOf = useRef<Record<string, string[]>>({});
   /**
@@ -463,8 +487,9 @@ function Editor() {
   runUnder.current = { scopes: chosenScopes, passed, openedAs };
   const originsRef = useRef(origins);
   originsRef.current = origins;
-  // any graph but the end of the chain shown: the chain is forgotten
+  // any graph but the end of the chain shown: the chain is forgotten — no graph shown yet (a reload) forgets nothing
   useEffect(() => {
+    if (graphName === undefined) return;
     setOrigins((chain) => {
       const kept = chainFor(chain, graphName);
       return kept.length === chain.length ? chain : kept;

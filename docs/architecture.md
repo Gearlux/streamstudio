@@ -2201,7 +2201,8 @@ the step passes on that it declares, and sends the step's settings as `passed` w
 `recordstream run … --scope quick runnable.workers=auto standard_folder=… --dry-run` (101 records) agree; the passed
 `standard_folder` wins over the config's `quick` scope both ways. Run all of an opened config is an editor job like any
 full run (count, Stop) — not the step's own subprocess (user left the choice open; the one-record Run needs the
-overlay anyway, so both agree). The scope choice is per graph for the page's life; the model stays the document's own,
+overlay anyway, so both agree). The scope choice is per graph for the tab's life — kept with the chain of opened configs in `sessionStorage`, so a reload
+carries both (2026-12-03) — and the model stays the document's own,
 before any scope.
 
 **Rejected.** Running the step's own command (`RunConfig.run`) for Run all: no count, no Stop between records, and a

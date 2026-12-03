@@ -19,6 +19,8 @@ import {
   viewFor,
   originOf,
   passedFor,
+  readRemembered,
+  rememberedText,
   scopeLabel,
   settingLine,
   startingScopes,
@@ -56,6 +58,28 @@ describe("the chain a config was opened through", () => {
     expect(chainFor(nested, "inner")).toEqual(nested);
     expect(chainFor(nested, "dataset_a")).toEqual([]);
     expect(chainFor([step()], "csv_to_mat")).toEqual([]);
+  });
+});
+
+describe("what a tab keeps across a reload", () => {
+  it("reads back the scopes and the chain it stored", () => {
+    const kept = { scopesOf: { standardize: ["quick"], dataset_a: [] }, origins: [step()] };
+    expect(readRemembered(rememberedText(kept))).toEqual(kept);
+  });
+
+  it("remembers nothing when nothing is stored or the text is not its own", () => {
+    const nothing = { scopesOf: {}, origins: [] };
+    expect(readRemembered(null)).toEqual(nothing);
+    expect(readRemembered("not json")).toEqual(nothing);
+    expect(readRemembered("[1, 2]")).toEqual(nothing);
+  });
+
+  it("forgets a graph's choice it cannot read, and a chain with one step it cannot read", () => {
+    const text = JSON.stringify({
+      scopesOf: { standardize: ["quick"], broken: "quick" },
+      origins: [step(), { ...step(), settings: "workers=auto" }],
+    });
+    expect(readRemembered(text)).toEqual({ scopesOf: { standardize: ["quick"] }, origins: [] });
   });
 });
 
