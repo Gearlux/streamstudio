@@ -192,6 +192,7 @@ import {
   withoutHost,
   type NameShift,
 } from "./levels";
+import { selectionText } from "./nodetext";
 import {
   SIDE_TABS,
   embedFromSearch,
@@ -2773,6 +2774,8 @@ function Editor() {
   );
 
   const inspectedNode = drawn !== null && inspected !== undefined ? findNode(drawn.model, inspected) : undefined;
+  // the node tab's dump of the selected nodes: every parameter as the drawing holds it (`nodetext.ts`)
+  const selectedText = useMemo(() => (drawn === null ? "" : selectionText(drawn.model, selection)), [drawn, selection]);
   /** Run sends the host's record: a host is there and the graph has no source of its own (`host.runRecord`). */
   const fromHost = drawn !== null && host !== null && !hasOwnSource(drawn.model);
   const targetShown: InsertTarget = graph ? insertTarget(shownView, shown, graph.kind, selectedAnchor(shownView, selection)) : { kind: "none" };
@@ -3131,6 +3134,14 @@ function Editor() {
                 <pre data-yaml>{graph?.text ?? ""}</pre>
               </>
             )}
+            {sideTab === "node" &&
+              (selectedText !== "" ? (
+                <pre data-node-text>{selectedText}</pre>
+              ) : (
+                <p className="dim" data-node-text-empty>
+                  Select a card to see every parameter it is given — the value the graph writes, else its default.
+                </p>
+              ))}
             {sideTab === "settings" && graph !== null && drawn !== null && (
               <SettingsForm
                 key={graph.name}

@@ -2996,7 +2996,7 @@ def studio_of(app: Flask) -> Studio:
 STUDIO_PREFIX = "/studio"
 
 #: The side tabs of the editor's page a link may open (``?tab=``; ``text`` is the page's default).
-EditorTab = Literal["text", "settings", "run"]
+EditorTab = Literal["text", "node", "settings", "run"]
 EDITOR_TABS = get_args(EditorTab)
 #: What a link may ask the page to show and nothing else — ``?only=settings``: the graph's settings form, each change
 #: saved at once.

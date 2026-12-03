@@ -153,9 +153,26 @@ that line to its `.gitignore`.
 
 ## The window
 
-A menu bar across the top, the canvas in the middle, a side panel on the right with three tabs — **text** (the
-YAML as the editor holds it), **settings** (a form of every node on the level the canvas shows — of the graph's
+A menu bar across the top, the canvas in the middle, a side panel on the right with four tabs — **text** (the
+YAML as the editor holds it), **node** (the selected card in full, below), **settings** (a form of every node on the level the canvas shows — of the graph's
 `app:` fields when it declares them, [below](settings.md#settings-a-graphs-app-fields)) and **run**.
+
+**The node tab** shows the selected card as YAML with every parameter it is given: the value the graph writes, else
+the class's default, marked `# default` (a required one left out says `# required, not set`), a value read from a
+top-level key marked with its `!ref:`, and under `# wired in` each wire into the card and where it comes from. Under
+a ticked scope it shows the values the scope sets. Several cards selected are shown one after another. Nothing is
+typed here: change a value on the card, in the settings tab or in the file.
+
+```
+# stream.source — source · demo.yaml:4:11
+stream.source: !class:recordstream.sources.files.FilesSource
+  files: null    # default
+  name: files    # default
+  exclude: ""    # default
+  root: /tmp/none
+  pattern: "*.png"
+  formats: null  # default
+```
 
 **A setting is typed where it is shown** — on its card, and in the settings tab. Enter or leaving the field saves the
 value into the editor; a refused value puts the old one back. What the field is follows the setting's type:
@@ -204,6 +221,7 @@ graph, subgraph level and side tab:
 ```
 /?graph=scan                         the graph scan, the text tab
 /?graph=scan&tab=settings            the same graph, the settings tab open
+/?graph=scan&tab=node                the same graph, the node tab open
 /?graph=demo&level=prep              the inside of the subgraph prep
 /?graph=nosuch                       nothing opens; the canvas says
                                      "There is no graph 'nosuch' in /home/me/graphs — the graphs there are: demo, scan and source."

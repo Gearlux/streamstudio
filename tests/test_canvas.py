@@ -3371,7 +3371,7 @@ class TestToastsKeepClearOfTheTabs:
         toast = page.locator("[data-toast]").first.bounding_box()
         bar = page.locator("header.bar").bounding_box()
         assert toast["y"] >= bar["y"] + bar["height"]
-        for tab in ("text", "settings", "run"):
+        for tab in ("text", "node", "settings", "run"):
             tab_box = page.locator(f'[data-tab="{tab}"]').bounding_box()
             assert not rects_overlap(toast, tab_box), tab
             hit = page.evaluate(
@@ -7056,4 +7056,32 @@ class TestBoxDirections:
         assert len({round(each["x"]) for each in drawn.values()}) == 1
         assert drawn["stream.source"]["y"] < drawn["stream.ops[0]"]["y"] < drawn["stream.ops[1]"]["y"]
         assert edge_count(page) == edges
+        assert opened.errors == []
+
+
+class TestTheNodeTabDumpsTheSelectedNode:
+    """The node tab shows the selected node with EVERY parameter — the value the document spells, else the default,
+    marked — and what is wired into it; the text tab stays the file alone (user request 2026-12-03: "a full dump of
+    the selected node with all the values/parameters set", in "a different tab")."""
+
+    def test_a_selected_op_shows_its_spelled_value_and_its_defaults_in_the_node_tab(
+        self, open_graph: Callable[[str], Opened]
+    ) -> None:
+        opened = open_graph("pets")
+        page = opened.page
+        dump = page.locator("pre[data-node-text]")
+        page.locator('[data-tab="node"]').click()
+        page.locator("[data-node-text-empty]").wait_for()
+        page.locator(f'{node_root("stream.ops[1]")} .title .cls').click()
+        page.wait_for_selector('.app[data-selection="stream.ops[1]"]')
+        text = dump.inner_text()
+        assert text.splitlines()[1] == '"stream.ops[1]": !class:recordstream.ops.numpy.Threshold'
+        assert "  low_level: 0.5\n" in text + "\n"  # spelled in the document: no note
+        assert any(line.endswith("# default") for line in text.splitlines())
+        page.locator('[data-tab="text"]').click()
+        assert dump.count() == 0 and "# the mask" in page.locator("pre[data-yaml]").inner_text()
+        page.locator('[data-tab="node"]').click()
+        page.mouse.click(*EMPTY)
+        page.wait_for_selector('.app[data-selection=""]')
+        page.locator("[data-node-text-empty]").wait_for()
         assert opened.errors == []

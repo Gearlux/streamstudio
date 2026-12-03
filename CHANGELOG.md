@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **A node tab in the side panel.** It shows the selected card as YAML with every parameter it is given — the value
+  the graph writes, else the default, marked `# default` — and what is wired into it. `editor_link(tab="node")` and
+  `?tab=node` open it.
 - **A sequence's or a stream's box can run top to bottom.** Right-click its title bar ▸ **Box runs ▸** *Top to
   bottom*: the steps (or ops) stack under one another with the wires running down, and the cards written inside a step
   stand beside it. Chosen per box, saved in the layout sidecar's new `directions:` block (an earlier streamstudio

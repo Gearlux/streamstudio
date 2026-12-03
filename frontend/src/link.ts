@@ -21,7 +21,7 @@ import { levelHref } from "./levels";
 import type { GraphSummary } from "./model";
 
 /** The side panel's tabs, in the order the panel shows them. */
-export const SIDE_TABS = ["text", "settings", "run"] as const;
+export const SIDE_TABS = ["text", "node", "settings", "run"] as const;
 export type SideTab = (typeof SIDE_TABS)[number];
 
 /** The tab a page opens on when the link names none. */
