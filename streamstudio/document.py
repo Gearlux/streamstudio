@@ -117,7 +117,16 @@ from recordstream.flow.trace import Tracer
 from recordstream.items import get_item_type, item_type_names, item_types
 from recordstream.ops.contract import GRAPH_SLOT_KINDS, ChainContractError, ContractError, GraphContract
 
-from streamstudio._yamltext import Edit, YamlText, dedent, indent_lines, is_subgraph_marker, spell, spell_mapping
+from streamstudio._yamltext import (
+    _REF_KEY,
+    Edit,
+    YamlText,
+    dedent,
+    indent_lines,
+    is_subgraph_marker,
+    spell,
+    spell_mapping,
+)
 from streamstudio.settings import (
     LOCKED,
     SETTINGS_ONLY,
@@ -1355,8 +1364,9 @@ class _Builder:
         self.streams: List[Tuple[str, List[str]]] = []
         #: per Stream that can be a box (:meth:`stream_candidate`): its source written in place, else ``None``
         self.boxable: Dict[str, Optional[str]] = {}
-        #: per such Stream a runnable holds with a sink beside it: ``(the runnable, the sink)``
-        self.box_holders: Dict[str, Tuple[str, Optional[str]]] = {}
+        #: per runnable that may hold a stream box (:meth:`hold_stream`): the cards it holds whole — written in its
+        #: slots or read there by ``!ref:<card>`` — decided once every card of the level is known (:meth:`stream_boxes`)
+        self.box_holders: List[Tuple[str, List[str]]] = []
         self.contract: Optional[str] = None
         self.host: Optional[Node] = None
         self.provided: Tuple[str, ...] = ()
@@ -1536,10 +1546,13 @@ class _Builder:
         return isinstance(value, Target) and self.seen.get(id(value)) == name
 
     def stream_candidate(self, node: Node, kwargs: Dict[str, Any], members: Sequence[str]) -> None:
-        """Note the Stream ``node`` as a box (:class:`StreamBox`) when it spells an ``ops`` list whose every item is an
-        op written in place, and holds an op or a source written in place; anything else (a ``Pipeline``'s
-        ``transforms``) is drawn as before."""
+        """Note the Stream ``node`` as a box (:class:`StreamBox`) when its ``ops`` list is empty, not written (it takes
+        one: an ``ops[0]`` input), or holds ops all written in place; anything else (a ``Pipeline``'s ``transforms``)
+        is drawn as before. A box with neither an op nor a source counts only once a runnable holds it
+        (:meth:`stream_boxes`): a new ``DatasetProcessor``'s Stream, its first op still to come."""
         ops = kwargs.get("ops")
+        if ops is None and node.input("ops[0]") is not None:
+            ops = []
         if not isinstance(ops, (list, tuple)):
             return
         items = list(ops)
@@ -1549,23 +1562,35 @@ class _Builder:
             return
         source_name = f"{node.name}.source"
         source = source_name if self.in_place(kwargs.get("source"), source_name) else None
-        if source is None and not members:
-            return
         self.boxable[node.name] = source
 
     def hold_stream(self, node: Node, kwargs: Dict[str, Any]) -> None:
-        """A runnable holding ONE boxable Stream written in place, and at most one sink written in place beside it
-        (``DatasetProcessor``'s ``stream`` and ``sink``), is the stream box's holder: the sink ends its chain. A
-        runnable that holds a sequence, or several streams or sinks, leaves its streams to themselves."""
+        """Note what the runnable ``node`` holds whole in its slots — a card written in place, or a card of its own read
+        by ``!ref:<card>`` (the shape of a graph made on the canvas: ``{stream: !ref:stream_2 , sink: !ref:sink}``) —
+        for :meth:`stream_boxes` to pick its stream and sink from. A runnable that holds a sequence holds no stream."""
         if any(each.holder == node.name for each in self.model.sequences):
             return
-        written = {
-            key: f"{node.name}.{key}" for key, value in kwargs.items() if self.in_place(value, f"{node.name}.{key}")
-        }
-        streams = [name for name in written.values() if name in self.boxable]
-        sinks = [name for name in written.values() if self.model.node(name).kind == "sink"]
-        if len(streams) == 1 and len(sinks) <= 1:
-            self.box_holders[streams[0]] = (node.name, sinks[0] if sinks else None)
+        held = []
+        for key, value in kwargs.items():
+            if self.in_place(value, f"{node.name}.{key}"):
+                held.append(f"{node.name}.{key}")
+            elif isinstance(value, Reference) and "." not in str(value.target):
+                held.append(str(value.target))
+        self.box_holders.append((node.name, held))
+
+    def stream_holders(self) -> Dict[str, Tuple[str, Optional[str]]]:
+        """Per boxable Stream, the runnable that holds it and the sink that ends its chain: a runnable holding ONE
+        boxable Stream and at most one sink (``DatasetProcessor``'s ``stream`` and ``sink``), written in place or read
+        by ``!ref:``. A Stream two runnables read stays its own box (or card); so does every Stream of a runnable that
+        holds several streams or sinks."""
+        names = set(self.model.names())
+        chosen: Dict[str, List[Tuple[str, Optional[str]]]] = {}
+        for holder, held in self.box_holders:
+            streams = [name for name in held if name in self.boxable]
+            sinks = [name for name in held if name in names and self.model.node(name).kind == "sink"]
+            if len(streams) == 1 and len(sinks) <= 1:
+                chosen.setdefault(streams[0], []).append((holder, sinks[0] if sinks else None))
+        return {stream: holders[0] for stream, holders in chosen.items() if len(holders) == 1}
 
     def stream_boxes(self) -> None:
         """Every boxable Stream of the level as a :class:`StreamBox`, its ``feed`` wires drawn — except one written
@@ -1573,11 +1598,17 @@ class _Builder:
         read_as_source = {
             wire.source for wire in self.model.wires if wire.kind == "ref" and _SOURCE_SLOT.match(wire.target_socket)
         }
+        read_as_source |= {
+            str(ref.target) for _target, socket, ref, _kind in self.pending if _SOURCE_SLOT.match(socket)
+        }
+        holders = self.stream_holders()
         for stream, source in self.boxable.items():
             if stream in read_as_source:
                 continue
-            holder, sink = self.box_holders.get(stream, (stream, None))
+            holder, sink = holders.get(stream, (stream, None))
             members = next((tuple(names) for name, names in self.streams if name == stream), ())
+            if holder == stream and source is None and not members:
+                continue  # a Stream of its own holding nothing yet stays a card
             box = StreamBox(holder, stream, "ops", members, source, sink)
             self.model.streams.append(box)
             self.feed_chain(box)
@@ -2948,6 +2979,48 @@ def _dangling(model: Model) -> List[Problem]:
                 continue  # a wire WAS drawn to it and refused: that problem is already reported
             out.append(Problem(_unwired(node, socket), node.loc))
     return out
+
+
+def _with_parents(node: yaml.Node) -> Iterator[Tuple[yaml.Node, Union[str, int, None], yaml.Node]]:
+    """Every node under ``node`` with the collection holding it and its place there — a mapping's key, a list's
+    index — depth first."""
+    if isinstance(node, yaml.MappingNode):
+        for key, value in node.value:
+            place = key.value if isinstance(key, yaml.ScalarNode) else None
+            yield node, place, value
+            yield from _with_parents(value)
+    elif isinstance(node, yaml.SequenceNode):
+        for index, value in enumerate(node.value):
+            yield node, index, value
+            yield from _with_parents(value)
+
+
+def _holder_of(root: yaml.MappingNode, marker: yaml.Node) -> Optional[Tuple[yaml.MappingNode, str]]:
+    """The mapping holding ``marker`` as a value, and its key there — ``None`` when no mapping does."""
+    for parent, place, value in _with_parents(root):
+        if value is marker and isinstance(parent, yaml.MappingNode) and isinstance(place, str):
+            return parent, place
+    return None
+
+
+def _pair_of(mapping: yaml.MappingNode, key: str) -> Tuple[yaml.ScalarNode, yaml.Node]:
+    found = YamlText.pair(mapping, key)
+    assert found is not None
+    return found
+
+
+def _inside(node: yaml.Node, container: yaml.Node) -> bool:
+    """Is ``node`` written inside ``container`` (or is it)?"""
+    return container.start_mark.index <= node.start_mark.index and node.end_mark.index <= container.end_mark.index
+
+
+def _scalars(node: yaml.Node) -> Iterator[yaml.ScalarNode]:
+    """Every scalar of ``node``, at any depth."""
+    if isinstance(node, yaml.ScalarNode):
+        yield node
+    for _parent, _place, value in _with_parents(node):
+        if isinstance(value, yaml.ScalarNode):
+            yield value
 
 
 def _unwired(node: Node, socket: Socket) -> str:
@@ -4535,6 +4608,9 @@ class Document:
         root = self._card_root(text)
         if root is not None and "flow" in YamlText.keys(root):
             raise ValueError(CARD_IN_A_FLOW.format(article=_a(kind), kind=kind))
+        slot_holder = self._runnable_slot(wire, derivation)
+        if slot_holder is not None:
+            return self._add_in_slot(class_path, params, slot_holder, wire[3])  # type: ignore[index]
         name = self._free_key(class_path, derivation.model)
         line = f"{name}: !class:{class_path} {spell_mapping(params)}"
         head = _head(derivation.contract) if derivation.contract is not None else None
@@ -4550,6 +4626,47 @@ class Document:
         with self._one_edit():
             self._commit(changes, f"add {class_path} as {name}", "")
             self._wire_card(name, wire)
+        return name
+
+    def _runnable_slot(self, wire: Optional[WireEnds], derivation: _Derivation) -> Optional[Node]:
+        """The RUNNABLE whose single slot ``wire`` was dragged out of (``dataset_processor.stream``), when the card
+        :meth:`add_node` adds goes INTO that slot — written inside the runnable, where a stream box finds it — else
+        ``None``: a card of its own, as before. Only a runnable of the main file, on the main level, and a slot that is
+        no list item."""
+        if wire is None or not wire[2] or "[" in wire[3] or SEPARATOR in wire[2]:
+            return None
+        holder = next((each for each in derivation.model.nodes if each.name == wire[2]), None)
+        if holder is None or holder.kind != "runnable" or not holder.loc:
+            return None
+        if holder.source_file and Path(holder.source_file).resolve() != self.path.resolve():
+            return None
+        return holder
+
+    def _add_in_slot(self, class_path: str, params: Dict[str, Any], holder: Node, slot: str) -> str:
+        """:meth:`add_node` into the slot ``slot`` of the runnable ``holder``: ``<slot>: !class:<class_path> {…}``
+        written INSIDE it as ONE edit (the user's request 2026-12-03: "how do I create a DatasetProcessor with an
+        engine?" — a Stream added as a card of its own and read by ``!ref:`` is never the runnable's box). A holder
+        written in braces on one line is opened into a block mapping first (:meth:`_open_for_steps`), so what goes
+        into the new card later has lines of its own; what the slot held is replaced. Refused, unwritten, when the
+        card's output does not fit the slot."""
+        name = f"{holder.name}.{slot}"
+        _file, line, col = _split_loc(holder.loc)
+        text = self._open_for_steps(YamlText(self.text), YamlText(self.text).node_at(line, col), slot)
+        spelled = f"!class:{class_path} {spell_mapping(params)}"
+        marker = text.node_at(line, col)
+        if isinstance(marker, yaml.MappingNode) and not marker.flow_style and text.pair(marker, slot) is None:
+            written = text.apply([text.append_pair_edit(marker, slot, spelled)])  # after the slots it spells
+        else:
+            written = text.set_marker(line, col, slot, spelled)
+
+        def fits(derivation: _Derivation) -> None:
+            if not any(
+                wire.source == name and wire.target == holder.name and wire.target_socket == slot
+                for wire in derivation.model.wires
+            ):
+                raise ValueError(f"{class_path.rsplit('.', 1)[-1]} does not fit {holder.name}.{slot}")
+
+        self._commit({self.path.resolve(): written}, f"add {class_path} into {name}", holder.loc, verify=fits)
         return name
 
     def _card_root(self, text: YamlText) -> Optional[yaml.MappingNode]:
@@ -4667,6 +4784,9 @@ class Document:
         node = derivation.model.node(name)
         if node.kind == "host":
             raise ValueError(HOST_NOT_A_NODE.format(name=name))
+        if self._is_card(node, derivation):
+            self._remove_card(node, derivation)
+            return
         level, local = self._level_of_step(node, derivation)
         step = level.step(name)
         text = level.text
@@ -4719,6 +4839,85 @@ class Document:
         with self._one_edit():
             for name in sorted(removed, key=order.index, reverse=True):
                 self.remove_step(name)
+
+    @staticmethod
+    def _is_card(node: Node, derivation: _Derivation) -> bool:
+        """Is ``node`` a CARD of the main level — a top-level key (``stream_2``) or a card written in another card's
+        slot (``runnable.sink``) — rather than a flow step, a list member or anything inside a subgraph?"""
+        if SEPARATOR in node.name or "[" in node.name or node.kind in ("boundary", "host"):
+            return False
+        steps = [step.name for step in derivation.flow.steps] if derivation.flow is not None else []
+        return node.name not in steps
+
+    def _remove_card(self, node: Node, derivation: _Derivation) -> None:
+        """:meth:`remove_step` for a CARD (:meth:`_is_card`; the user's request 2026-12-03 — before, Delete refused a
+        card the editor had added: "'stream_2' is not a flow step"): a top-level key's lines go, or a card written in a
+        slot leaves that slot; every ``!ref:`` that reads the whole card goes with it — its pair, or its list item —
+        so what read it is left unwired, its required input open (allowed). Refused, changing nothing: the graph's
+        root, a card of another file, and a card a text reads another way (``"${ref:<card>}"`` inside a value,
+        ``_ref_: <card>``) — that line is the person's to change first. (confluid reads no key of a card, so nothing
+        reads one in part.)"""
+        name = node.name
+        if node.source_file and Path(node.source_file).resolve() != self.path.resolve():
+            raise ValueError(f"{name} comes from {node.source_file}; remove it in that file")
+        if derivation.contract is not None and name == _head(derivation.contract):
+            raise ValueError(
+                f"{name} is the graph's root — it says what the graph takes and gives; it can't be removed"
+            )
+        text = YamlText(self.text)
+        root = text.root
+        if not isinstance(root, yaml.MappingNode) or not node.loc:
+            raise ValueError(f"{name!r} has no location in the document — it cannot be removed")
+        _file, line, col = _split_loc(node.loc)
+        marker = text.node_at(line, col)
+        edits: List[Edit] = []
+        held = _holder_of(root, marker)
+        if held is None:  # pragma: no cover - a card the model names is a value of some mapping
+            raise ValueError(f"{node.loc}: {name} is not a value of a mapping — remove it in the text")
+        mapping, key = held
+        edits.append(
+            text.drop_pair_edit(mapping, key) if mapping is not root else text.remove_pair_edit(*_pair_of(root, key))
+        )
+        tag = f"!ref:{name}"
+        for parent, place, value in _with_parents(root):
+            spelled = str(value.tag)
+            where = f"{self.path.resolve()}:{value.start_mark.line + 1}:{value.start_mark.column + 1}"
+            if isinstance(value, yaml.ScalarNode) and not spelled.startswith("!") and f"${{ref:{name}}}" in value.value:
+                raise ValueError(f"{where} reads {name} inside its text — change that line first, then remove {name}")
+            if isinstance(parent, yaml.MappingNode) and isinstance(place, str) and place == _REF_KEY:
+                if any(scalar.value == name for scalar in _scalars(value)):
+                    raise ValueError(f"{where} names {name} — change that line first, then remove {name}")
+            if spelled != tag or _inside(value, marker):
+                continue
+            if isinstance(parent, yaml.MappingNode) and isinstance(place, str):
+                edits.append(text.drop_pair_edit(parent, place))
+            elif isinstance(parent, yaml.SequenceNode) and isinstance(place, int):
+                edits.append(self._drop_item_edit(text, parent, place))
+        allow = []
+        for wire in derivation.model.wires:
+            if wire.source == name and wire.kind in ("ref", "delivered", "list"):
+                taker = derivation.model.node(wire.target)
+                socket = taker.input(wire.target_socket)
+                if socket is not None and socket.required:
+                    allow.append(_unwired(taker, socket))
+        self._commit({self.path.resolve(): text.apply(edits)}, f"remove {name}", node.loc, allow=allow)
+
+    def _drop_item_edit(self, text: YamlText, sequence: yaml.SequenceNode, index: int) -> Edit:
+        """The edit taking item ``index`` out of ``sequence``: its lines in a block list (from its ``-``), its text and
+        ONE separating comma in a flow list."""
+        items = sequence.value
+        item = items[index]
+        if not sequence.flow_style:
+            return (
+                text.line_start(self._dash_line(text, item)),
+                text.line_start(text.item_stop_line(sequence, index)),
+                "",
+            )
+        if index > 0:
+            return (items[index - 1].end_mark.index, item.end_mark.index, "")
+        if len(items) > 1:
+            return (item.start_mark.index, items[1].start_mark.index, "")
+        return (item.start_mark.index, item.end_mark.index, "")
 
     @_structural
     def rename_node(self, old: str, new: str) -> None:
@@ -5582,7 +5781,8 @@ class Document:
         _file, line, col = _split_loc(node.loc)
         text = YamlText(self.text)
         marker = text.node_at(line, col)
-        if create and sequence is not None and not sequence.members:
+        empty_box = any(box.name == owner_path and not box.members for box in derivation.model.streams)
+        if create and ((sequence is not None and not sequence.members) or empty_box):
             text = self._open_for_steps(text, marker, slot)
             marker = text.node_at(line, col)
         found = text.pair(marker, slot) if isinstance(marker, yaml.MappingNode) else None

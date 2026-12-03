@@ -158,15 +158,22 @@ Invariants:
   `_Entry.orders`): a member's name is its place. (`tests/test_sequences.py`, `tests/test_box_directions.py`,
   `frontend/src/__tests__/sequences.test.ts`) arch: "A sequence is a box".
 - **Stream boxes** (`document.StreamBox`, `Model.streams`, derived — a Stream that spells an `ops` list, all written in
-  place, and holds an op or a source in place; its holder is the runnable holding it with at most one sink beside it, else
-  the Stream): drawn as a box source → ops → sink, joined by the ops' `record` wires and derived `feed` wires (source
+  place, and holds an op or a source in place; its holder is the runnable holding it — written in place or read by `!ref:<card>` — with at most
+  one sink beside it, unless two runnables read it; else the Stream): drawn as a box source → ops → sink, joined by the ops' `record` wires and derived `feed` wires (source
   → first op, last op → sink; a `record` output on the source and input on the sink) that are never saved —
   removing one is refused (`WIRE_IS_THE_STREAM`). The page leaves out the wires that only say what holds what and the
   sockets only they use (`sequences.boxShape`) — but the Stream's `source` row, for its set… button; the document
   keeps them. Ops move through `POST …/steps/move` as a
   sequence's members do. (`tests/test_stream_boxes.py`, `frontend/src/__tests__/streamboxes.test.ts`,
   `tests/test_canvas.py::TestLoading::test_every_wire_of_the_model_is_an_edge_but_what_a_stream_box_holds`) arch: "A
-  stream is a box from source to sink".
+  stream is a box from source to sink". A Stream whose `ops` is empty or not written is a box with no op once a
+  runnable holds it, never on its own (`stream_candidate`, `stream_boxes`); its first op opens its braces as a
+  sequence's first step does (`_op_list`). (`tests/test_stream_boxes.py::TestAStreamWrittenIntoItsRunnable`)
+- **Delete removes a CARD** (`Document._remove_card`, via `remove_step` for whatever `_is_card` names: a top-level key
+  or a card in a slot of the main level): its lines and every `!ref:` reading it WHOLE (pair or list item) in one
+  edit, the inputs it fed left open (`allow`). Refused unwritten: the root, another file's card, a card read inside a
+  text (`${ref:…}`) or by `_ref_:`. (`tests/test_removing_a_card.py`) arch: "Delete removes a card, and a runnable's
+  slot takes the card picked for it".
 
 ## The app and its routes
 
@@ -364,7 +371,9 @@ arch: "A host mounts the editor through three methods"; pins `tests/test_host.py
   `<key>: !class:<path> {<params>}` as ONE edit — the key by the move-out rule (`_free_key`, shared with `_moved_key`;
   never a name a card takes as a parameter), the line above the root and its comment lines (`YamlText.top_key_line`),
   else at the end — and saves a dropped `wire` (one end given, the card the other) in the SAME edit via `add_wire`, or
-  adds nothing. `add_step` hands every class whose DOCUMENT kind (`_kind_of`) is not in `_STEP_KINDS` to it: the
+  adds nothing. **A wire dragged out of a RUNNABLE's single slot writes the card INSIDE the runnable** (`_runnable_slot`,
+  `_add_in_slot`: a one-line holder opened first, the slot's old value replaced, `verify` refuses a card that does not
+  fit) — the one exception to a card of its own. `add_step` hands every class whose DOCUMENT kind (`_kind_of`) is not in `_STEP_KINDS` to it: the
   catalogue's kind is never the decider (35 classes it lists as values are ops to the document — `FilterOp`); the page
   sends every add to `POST …/steps` and only places a card (`cards.addPlan`, at the gesture's point by `added`). The host
   card and the root are never an anchor (`add_step` reads such an `after` as none; the page's `steps.selectedAnchor`). A

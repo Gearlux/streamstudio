@@ -10,6 +10,12 @@ All notable changes to this project are documented here. The format follows
 - **A node tab in the side panel.** It shows the selected card as YAML with every parameter it is given — the value
   the graph writes, else the default, marked `# default` — and what is wired into it. `editor_link(tab="node")` and
   `?tab=node` open it.
+- **Delete removes a card of its own.** A top-level card the editor added (or any written in another card's slot)
+  is removed with every `!ref:` that reads it whole — its pair, or its list item — in one edit. Before, Delete refused
+  every card that was neither a flow step nor a list member.
+- **A card picked from a wire dragged out of a runnable's slot goes inside the runnable.** Drag out of a
+  `DatasetProcessor`'s `stream` input and pick `Stream`: it is written under the runnable and drawn as its stream box —
+  a box with no op yet, the first op added out of the Stream's `ops[0]` input.
 - **A sequence's or a stream's box can run top to bottom.** Right-click its title bar ▸ **Box runs ▸** *Top to
   bottom*: the steps (or ops) stack under one another with the wires running down, and the cards written inside a step
   stand beside it. Chosen per box, saved in the layout sidecar's new `directions:` block (an earlier streamstudio
@@ -62,6 +68,10 @@ All notable changes to this project are documented here. The format follows
   `GET /api/graphs/<name>/map`, `POST /api/graphs/<name>/map`.
 
 ### Fixed
+- **A runnable that reads its Stream and sink by `!ref:` holds their stream box.** `{stream: !ref:stream_2 , sink:
+  !ref:sink}` — the shape a graph built on the canvas had — drew the Stream as a box of its own with no sink, and the
+  sink had no `record` input, so a wire from the last op to it was refused. The runnable now holds the box and the
+  sink ends it, as when both are written inside it.
 - **What you chose for a step moves with it when you reorder.** A turned box dragged to another place inside its
   box ran left to right again, and a step's connector sides and groups stayed with the place it left. They now
   move with the step, and undo moves them back.

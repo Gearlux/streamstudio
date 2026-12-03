@@ -223,3 +223,80 @@ class TestTheFirstLayout:
         placed = layout.positions(document.model, sidecar)
         assert placed["runnable"] == (500.0, 300.0)
         assert placed[OPS[0]] == (500.0 + 2 * layout.BOX_COLUMN_DX, 300.0)
+
+
+class TestAStreamWrittenIntoItsRunnable:
+    """A wire dragged out of a runnable's slot onto empty canvas writes the new card INSIDE the runnable (the user's
+    question 2026-12-03: "how do I create a DatasetProcessor with an engine?"). Measured before: the Stream became a
+    top-level ``stream_2`` read by ``stream: !ref:stream_2`` — a card beside the runnable, never its box."""
+
+    def test_a_stream_and_a_sink_go_into_the_runnable_and_make_its_box(self, tmp_path: Path) -> None:
+        document = _doc(tmp_path, f"# a new graph\nprocessor: !class:{PROCESSOR} {{workers: 2}}\n")
+        assert document.add_node(STREAM, {}, wire=("", "", "processor", "stream")) == "processor.stream"
+        assert document.add_node(SINK, {"path": "out.h5"}, wire=("", "", "processor", "sink")) == "processor.sink"
+        assert (
+            document.text
+            == f"""\
+# a new graph
+processor: !class:{PROCESSOR}
+  workers: 2
+  stream: !class:{STREAM} {{}}
+  sink: !class:{SINK} {{path: out.h5}}
+"""
+        )
+        assert document.model.streams == [StreamBox("processor", "processor.stream", "ops", (), None, "processor.sink")]
+        document.undo()
+        document.undo()
+        assert document.text == f"# a new graph\nprocessor: !class:{PROCESSOR} {{workers: 2}}\n"
+
+    def test_the_first_op_opens_the_streams_braces_into_a_block_list(self, tmp_path: Path) -> None:
+        document = _doc(tmp_path, f"processor: !class:{PROCESSOR}\n  stream: !class:{STREAM} {{}}\n")
+        assert document.add_step("scale", None, SCALE, {}, into="processor.stream.ops") == "processor.stream.ops[0]"
+        assert (
+            document.text
+            == f"""\
+processor: !class:{PROCESSOR}
+  stream: !class:{STREAM}
+    ops:
+      - !class:{SCALE} {{}}
+"""
+        )
+        assert document.model.streams[0].members == ("processor.stream.ops[0]",)
+
+    def test_a_stream_of_its_own_holding_nothing_stays_a_card(self, tmp_path: Path) -> None:
+        document = _doc(tmp_path, f"stream_2: !class:{STREAM} {{}}\n")
+        assert document.model.streams == []
+
+    def test_a_card_that_does_not_fit_the_slot_is_refused_unwritten(self, tmp_path: Path) -> None:
+        text = f"processor: !class:{PROCESSOR} {{}}\n"
+        document = _doc(tmp_path, text)
+        with pytest.raises(ValueError):
+            document.add_node(FILES, {"root": "/data"}, wire=("", "", "processor", "sink"))
+        assert document.text == text
+
+
+class TestARunnableReadingItsStreamByRef:
+    """A graph made on the canvas reads its Stream and sink from cards of their own: ``{stream: !ref:stream_2 , sink:
+    !ref:sink}``. Measured before (the user's report 2026-12-03, "when dragging the record of the sink to …
+    it refuses"): the Stream was a box of its own with no sink, the sink had no ``record`` input, and a wire drawn from
+    the last op's ``record`` to it was refused."""
+
+    TEXT = f"""\
+processor: !class:{PROCESSOR} {{stream: !ref:stream_2 , sink: !ref:sink }}
+stream_2: !class:{STREAM}
+  ops:
+    - !class:{SCALE} {{}}
+sink: !class:{SINK} {{path: out.h5}}
+"""
+
+    def test_the_runnable_holds_the_box_and_the_sink_ends_it(self, tmp_path: Path) -> None:
+        model = _doc(tmp_path, self.TEXT).model
+        assert model.streams == [StreamBox("processor", "stream_2", "ops", ("stream_2.ops[0]",), None, "sink")]
+        assert model.node("sink").input("record") is not None
+        feeds = [(w.source, w.target) for w in model.wires if w.kind == "feed"]
+        assert feeds == [("stream_2.ops[0]", "sink")]
+
+    def test_a_stream_two_runnables_read_is_no_ones(self, tmp_path: Path) -> None:
+        text = self.TEXT + f"again: !class:{PROCESSOR} {{stream: !ref:stream_2 }}\n"
+        model = _doc(tmp_path, text).model
+        assert model.streams == [StreamBox("stream_2", "stream_2", "ops", ("stream_2.ops[0]",), None, None)]

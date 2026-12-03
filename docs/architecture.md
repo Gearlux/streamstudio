@@ -2488,3 +2488,35 @@ snaps back while the members move.
 **What you may change.** Where the group lands (the middle of it). What must hold: one edit, one undo; members keep
 their list order among themselves. Pins: `tests/test_sequences.py::TestMoveSeveralMembers`,
 `frontend/src/__tests__/sequences.test.ts` ("members dragged together").
+
+## Delete removes a card, and a runnable's slot takes the card picked for it (`_remove_card`, `_add_in_slot`, 2026-12-03)
+
+**Context.** Measured 2026-12-03 on a graph of the user's: a `DatasetProcessor` and a `Stream` added from
+the canvas were written `dataset_processor: !class:…DatasetProcessor {stream: !ref:stream_2 , show_progress: true}`
+and `stream_2: !class:…Stream {}`. Delete refused both (`'stream_2' is not a flow step (the steps are: [])`):
+`remove_step` knew flow steps and list members only, so a card the editor could add, it could not remove. And the
+Stream, a card of its own read by `!ref:`, was never the runnable's stream box — a box needs the Stream written inside
+the runnable, which no gesture wrote. The user asked to fix both.
+
+**Decision** (the user's go, 2026-12-03). (1) `remove_step` hands a CARD — a top-level key, or a card written in a
+slot of another card on the main level (`_is_card`) — to `_remove_card`: its lines (or its pair) go, and every
+`!ref:<card>` that reads it whole goes with it, its pair or its list item, in ONE edit; the required inputs it fed are
+left open on purpose (`_commit(allow=…)`). (2) A wire dragged out of a RUNNABLE's single slot and dropped on empty
+canvas writes the card picked INSIDE the runnable, in that slot (`_add_in_slot`), a one-line holder opened into a block
+first (`_open_for_steps`); `verify` refuses a card whose output does not fit the slot. (3) A Stream whose `ops` is
+empty or not written is a stream box with no op once a runnable holds it, and its first op opens its braces into a
+block list — as an empty `Sequence` is a box its first step is added to. (4) A runnable that reads its Stream and
+sink by `!ref:<card>` holds their box as one holding them in place does (`hold_stream`, `stream_holders`) — the user's
+graph drew the Stream as a box of its own and refused a wire from its last op to the sink (no `record` input); a
+Stream two runnables read stays its own.
+
+**Rejected.** Writing every new card in place: a card of its own is the user's design for values, sources and other
+cards (2026-10-05) — only a runnable's slot, where the box is, takes the card. A "Move into…" gesture that inlines a
+card read by `!ref:`: two gestures for one result; Delete plus a drag out of the slot does it. Removing a card some
+text reads inside a value (`"${ref:files}"`) by rewriting that text: the line is the person's; it is refused, located.
+(confluid reads no key of a card, so no `!ref:<card>.<key>` exists to handle.)
+
+**What you may change.** The refusal lines. What must hold: a removal is one edit and one undo; a `!ref:` that reads
+the removed card never survives it; a card dropped from a runnable's slot is written in that slot or nothing is
+written; an empty Stream of its own stays a card. Pins: `tests/test_removing_a_card.py`,
+`tests/test_stream_boxes.py::TestAStreamWrittenIntoItsRunnable`, `::TestARunnableReadingItsStreamByRef`.

@@ -646,7 +646,8 @@ card under it (their own settings — `workers`, `start`, `chunk_size`, …), th
 card written inside one of them (a source's `receiver`) sits under it. The wires that only say what holds what — the
 source into the Stream's `source`, each op into its `ops[…]`, the Stream and the sink into the runnable's `stream`
 and `sink` — are not drawn, nor are the sockets only they use: the box says it. The Stream's `source` row stays, for
-its **set…** button. A `Stream` no runnable holds is a box
+its **set…** button. The runnable may also read the Stream and the sink from cards of their own (`{stream:
+!ref:stream_2 , sink: !ref:sink}`): it holds the same box, the sink at its end. A `Stream` no runnable holds is a box
 of its own, the `Stream` card first and no sink. The box is placed where its holder's card is (drag it by its title
 bar); everything inside it is placed by the canvas.
 
@@ -661,9 +662,15 @@ bar); everything inside it is placed by the canvas.
   records flow — set its source with Set source…, drag an op to another place in its box, or change the sink on its
   card.`
 - **Dragging the source, the sink or the Stream card** puts it back: their places are the stream's.
+- **Making one on the canvas:** add a `DatasetProcessor`, drag a wire out of its `stream` input, drop it on empty canvas
+  and pick `Stream`: the Stream is written INSIDE the runnable (`stream: !class:recordstream.core.stream.Stream {}`
+  under it, a runnable written on one line opened into a block first), and the box is drawn at once, titled `… · no ops
+  yet`. Do the same out of its `sink` input for the sink. Drag a wire out of the Stream's `ops[0]` input, drop it and
+  pick an op: the first op goes into a new block `ops:` list. **set…** on the `source` row sets the source. Out of any
+  runnable's slot, the card picked goes into that slot the same way.
 - **What is not a box:** a Stream that spells no `ops:` list (a `Pipeline`'s `transforms`), a Stream holding an op by
   `!ref:`, a Stream read as another Stream's `source` (it stays a
-  card in that stream's source column), and a runnable holding several streams or sinks are drawn as before. A
+  card in that stream's source column), a Stream two runnables read (a box of its own, no sink), and a runnable holding several streams or sinks are drawn as before. A
   runnable that is a step of a [sequence](#sequences--a-box-of-runnables-run-in-order) and holds a stream is a stream
   box inside the sequence's box.
 
@@ -703,6 +710,14 @@ and **Check graph** finds nothing.
   (Image).`).
 - **The host card and the root are never what something is added after:** with only them selected, an op goes where it
   goes with nothing selected.
+- **A wire dragged out of a runnable's slot** (a `DatasetProcessor`'s `stream` or `sink`) writes the card picked
+  INSIDE the runnable, in that slot, not as a key of its own — so a Stream added that way is the runnable's
+  [stream box](#streams--a-box-from-source-to-sink).
+- **Delete removes a card** (select it, `Delete`): a key of its own goes with its lines, and every `!ref:` that reads
+  it goes too — its line, its pair in braces (`{stream: !ref:stream_2 , show_progress: true}` → `{show_progress: true}`)
+  or its list item — leaving what read it unwired. A card written in a slot (the sink in a stream box) leaves that slot.
+  One Ctrl+Z brings it all back. Refused, nothing changed: the graph's root, a card of an included file, and a card a
+  line reads inside its text (`"${ref:files}"`) — that line says where.
 - **Which classes are ops is the document's word**, not the catalogue's: a class the Nodes sidebar files under Values
   but whose `__call__` takes the record (`FilterOp`) still goes into the list.
 - **Where a card cannot go yet**, in one line, nothing written: a flow graph (`The editor can't add a value card to a
