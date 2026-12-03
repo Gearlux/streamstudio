@@ -157,7 +157,8 @@ import {
   type Rect,
   type XY,
 } from "./groups";
-import { Timeline, type TimelineEntry } from "./history";
+import { clearTurned } from "./clearance";
+import { Timeline, type Layout, type TimelineEntry } from "./history";
 import {
   hasOwnSource,
   hostOf,
@@ -211,7 +212,7 @@ import { ContextMenu } from "./menu/ContextMenu";
 import type { Entry } from "./menu/entries";
 import { MenuBar } from "./menu/MenuBar";
 import { barMenus, groupMenu, nodeMenu, paneMenu, wireMenu, type MenuContext } from "./menus";
-import { commonDirection, directionPatch, patchDirections, type DirectionsPatch } from "./directions";
+import { commonDirection, directionPatch, patchDirections, type DirectionsMap, type DirectionsPatch } from "./directions";
 import { commonSide, patchSides, sidePatch, type SidesPatch } from "./sides";
 import type { CanvasNode, Form, Graph, GraphSummary, Json, Model, NewGraphKind, Positions, Problem, Supertypes } from "./model";
 import { NodesSidebar } from "./panels/NodesSidebar";
@@ -1391,19 +1392,25 @@ function Editor() {
     [accept, push],
   );
 
-  /** Turn boxes to run another way (`directions.ts`): the sidecar's fourth block, one timeline entry. */
+  /**
+   * Turn boxes to run another way (`directions.ts`): the sidecar's fourth block — with `moved`, the places and groups
+   * the turn moves out of the boxes' way (`clearance.ts`), and `movedBefore` what they were. One gesture, one entry.
+   */
   const writeDirections = useCallback(
-    async (patch: DirectionsPatch, record: boolean): Promise<boolean> => {
+    async (patch: DirectionsPatch, record: boolean, moved?: Layout, movedBefore?: Layout): Promise<boolean> => {
       const current = graphRef.current;
       if (current === null) return false;
       const held = current.directions ?? {};
       const before: DirectionsPatch = Object.fromEntries(Object.keys(patch).map((name) => [name, held[name] ?? null]));
       try {
         const answer = await putDirections(current.name, patchDirections(held, patch));
-        accept(
-          { ...(graphRef.current ?? current), directions: answer.directions, positions: answer.positions, dirty: answer.dirty ?? true },
-          record ? { kind: "directions", before, after: patch } : undefined,
-        );
+        let next: Graph = { ...(graphRef.current ?? current), directions: answer.directions, positions: answer.positions, dirty: answer.dirty ?? true };
+        if (moved !== undefined && Object.keys(moved.positions).length > 0)
+          next = { ...next, positions: await putPositions(current.name, { ...next.positions, ...moved.positions }), dirty: true };
+        if (moved !== undefined && JSON.stringify(moved.groups) !== JSON.stringify(current.groups))
+          next = { ...next, groups: (await putGroups(current.name, moved.groups)).groups };
+        const took = moved !== undefined && movedBefore !== undefined ? { moved: { before: movedBefore, after: moved } } : {};
+        accept(next, record ? { kind: "directions", before, after: patch, ...took } : undefined);
         return true;
       } catch (exc) {
         push("error", errorMessage(exc));
@@ -1411,6 +1418,28 @@ function Editor() {
       }
     },
     [accept, push],
+  );
+
+  /**
+   * What turning boxes by `patch` moves out of their way (`clearance.ts`): the layout before and after, read from the
+   * drawing at the gesture; `undefined` when it moves nothing — and under a scope, whose drawing is not the graph's.
+   */
+  const makeRoom = useCallback(
+    (held: DirectionsMap, patch: DirectionsPatch): { before: Layout; after: Layout } | undefined => {
+      const current = graphRef.current;
+      if (current === null || isDrawn(runUnder.current.scopes, runUnder.current.passed)) return undefined;
+      const nodes = flow.getNodes();
+      const room = clearTurned(nodes, viewNow(), held, patchDirections(held, patch));
+      const names = Object.keys(room.positions);
+      if (names.length === 0 && Object.keys(room.groups).length === 0) return undefined;
+      const drawnAt = absolutePositions(nodes);
+      const was: Positions = Object.fromEntries(
+        names.filter((name) => drawnAt[name] !== undefined).map((name) => [name, [drawnAt[name].x, drawnAt[name].y]]),
+      );
+      const groups = current.groups.map((group) => (room.groups[group.id] ? { ...group, bounds: room.groups[group.id] } : group));
+      return { before: { positions: was, groups: current.groups }, after: { positions: room.positions, groups } };
+    },
+    [flow, viewNow],
   );
 
   const onLayout = useCallback((change: LayoutChange) => void writeLayout(change.positions, change.groups, true), [writeLayout]);
@@ -1560,7 +1589,7 @@ function Editor() {
         return;
       }
       if (entry.kind === "directions") {
-        if (await writeDirections(entry[side], false)) done();
+        if (await writeDirections(entry[side], false, entry.moved?.[side])) done();
         return;
       }
       if (entry.kind === "positions" || entry.kind === "groups" || entry.kind === "layout") {
@@ -2719,7 +2748,10 @@ function Editor() {
             chosen: commonDirection(graph?.directions ?? {}, boxes),
             choose: (direction) => {
               setContext(null);
-              void writeDirections(directionPatch(graphRef.current?.directions ?? {}, boxes, direction), true);
+              const held = graphRef.current?.directions ?? {};
+              const patch = directionPatch(held, boxes, direction);
+              const room = makeRoom(held, patch);
+              void writeDirections(patch, true, room?.after, room?.before);
             },
           }
         : undefined,

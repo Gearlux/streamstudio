@@ -19,7 +19,8 @@ All notable changes to this project are documented here. The format follows
   a box with no op yet, the first op added out of the Stream's `ops[0]` input.
 - **A sequence's or a stream's box can run top to bottom.** Right-click its title bar ▸ **Box runs ▸** *Top to
   bottom*: the steps (or ops) stack under one another with the wires running down, and the cards written inside a step
-  stand beside it. Chosen per box, saved in the layout sidecar's new `directions:` block (an earlier streamstudio
+  stand beside it. The box keeps its corner, and cards, boxes and groups it would cover move out of its way in the
+  same gesture. Chosen per box, saved in the layout sidecar's new `directions:` block (an earlier streamstudio
   refuses a sidecar that has one) and undone like a move. New route: `PUT /api/graphs/<name>/directions`; the graph
   answer carries `directions`.
 - **The side panel on the right collapses.** View ▸ Side panel, `P`, the bar's **Panel** button or the **»** beside

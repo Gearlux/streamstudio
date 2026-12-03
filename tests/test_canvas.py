@@ -7029,6 +7029,59 @@ class TestBoxDirections:
             )
             page.wait_for_function("() => new Promise(done => requestAnimationFrame(() => done(true)))")
 
+    @staticmethod
+    def apart(one: Dict[str, float], other: Dict[str, float]) -> bool:
+        """Two drawn rectangles share no point."""
+        return (
+            one["x"] + one["width"] <= other["x"]
+            or other["x"] + other["width"] <= one["x"]
+            or one["y"] + one["height"] <= other["y"]
+            or other["y"] + other["height"] <= one["y"]
+        )
+
+    def test_a_turned_box_moves_a_card_placed_under_it_out_of_its_way_and_one_undo_takes_both_back(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        """A turned box keeps its corner and grows down: a card placed just under it moves down with the turn."""
+        (graph_dir / "turned.yaml").write_text(TURNED_SEQUENCE_TEXT + "user: !class:recordstream.workflow.EnvSet {name: USER}\n")
+        layout.write_sidecar(graph_dir / "turned.layout.yaml", {"runnable": (40.0, 40.0), "user": (40.0, 3000.0)})
+        opened = open_graph("turned")
+        page = opened.page
+        box = '[data-sequence="runnable.steps"]'
+        # the box's height in canvas units (its style), and the card placed just under it there
+        height = page.locator(".react-flow__node", has=page.locator(box)).evaluate("n => parseFloat(n.style.height)")
+        under = 40.0 - 58.0 + height + 40.0
+        api_put(server, "api/graphs/turned/positions", {"positions": {"user": [40.0, under]}})
+        page.reload()
+        wait_ready(page, "turned")
+        assert self.apart(page.locator(box).bounding_box(), node_boxes(page, "user")["user"])
+        self.turn(page, "runnable.steps", "top-to-bottom")
+        page.wait_for_selector('.app[data-saves="1"]')  # the turn and the move: one write the page counts
+        page.wait_for_function(
+            "([b, u]) => { const r = document.querySelector(b).getBoundingClientRect();"
+            " const c = document.querySelector(u).getBoundingClientRect(); return c.top >= r.bottom; }",
+            arg=[box, node_root("user")],
+        )
+        turned = page.locator(box).bounding_box()
+        card = node_boxes(page, "user")["user"]
+        assert self.apart(turned, card) and card["y"] >= turned["y"] + turned["height"]
+        moved = api_get(server, "api/graphs/turned")["positions"]["user"]
+        assert moved[0] == 40.0 and moved[1] > under
+        page.keyboard.press("ControlOrMeta+z")
+        page.wait_for_selector(f'{box}[data-direction="left-to-right"]')
+        page.wait_for_function(
+            "([server, at]) => fetch(server + '/api/graphs/turned').then(r => r.json()).then(g => g.positions.user[1] === at)",
+            arg=[server, under],
+        )
+        assert api_get(server, "api/graphs/turned")["directions"] == {}
+        page.keyboard.press("ControlOrMeta+Shift+z")
+        page.wait_for_selector(f'{box}[data-direction="top-to-bottom"]')
+        page.wait_for_function(
+            "([server, at]) => fetch(server + '/api/graphs/turned').then(r => r.json()).then(g => g.positions.user[1] === at)",
+            arg=[server, moved[1]],
+        )
+        assert opened.errors == []
+
     def test_a_sequences_box_turned_downwards_stacks_its_steps_and_is_saved(
         self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
     ) -> None:

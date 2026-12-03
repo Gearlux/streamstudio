@@ -624,7 +624,11 @@ turns the same way, its records running down from card to card.
   together.
 - **Drag a step up or down** to move it in the list.
 - **A side you chose** for a card's connectors ([below](#which-side-a-cards-connectors-are-on)) wins over the box's.
-- The choice is saved with **Save** into the positions sidecar, never into the YAML, and undone with `Ctrl+Z`:
+- **The box makes room for itself.** It keeps its top-left corner, so turned it grows down (turned back, to the right).
+  A card, a box or a group it would now cover moves out of its way, down (or right), together with everything beyond
+  it, so the rest of the drawing keeps its arrangement. A group you sized keeps its size.
+- The choice is saved with **Save** into the positions sidecar, never into the YAML, and undone with `Ctrl+Z` — one
+  undo takes back the turn and what it moved:
 
 ```yaml
 # workflow.layout.yaml

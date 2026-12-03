@@ -2395,6 +2395,17 @@ and enters the right of the card it is read by (`boxFaces`). A side the person c
 the level's direction. The server's first layout stacks a turned box's rows (`layout._rows_down`), so a card nobody
 placed lands under the box, not in it.
 
+**Update 2026-12-03: a turned box makes room for itself** (`clearance.clearTurned`). A box keeps its corner when it
+turns, so it changes shape where it stands, and the cards a person placed stayed where they were: turned down, the
+box lay over the card under it. Now what the turned box would cover and did not before — a card, another box (by its
+holder's place), a group (by its members' places, and its bounds when sized) — moves down when the box grew taller,
+right when it grew wider, to `CLEAR_GAP` past the box, and so does everything beyond it that overlaps it across that
+way, so nothing moved lands on anything else. The places are written with the direction and recorded in the same
+timeline entry (`moved`), so one undo takes both back. Rejected: drawing the covered cards elsewhere without writing
+their places (the drawing would no longer be the sidecar's); moving the box instead (its corner is where the person
+put it); pushing only the covered card (the one under it would then be covered). Under a scope a turn moves nothing:
+that drawing is not the graph's alone.
+
 **Rejected.** Moving only the `then` sockets to the top and bottom: the steps still side by side, each wire loops. The
 cards of a step under it, as left to right: the order wire would cross them. One direction per level or per graph: the
 box is what the person is looking at, and a nested box often wants the other way. Following *Arrange top to bottom*:

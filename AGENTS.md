@@ -393,9 +393,11 @@ arch: "A host mounts the editor through three methods"; pins `tests/test_host.py
 - **A box's direction lives in the sidecar's `directions:` block** (user request 2026-12-03): `{holder:
   top-to-bottom}` for a sequence's or a stream's box; left to right is no entry. Which cards a box places never depends
   on it; the page draws a turned box (`sequences.placeDown`, `boxFaces`) and the server's first layout stacks its rows
-  (`layout._rows_down`). Whatever re-keys positions re-keys the directions. (`tests/test_box_directions.py`,
-  `tests/test_canvas.py::TestBoxDirections`, `frontend/src/__tests__/boxdirections.test.ts`) arch: "A box runs left to
-  right or top to bottom".
+  (`layout._rows_down`). Whatever re-keys positions re-keys the directions. A turn keeps the box's corner and moves
+  what the box would newly cover — and what lies beyond it — out of its way in the SAME timeline entry
+  (`clearance.clearTurned`, the entry's `moved`); under a scope it moves nothing. (`tests/test_box_directions.py`,
+  `tests/test_canvas.py::TestBoxDirections`, `frontend/src/__tests__/{boxdirections,clearance}.test.ts`) arch: "A box
+  runs left to right or top to bottom".
 - **A node's connector sides live in the sidecar's `sides:` block** (user request 2026-12-03): `{node: {inputs?,
   outputs?}}`, one of `layout.SIDES`; a node without an entry follows the drawing (`sides.drawnSides`). Whatever
   re-keys positions re-keys the sides (a rename, a list's member shifts and reorders, and their undo). A subgraph's
