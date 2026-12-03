@@ -8,7 +8,8 @@
  *                    Open in VS Code (at the node's line) · Box runs ▸ (a box's holder, `directions.ts`) ·
  *                    Inputs on ▸ · Outputs on ▸ (`sides.ts`)
  *                    (a node with a source slot — a Stream — also: Set source…, `slots.ts`;
- *                     a subgraph node also: Open · Move to its own file…; a subgraph's <in>/<out>: nothing)
+ *                     a subgraph node also: Open · Move to its own file…; a subgraph's <in>/<out>: no command,
+ *                     only Inputs on ▸ or Outputs on ▸, for the connectors it has)
  *     a group        Rename… · Colour ▸ · Ungroup · Convert group to subgraph
  *
  * A right-click on a node first makes it the selection (unless it already is part of it), so the node menu's items
@@ -207,13 +208,20 @@ function boxMenu(box: NonNullable<NodeMenuContext["box"]>): SubmenuEntry {
   };
 }
 
-/** Right-click on a node. A subgraph's `<in>` / `<out>` is where the record enters or leaves it: nothing to run. */
+/** A subgraph's `<in>` / `<out>`: where the record enters or leaves it, so nothing to run — but it has connectors,
+ * and their side is chosen as a card's is. */
+function boundaryMenu({ node, connectors }: NodeMenuContext): Entry[] {
+  const where = levelOfNode(node.name);
+  const side = shortName(node.name) === "<out>" ? "leaves" : "enters";
+  const header: Entry = { type: "header", key: "boundary", label: `${shortName(node.name)} — where the record ${side} ${where}; not a step` };
+  const has = (["inputs", "outputs"] as const).filter((which) => node[which].length > 0);
+  if (connectors === undefined || has.length === 0) return [header];
+  return [header, separator(), ...has.map((which) => sideMenu(which, connectors))];
+}
+
+/** Right-click on a node. */
 export function nodeMenu(context: NodeMenuContext): Entry[] {
-  if (isBoundary(context.node)) {
-    const where = levelOfNode(context.node.name);
-    const side = shortName(context.node.name) === "<out>" ? "leaves" : "enters";
-    return [{ type: "header", key: "boundary", label: `${shortName(context.node.name)} — where the record ${side} ${where}; not a step` }];
-  }
+  if (isBoundary(context.node)) return boundaryMenu(context);
   const entries: Entry[] = [
     commandEntry("rename", context),
     commandEntry("delete", context),

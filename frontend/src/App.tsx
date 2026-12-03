@@ -2702,8 +2702,11 @@ function Editor() {
     if (!node) return [];
     // the right-clicked node was made the selection a moment ago: the commands see it through the state below
     const state = selection.includes(node.name) ? commandState : { ...commandState, selected: 1, hostSelected: isHostCard(node) };
-    // the connectors of the whole selection the node is part of move together
     const moved = selection.includes(node.name) ? [...new Set([node.name, ...selectedNow()])] : [node.name];
+    // the connectors of the whole selection the node is part of move together — a subgraph's selected <in> / <out>
+    // too: no command acts on a pill (`selectedNow`), but it has connectors
+    const picked = flow.getNodes().filter((other) => other.selected && other.type === "generic").map((other) => other.id);
+    const wired = picked.includes(node.name) ? [...new Set([...moved, ...picked])] : moved;
     // the boxes among them turn together, offered on a box's holder (its title bar is its menu too)
     const holders = new Set(sequencesOf(shownView).map((list) => list.holder));
     const boxes = moved.filter((name) => holders.has(name));
@@ -2721,10 +2724,10 @@ function Editor() {
           }
         : undefined,
       connectors: {
-        chosen: (which) => commonSide(graph?.sides ?? {}, moved, which),
+        chosen: (which) => commonSide(graph?.sides ?? {}, wired, which),
         choose: (which, side) => {
           setContext(null);
-          void writeSides(sidePatch(graphRef.current?.sides ?? {}, moved, which, side), true);
+          void writeSides(sidePatch(graphRef.current?.sides ?? {}, wired, which, side), true);
         },
       },
       runTo: () => {

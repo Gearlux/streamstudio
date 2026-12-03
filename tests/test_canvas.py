@@ -6883,6 +6883,64 @@ class TestConnectorSides:
         assert self.sits_on(page, source, out, "out") == "bottom"
         assert opened.errors == []
 
+    def test_a_subgraphs_in_and_out_pills_take_a_side_and_it_is_saved(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        """A subgraph's ``<in>`` / ``<out>`` is no step, so its menu has no commands — but it has connectors."""
+        (graph_dir / "pills.yaml").write_text(SUB_TEXT)
+        opened = open_graph("pills")
+        page = opened.page
+        enter_subgraph(page, "prep")
+        offered = '.context-menu [data-submenu$="-side"]'
+        page.locator(f'{node_root("prep/<in>")} .title').click(button="right")
+        page.wait_for_selector('[data-submenu="outputs-side"]')
+        assert page.locator(offered).evaluate_all("ms => ms.map(m => m.dataset.submenu)") == ["outputs-side"]
+        page.keyboard.press("Escape")
+        self.choose(page, "prep/<in>", "outputs", "bottom")
+        page.wait_for_selector('.app[data-saves="1"]')
+        page.wait_for_selector(f'{node_root("prep/<in>")}[data-outputs-side="bottom"]')
+        assert self.sits_on(page, "prep/<in>", "record", "out") == "bottom"
+        page.wait_for_function("() => new Promise(done => requestAnimationFrame(() => done(true)))")
+        assert self.wire_end(page, "prep/<in>", "record", "out") < 12
+        self.choose(page, "prep/<out>", "inputs", "top")
+        page.wait_for_selector('.app[data-saves="2"]')
+        page.wait_for_selector(f'{node_root("prep/<out>")}[data-inputs-side="top"]')
+        assert self.sits_on(page, "prep/<out>", "record", "in") == "top"
+        chosen = {"prep/<in>": {"outputs": "bottom"}, "prep/<out>": {"inputs": "top"}}
+        assert api_get(server, "api/graphs/pills")["sides"] == chosen
+        page.keyboard.press("ControlOrMeta+z")
+        page.wait_for_selector(f'{node_root("prep/<out>")}[data-inputs-side="left"]')
+        page.keyboard.press("ControlOrMeta+Shift+z")
+        page.wait_for_selector(f'{node_root("prep/<out>")}[data-inputs-side="top"]')
+        save_file(page, 5)
+        assert layout.read_sides(graph_dir / "pills.layout.yaml") == chosen
+        assert (graph_dir / "pills.yaml").read_text() == SUB_TEXT
+        page.reload()  # the address keeps the level: the reload is inside ``prep`` again
+        wait_ready(page, "pills")
+        page.wait_for_selector(node_root("prep/<out>"))
+        assert self.sits_on(page, "prep/<in>", "record", "out") == "bottom"
+        assert self.sits_on(page, "prep/<out>", "record", "in") == "top"
+        assert opened.errors == []
+
+    def test_a_pill_selected_with_a_step_moves_its_connectors_with_the_selection(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        (graph_dir / "pills.yaml").write_text(SUB_TEXT)
+        opened = open_graph("pills")
+        page = opened.page
+        enter_subgraph(page, "prep")
+        box_select(page, "prep/<in>", "prep/grey")
+        assert selected_nodes(page) == ["prep/<in>", "prep/grey"]
+        page.locator(".react-flow__nodesselection-rect").click(button="right")
+        # the step's menu, not the pill's heading: a selection's commands stay reachable
+        page.wait_for_selector('.context-menu [data-submenu="inputs-side"]')
+        page.locator('[data-submenu="outputs-side"]').hover()
+        page.locator('[data-command="outputs-side"][data-side="bottom"]').click()
+        page.wait_for_selector('.app[data-saves="1"]')
+        chosen = {"prep/<in>": {"outputs": "bottom"}, "prep/grey": {"outputs": "bottom"}}
+        assert api_get(server, "api/graphs/pills")["sides"] == chosen
+        assert opened.errors == []
+
     def test_a_selection_moves_together_and_one_undo_takes_it_back(
         self, open_graph: Callable[[str], Opened], server: str
     ) -> None:

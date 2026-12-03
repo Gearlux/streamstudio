@@ -178,6 +178,23 @@ describe("nodeMenu — right-click on a node", () => {
     expect((out[0] as { label: string }).label).toBe("<out> — where the record leaves prep/inner; not a step");
   });
 
+  it("on a subgraph's <in> or <out> offers the side of the connectors the pill has", () => {
+    const record = { name: "record", type: "Record", required: false, doc: "", entry: "" };
+    const choose = vi.fn();
+    const connectors = { chosen: () => undefined, choose };
+    const enters = { ...node("boundary"), name: "prep/<in>", class_path: "", outputs: [record] };
+    const entries = nodeMenu({ ...context(), node: enters, ...actions, connectors });
+    expect(entries.map((entry) => entry.type)).toEqual(["header", "separator", "submenu"]);
+    expect(labels(entries)).toEqual(["Outputs on"]);
+    expect(submenu(entries, "Outputs on").attrs).toEqual({ "data-submenu": "outputs-side" });
+    item(submenu(entries, "Outputs on").items!, "Top").onSelect();
+    expect(choose).toHaveBeenCalledWith("outputs", "top");
+    const leaves = { ...node("boundary"), name: "prep/<out>", class_path: "", inputs: [record] };
+    expect(labels(nodeMenu({ ...context(), node: leaves, ...actions, connectors }))).toEqual(["Inputs on"]);
+    // a pill with no connector at all keeps the heading alone
+    expect(nodeMenu({ ...context(), node: { ...enters, outputs: [] }, ...actions, connectors })).toHaveLength(1);
+  });
+
   it("greys Open, and says why, when the server sent no inside for the subgraph", () => {
     const entries = nodeMenu({ ...context(), node: node("subgraph"), ...actions });
     expect(item(entries, "Open").disabled).toBe(true);

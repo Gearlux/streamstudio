@@ -635,7 +635,10 @@ export function Canvas({
           }}
           onSelectionContextMenu={(event, picked) => {
             event.preventDefault();
-            const first = picked.find((node) => node.type === "generic");
+            // a step's menu where the selection holds one: a subgraph's <in> / <out> offers no command
+            const first =
+              picked.find((node) => node.type === "generic" && !isBoundary(node.data.node)) ??
+              picked.find((node) => node.type === "generic");
             if (first) onContextMenu({ kind: "node", node: first.id, ...menuAt(event) });
             else onContextMenu({ kind: "pane", ...menuAt(event) });
           }}

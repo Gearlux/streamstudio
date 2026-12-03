@@ -398,9 +398,11 @@ arch: "A host mounts the editor through three methods"; pins `tests/test_host.py
   right or top to bottom".
 - **A node's connector sides live in the sidecar's `sides:` block** (user request 2026-12-03): `{node: {inputs?,
   outputs?}}`, one of `layout.SIDES`; a node without an entry follows the drawing (`sides.drawnSides`). Whatever
-  re-keys positions re-keys the sides (a rename, a list's member shifts and reorders, and their undo). (`tests/test_connector_sides.py`,
-  `tests/test_canvas.py::TestConnectorSides`, `frontend/src/__tests__/sides.test.ts`) arch: "A node's connectors can
-  be put on any side".
+  re-keys positions re-keys the sides (a rename, a list's member shifts and reorders, and their undo). A subgraph's
+  `<in>` / `<out>` takes a side though no command acts on it: its menu offers the connectors it has, and a selected
+  pill's move with the selection (`App`'s `wired` — never `selectedNow`, which leaves pills out).
+  (`tests/test_connector_sides.py`, `tests/test_canvas.py::TestConnectorSides`, `frontend/src/__tests__/sides.test.ts`,
+  `menus.test.ts`) arch: "A node's connectors can be put on any side".
 - A gesture reads the selection from React Flow AT the gesture (`App.selectedNow`): the selection listener arrives one
   effect late.
 - ONE command table (`frontend/src/commands.ts`) drives the menu bar, the right-click menus and the keys.

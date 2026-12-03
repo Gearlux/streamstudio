@@ -991,6 +991,7 @@ an op into the source slot       stream.source = !class:recordstream.ops.numpy.T
 | --- | --- |
 | empty canvas | Add Node ▸ (by kind, with a search) · Add Group · Paste · Insert template ▸ · Insert steps file… · Arrange left to right · Arrange diagonally · Arrange top to bottom |
 | a node | Rename… · Delete · Copy · Group · Convert to subgraph · Save as template… · Run to here · Open in VS Code ([above](#open-in-vs-code--view-or-edit-the-yaml)) · Inputs on ▸ · Outputs on ▸ ([below](#which-side-a-cards-connectors-are-on)) — on a `Stream` also Set source… ([above](#set-source--putting-a-source-into-a-stream)), and on a subgraph node also Open · Move to its own file… |
+| a subgraph's `<in>` / `<out>` | Outputs on ▸ on `<in>`, Inputs on ▸ on `<out>` ([below](#which-side-a-cards-connectors-are-on)) |
 | a group's title bar | Rename… · Colour ▸ · Ungroup · Convert group to subgraph |
 | a wire | Delete wire — and, for a wire into a map setting (`settings`), Edit settings… ([the map editor](#a-map-setting--the-map-editor)) |
 
@@ -1035,6 +1036,10 @@ Right-click a node and pick **Inputs on ▸** or **Outputs on ▸**: **Left**, *
 are chosen separately and for that node alone — or, when the node is part of a selection, for every selected node. The
 wires follow at once. **Automatic** hands the connectors back to the drawing (left and right, or top and bottom on a
 level drawn downwards, as above); a chosen side stays whatever the drawing does.
+
+The `<in>` and `<out>` pills of a [subgraph](#subgraphs--a-flow-used-as-one-step)'s inside take a side too. Each has
+one kind of connector, so its menu offers only that one — **Outputs on ▸** on `<in>`, **Inputs on ▸** on `<out>` —
+and none of a card's commands. A pill selected together with cards moves its connectors with theirs.
 
 On a top or bottom edge the sockets are spread along it in the order the card's rows list them; inputs and outputs put
 on the same edge share it, the inputs first. A parameter's small socket stays on its row — on the right when the

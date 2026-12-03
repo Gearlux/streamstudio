@@ -2276,7 +2276,9 @@ request 2026-12-03: "it must be possible to put the connectors to the top/bottom
 **Decision.** A node holds a side for its inputs and one for its outputs, each optional, chosen from its right-click
 menu. It is how a person arranged the drawing, so it lives in the layout sidecar (`sides:`) beside the groups, never
 in the YAML. Without a choice the level's direction decides, as before. A parameter's socket stays on its row: spread
-along an edge, a card's many parameters would be unlabelled dots.
+along an edge, a card's many parameters would be unlabelled dots. A subgraph's `<in>` / `<out>` is no step and gets
+none of a card's commands, but it has connectors, so its menu offers the one kind it has and a selected pill moves with
+the selection.
 
 **Rejected.** One orientation per node (four presets): it cannot say "in from the top, out to the right", which a chain
 that turns a corner needs. A side per socket: a menu per dot, for a need nobody named.
