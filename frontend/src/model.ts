@@ -10,7 +10,8 @@
  */
 import { MarkerType, type Edge, type Node } from "@xyflow/react";
 import type { Group } from "./groups";
-import type { SidesMap } from "./sides";
+import type { DirectionsMap } from "./directions";
+import type { Side, SidesMap } from "./sides";
 
 /**
  * `subgraph` is a `recordstream.flow.subgraph.Subgraph` step drawn as ONE node (its inside is `Model.inside[name]`);
@@ -218,6 +219,8 @@ export interface Graph extends GraphSummary {
   groups: Group[];
   /** The sidecar's `sides:` block — the side of its card each node's connectors were put on (`sides.ts`). */
   sides?: SidesMap;
+  /** The sidecar's `directions:` block — the sequence and stream boxes turned to run top to bottom (`directions.ts`). */
+  directions?: DirectionsMap;
   history_depth: number;
   /** Present (`true`) only while unsaved work is held AND a file of the graph says something else on disk now. */
   disk_changed?: boolean;
@@ -283,7 +286,16 @@ export function socketType(node: ModelNode, handle: string | null | undefined): 
  * drawn (`hidden`, `in:<name>` / `out:<name>`).
  */
 export type GenericNode = Node<
-  { node: ModelNode; sequenceSlot?: string; step?: number; stepWord?: string; hidden?: string[] },
+  {
+    node: ModelNode;
+    sequenceSlot?: string;
+    step?: number;
+    stepWord?: string;
+    hidden?: string[];
+    /** Placed in a box that runs top to bottom; `faces` are the sides its connectors take for the box's wires. */
+    boxDown?: boolean;
+    faces?: Record<string, Side>;
+  },
   "generic"
 >;
 
@@ -291,7 +303,11 @@ export type GenericNode = Node<
 export type GroupNode = Node<{ group: Group; members: string[] }, "group">;
 
 /** A sequence's box: its holder's list, drawn around the holder and the members (`sequences.ts`). */
-export type SequenceNode = Node<{ list: SequenceList; title: string; member?: boolean }, "sequence">;
+/** `down`: the box runs top to bottom; `runDown`: so does the box it is a member of. */
+export type SequenceNode = Node<
+  { list: SequenceList; title: string; member?: boolean; down?: boolean; runDown?: boolean },
+  "sequence"
+>;
 
 export type CanvasNode = GenericNode | GroupNode | SequenceNode;
 

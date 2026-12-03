@@ -6857,3 +6857,162 @@ class TestConnectorSides:
         self.choose(page, "gain", "inputs", "auto")
         page.wait_for_selector(f'{node_root("gain")}[data-inputs-side="left"]')
         assert opened.errors == []
+
+
+TURNED_SEQUENCE_TEXT = """\
+# a workflow: three runnables in a row
+runnable: !class:recordstream.workflow.Sequence
+  steps:
+    - !class:recordstream.workflow.Require
+      title: home is set
+      condition: !class:recordstream.workflow.EnvSet {name: HOME}
+    - !class:recordstream.workflow.Require
+      title: path is set
+      condition: !class:recordstream.workflow.EnvSet {name: PATH}
+    - !class:recordstream.workflow.Require
+      title: shell is set
+      condition: !class:recordstream.workflow.EnvSet {name: SHELL}
+"""
+
+TURNED_STREAM_TEXT = """\
+stream: !class:recordstream.core.stream.Stream
+  source: !class:recordstream.sources.files.FilesSource {files: []}
+  ops:
+    - !class:recordstream.ops.debug.PrintRecordOp {label: a}
+    - !class:recordstream.ops.debug.PrintRecordOp {label: b}
+"""
+
+
+class TestBoxDirections:
+    """User request 2026-12-03 ("Build it now"): right-click a box's title bar and choose left to right or top to
+    bottom — the steps stacked, the order wires running down, the cards of a step beside it — kept in the sidecar."""
+
+    STEPS = [f"runnable.steps[{index}]" for index in range(3)]
+
+    @staticmethod
+    def turn(page: Any, box: str, direction: str) -> None:
+        page.locator(f'[data-sequence="{box}"] .seq-title').click(button="right", position={"x": 60, "y": 12})
+        page.locator('[data-submenu="box-direction"]').hover()
+        page.locator(f'[data-command="box-direction"][data-direction="{direction}"]').click()
+        page.wait_for_selector(f'[data-sequence="{box}"][data-direction="{direction}"]')
+
+    @staticmethod
+    def settled(page: Any, node: str, socket: str, kind: str) -> None:
+        """Wait until a drawn wire ends on the socket: React Flow measures a moved handle a frame or two later."""
+        deadline = time.monotonic() + 10
+        while TestConnectorSides.wire_end(page, node, socket, kind) >= 12:
+            assert time.monotonic() < deadline, (
+                node,
+                socket,
+                kind,
+                TestConnectorSides.wire_end(page, node, socket, kind),
+            )
+            page.wait_for_function("() => new Promise(done => requestAnimationFrame(() => done(true)))")
+
+    def test_a_sequences_box_turned_downwards_stacks_its_steps_and_is_saved(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        (graph_dir / "turned.yaml").write_text(TURNED_SEQUENCE_TEXT)
+        opened = open_graph("turned")
+        page = opened.page
+        first, second, third = self.STEPS
+        edges = edge_count(page)
+        sits = TestConnectorSides.sits_on
+        assert sits(page, first, "then", "out") == "right"
+        self.turn(page, "runnable.steps", "top-to-bottom")
+        page.wait_for_selector('.app[data-saves="1"]')
+        for node, socket, kind, side in (
+            (first, "then", "out", "bottom"),
+            (second, "after", "in", "top"),
+            (second, "condition", "in", "right"),
+            (f"{second}.condition", "object", "out", "left"),
+        ):
+            self.settled(page, node, socket, kind)
+            assert sits(page, node, socket, kind) == side, (node, socket)
+        drawn = node_boxes(page, "runnable", *self.STEPS, *(f"{step}.condition" for step in self.STEPS))
+        assert len({round(drawn[step]["x"]) for step in self.STEPS}) == 1
+        assert drawn["runnable"]["x"] + drawn["runnable"]["width"] < drawn[first]["x"]
+        for above, below in ((first, second), (second, third)):
+            assert drawn[above]["y"] + drawn[above]["height"] < drawn[below]["y"]
+            # the order wire runs straight down: its two ends share their x
+            out = centre(handle(page, above, "then", "out").bounding_box())
+            into = centre(handle(page, below, "after", "in").bounding_box())
+            assert abs(out[0] - into[0]) < 2 and out[1] < into[1]
+        for step in self.STEPS:
+            condition = drawn[f"{step}.condition"]
+            assert condition["x"] > drawn[step]["x"] + drawn[step]["width"]
+            assert abs(condition["y"] - drawn[step]["y"]) < 2
+        box = page.locator('[data-sequence="runnable.steps"]').bounding_box()
+        for each in drawn.values():
+            assert each["x"] >= box["x"] and each["x"] + each["width"] <= box["x"] + box["width"] + 1
+            assert each["y"] >= box["y"] and each["y"] + each["height"] <= box["y"] + box["height"] + 1
+        assert edge_count(page) == edges
+        assert api_get(server, "api/graphs/turned")["directions"] == {"runnable": "top-to-bottom"}
+        assert not (graph_dir / "turned.layout.yaml").exists()  # held by the editor until Save
+        save_file(page, 2)
+        assert layout.read_directions(graph_dir / "turned.layout.yaml") == {"runnable": "top-to-bottom"}
+        assert (graph_dir / "turned.yaml").read_text() == TURNED_SEQUENCE_TEXT
+        page.reload()
+        wait_ready(page, "turned")
+        page.wait_for_selector('[data-sequence="runnable.steps"][data-direction="top-to-bottom"]')
+        self.settled(page, first, "then", "out")
+        assert sits(page, first, "then", "out") == "bottom"
+        self.turn(page, "runnable.steps", "left-to-right")
+        self.settled(page, first, "then", "out")
+        assert sits(page, first, "then", "out") == "right"
+        assert api_get(server, "api/graphs/turned")["directions"] == {}
+        assert opened.errors == []
+
+    def test_a_step_dragged_down_moves_in_the_list_and_undo_takes_back_the_move_then_the_turn(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        (graph_dir / "turned.yaml").write_text(TURNED_SEQUENCE_TEXT)
+        opened = open_graph("turned")
+        page = opened.page
+        first, _, third = self.STEPS
+        self.turn(page, "runnable.steps", "top-to-bottom")
+        page.wait_for_selector('.app[data-saves="1"]')
+        self.settled(page, first, "then", "out")
+
+        def titles() -> List[str]:
+            nodes = {node["name"]: node for node in api_get(server, "api/graphs/turned")["model"]["nodes"]}
+            return [nodes[step]["params"]["title"]["value"] for step in self.STEPS]
+
+        grip = page.locator(f"{node_root(first)} .title .cls").bounding_box()
+        card, last = page.locator(node_root(first)).bounding_box(), page.locator(node_root(third)).bounding_box()
+        start = centre(grip)
+        drag(page, start, (start[0], start[1] + last["y"] - card["y"] + 40))
+        page.wait_for_selector(f'{node_root(third)} [data-step-label]:text-is("home is set")')
+        assert titles() == ["path is set", "shell is set", "home is set"]
+        page.keyboard.press("ControlOrMeta+z")
+        page.wait_for_selector(f'{node_root(first)} [data-step-label]:text-is("home is set")')
+        page.keyboard.press("ControlOrMeta+z")
+        page.wait_for_selector('[data-sequence="runnable.steps"][data-direction="left-to-right"]')
+        assert api_get(server, "api/graphs/turned")["directions"] == {}
+        page.keyboard.press("ControlOrMeta+Shift+z")
+        page.wait_for_selector('[data-sequence="runnable.steps"][data-direction="top-to-bottom"]')
+        assert opened.errors == []
+
+    def test_a_streams_box_turns_too_its_records_running_down(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path
+    ) -> None:
+        (graph_dir / "flowing.yaml").write_text(TURNED_STREAM_TEXT)
+        opened = open_graph("flowing")
+        page = opened.page
+        edges = edge_count(page)
+        self.turn(page, "stream.ops", "top-to-bottom")
+        page.wait_for_selector('.app[data-saves="1"]')
+        sits = TestConnectorSides.sits_on
+        for node, kind, side in (
+            ("stream.source", "out", "bottom"),
+            ("stream.ops[0]", "in", "top"),
+            ("stream.ops[0]", "out", "bottom"),
+            ("stream.ops[1]", "in", "top"),
+        ):
+            self.settled(page, node, "record", kind)
+            assert sits(page, node, "record", kind) == side, (node, kind)
+        drawn = node_boxes(page, "stream.source", "stream.ops[0]", "stream.ops[1]")
+        assert len({round(each["x"]) for each in drawn.values()}) == 1
+        assert drawn["stream.source"]["y"] < drawn["stream.ops[0]"]["y"] < drawn["stream.ops[1]"]["y"]
+        assert edge_count(page) == edges
+        assert opened.errors == []

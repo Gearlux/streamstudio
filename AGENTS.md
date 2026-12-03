@@ -379,6 +379,12 @@ arch: "A host mounts the editor through three methods"; pins `tests/test_host.py
   histories".
 - **Groups live in the sidecar's `groups:` block only**, stored as the page spelled them; the server reads inside
   one only to follow a rename. arch: "A group lives in the layout sidecar only".
+- **A box's direction lives in the sidecar's `directions:` block** (user request 2026-12-03): `{holder:
+  top-to-bottom}` for a sequence's or a stream's box; left to right is no entry. Which cards a box places never depends
+  on it; the page draws a turned box (`sequences.placeDown`, `boxFaces`) and the server's first layout stacks its rows
+  (`layout._rows_down`). Whatever re-keys positions re-keys the directions. (`tests/test_box_directions.py`,
+  `tests/test_canvas.py::TestBoxDirections`, `frontend/src/__tests__/boxdirections.test.ts`) arch: "A box runs left to
+  right or top to bottom".
 - **A node's connector sides live in the sidecar's `sides:` block** (user request 2026-12-03): `{node: {inputs?,
   outputs?}}`, one of `layout.SIDES`; a node without an entry follows the drawing (`sides.drawnSides`). Whatever
   re-keys positions re-keys the sides (a rename, a list's member shifts and their undo). (`tests/test_connector_sides.py`,

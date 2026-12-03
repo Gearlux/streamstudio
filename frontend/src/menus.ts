@@ -5,7 +5,8 @@
  *     empty canvas   Add Node ▸ (by kind, with search) · Add Group · Paste · Insert template ▸ · Insert steps file… ·
  *                    Arrange left to right / diagonally / top to bottom
  *     a node         Rename… · Delete · Copy · Group · Convert to subgraph · Save as template… · Run to here ·
- *                    Open in VS Code (at the node's line) · Inputs on ▸ · Outputs on ▸ (`sides.ts`)
+ *                    Open in VS Code (at the node's line) · Box runs ▸ (a box's holder, `directions.ts`) ·
+ *                    Inputs on ▸ · Outputs on ▸ (`sides.ts`)
  *                    (a node with a source slot — a Stream — also: Set source…, `slots.ts`;
  *                     a subgraph node also: Open · Move to its own file…; a subgraph's <in>/<out>: nothing)
  *     a group        Rename… · Colour ▸ · Ungroup · Convert group to subgraph
@@ -21,6 +22,7 @@ import { COLOR_NAMES, GROUP_COLORS } from "./groups";
 import { isBoundary, levelOfNode, shortName } from "./levels";
 import { separator, type Entry, type ItemEntry, type SubmenuEntry } from "./menu/entries";
 import type { ModelNode } from "./model";
+import { ACROSS, DOWNWARDS, type BoxDirection } from "./directions";
 import { SIDES, type Connectors, type Side } from "./sides";
 
 export interface MenuContext {
@@ -154,6 +156,9 @@ export interface NodeMenuContext extends MenuContext {
   /** Which side the connectors of the node (and of the selection it is part of) are on, and putting them on one;
    * `undefined` is *Automatic*, `"mixed"` a selection that differs. */
   connectors?: { chosen: (which: Connectors) => Side | "mixed" | undefined; choose: (which: Connectors, side: Side | undefined) => void };
+  /** The node holds a sequence's or a stream's box (a right-click on the box's title is a right-click on it): which way
+   * it runs — the boxes of the selection it is part of — and turning it. */
+  box?: { chosen: BoxDirection | "mixed"; choose: (direction: BoxDirection) => void };
   /** The node's source slots (`slots.sourceSlots`): one Set <slot>… item each, opening the class picker and form. */
   slots?: { slot: string; filled: string | undefined; choose: () => void }[];
 }
@@ -179,6 +184,26 @@ function sideMenu(which: Connectors, connectors: NonNullable<NodeMenuContext["co
     hint: `the side of the card its ${which.slice(0, -1)} connectors sit on`,
     attrs: { "data-submenu": `${which}-side` },
     items: [item(undefined), separator(), ...SIDES.map(item)],
+  };
+}
+
+/** `Box runs ▸`: left to right or top to bottom, the box's own way ticked. */
+function boxMenu(box: NonNullable<NodeMenuContext["box"]>): SubmenuEntry {
+  const item = (direction: BoxDirection, label: string): ItemEntry => ({
+    type: "item",
+    key: direction,
+    label,
+    checked: box.chosen === direction,
+    attrs: { "data-command": "box-direction", "data-direction": direction },
+    onSelect: () => box.choose(direction),
+  });
+  return {
+    type: "submenu",
+    key: "box-direction",
+    label: "Box runs",
+    hint: "the way the box's steps or ops follow each other",
+    attrs: { "data-submenu": "box-direction" },
+    items: [item(ACROSS, "Left to right"), item(DOWNWARDS, "Top to bottom")],
   };
 }
 
@@ -216,6 +241,7 @@ export function nodeMenu(context: NodeMenuContext): Entry[] {
       onSelect: context.openInVsCode,
     },
   ];
+  if (context.box !== undefined) entries.push(separator(), boxMenu(context.box));
   if (context.connectors !== undefined)
     entries.push(separator(), sideMenu("inputs", context.connectors), sideMenu("outputs", context.connectors));
   if (context.slots !== undefined && context.slots.length > 0) {

@@ -2371,6 +2371,33 @@ other line byte for byte; a stream that holds an op by `!ref:` is drawn as befor
 `frontend/src/__tests__/streamboxes.test.ts`,
 `tests/test_canvas.py::TestLoading::test_every_wire_of_the_model_is_an_edge_but_what_a_stream_box_holds`.
 
+## A box runs left to right or top to bottom, chosen per box (`directions.ts`, `sequences.placeDown`, `PUT /api/graphs/<name>/directions`, 2026-12-03)
+
+**Context.** A sequence's box ran left to right only: three steps with a condition each were 1,300 px wide, and the
+wire from a condition under its step looped round both cards. With connector sides chosen per node the `then` sockets
+still sat left and right of the title.
+
+**Decision** (the user's "Build it now" 2026-12-03 to the drawn proposal). Each box — a sequence's or a stream's —
+holds a direction in the layout sidecar (`directions: {holder: top-to-bottom}`; left to right is no entry), chosen
+from the holder's menu, which the title bar opens. Top to bottom keeps the holder's column at the left and makes every
+further column a row: its head in one column, the cards written inside it beside it, one place further right per level
+of nesting (a member's box stands in the head column and sets no column's width). The `then` wires leave a card's
+bottom and arrive at the next one's top, `SEQ_RUN_X` in from the left edge, so they run straight whatever the cards'
+widths; a stream box's `record` and `feed` sockets move there too, and a wire from a card beside a row leaves its left
+and enters the right of the card it is read by (`boxFaces`). A side the person chose wins. Cards in such a box ignore
+the level's direction. The server's first layout stacks a turned box's rows (`layout._rows_down`), so a card nobody
+placed lands under the box, not in it.
+
+**Rejected.** Moving only the `then` sockets to the top and bottom: the steps still side by side, each wire loops. The
+cards of a step under it, as left to right: the order wire would cross them. One direction per level or per graph: the
+box is what the person is looking at, and a nested box often wants the other way. Following *Arrange top to bottom*:
+arrange never places what a box holds.
+
+**What you may change.** The gaps, where the cards beside a row stand, the menu's words. What must hold: the direction
+is never written into the YAML; the order stays the list; a box without an entry is drawn left to right. An earlier
+streamstudio refuses a sidecar that has the block. Pins: `tests/test_box_directions.py`,
+`tests/test_canvas.py::TestBoxDirections`, `frontend/src/__tests__/boxdirections.test.ts`.
+
 ## What a top-level key hands a parameter by its name is drawn (`_handed_by_name`, `Param.by_name`, the `named` wire, 2026-12-03)
 
 **Context.** confluid hands a top-level key to every same-named constructor parameter its card spells nothing for, a

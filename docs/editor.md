@@ -581,9 +581,29 @@ picture.
 - **Several steps dragged at once** go side by side, in list order, where the middle of them lands. Steps of two
   different boxes (a box and the box inside it) dragged together move nothing — they snap back.
 
+### A box that runs top to bottom
+
+Right-click a box's title bar (or its holder's card) and pick **Box runs ▸ Top to bottom**: the holder's card stays at
+the left, and the steps stack under one another in list order, the `then` wires running down from one to the next. The
+cards written inside a step stand beside it, one place further right per level of nesting, and hand their value into
+the step from its right side. **Left to right** turns it back. A [stream's box](#streams--a-box-from-source-to-sink)
+turns the same way, its records running down from card to card.
+
+- **Each box is turned on its own:** a box inside a box keeps its own direction, and a selection of holders turns
+  together.
+- **Drag a step up or down** to move it in the list.
+- **A side you chose** for a card's connectors ([below](#which-side-a-cards-connectors-are-on)) wins over the box's.
+- The choice is saved with **Save** into the positions sidecar, never into the YAML, and undone with `Ctrl+Z`:
+
+```yaml
+# workflow.layout.yaml
+directions:
+  runnable: top-to-bottom
+```
+
 ## Streams — a box from source to sink
 
-A `Stream` is drawn the way its records flow: ONE box, left to right — the source, each op in list order, and the sink
+A `Stream` is drawn the way its records flow: ONE box, left to right (or [turned top to bottom](#a-box-that-runs-top-to-bottom)) — the source, each op in list order, and the sink
 its records are written to. A runnable that holds the stream and one sink beside it (a `DatasetProcessor`'s `stream`
 and `sink`) is the box's holder:
 
@@ -973,7 +993,9 @@ level drawn downwards, as above); a chosen side stays whatever the drawing does.
 On a top or bottom edge the sockets are spread along it in the order the card's rows list them; inputs and outputs put
 on the same edge share it, the inputs first. A parameter's small socket stays on its row — on the right when the
 inputs are on the right, else on the left. A values card's outputs are its keys, and move with **Outputs on ▸**. In a
-sequence's box the `then` wires between the steps stay on the title bars.
+sequence's box the `then` wires between the steps stay on the title bars (on a card's top and bottom edges in a box
+that [runs top to bottom](#a-box-that-runs-top-to-bottom), whose other connectors sit left and right whatever the level
+does).
 
 The choice is saved with **Save** into the positions sidecar, never into the YAML, and undone with `Ctrl+Z`; it
 follows the node through a rename:

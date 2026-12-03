@@ -15,6 +15,7 @@
  * server, whose history may hold it. A new entry drops what could be redone on the PAGE's side; the server keeps
  * its own redo until its next edit, so a redo past the page's entries still asks it.
  */
+import type { DirectionsPatch } from "./directions";
 import type { Group } from "./groups";
 import { rekeyName } from "./levels";
 import type { Positions } from "./model";
@@ -40,7 +41,9 @@ export type TimelineEntry =
   | { kind: "groups"; before: Group[]; after: Group[] }
   | { kind: "layout"; before: Layout; after: Layout }
   /** Connectors put on another side of their cards: the changed nodes' sides, before and after (`sides.ts`). */
-  | { kind: "sides"; before: SidesPatch; after: SidesPatch };
+  | { kind: "sides"; before: SidesPatch; after: SidesPatch }
+  /** Boxes turned to run another way: the changed holders' directions, before and after (`directions.ts`). */
+  | { kind: "directions"; before: DirectionsPatch; after: DirectionsPatch };
 
 const DOCUMENT: TimelineEntry = { kind: "document" };
 
@@ -56,12 +59,14 @@ const rekeyGroups = (groups: Group[], old: string, name: string): Group[] =>
     return { ...group, ...nodes, ...parent };
   });
 
-const rekeySides = (sides: SidesPatch, old: string, name: string): SidesPatch =>
-  Object.fromEntries(Object.entries(sides).map(([key, entry]) => [rekeyName(key, old, name), entry]));
+const rekeyKeys = <T>(held: Record<string, T>, old: string, name: string): Record<string, T> =>
+  Object.fromEntries(Object.entries(held).map(([key, entry]) => [rekeyName(key, old, name), entry]));
 
 function rekeyEntry(entry: TimelineEntry, old: string, name: string): TimelineEntry {
   if (entry.kind === "sides")
-    return { kind: "sides", before: rekeySides(entry.before, old, name), after: rekeySides(entry.after, old, name) };
+    return { kind: "sides", before: rekeyKeys(entry.before, old, name), after: rekeyKeys(entry.after, old, name) };
+  if (entry.kind === "directions")
+    return { kind: "directions", before: rekeyKeys(entry.before, old, name), after: rekeyKeys(entry.after, old, name) };
   if (entry.kind === "positions")
     return { kind: "positions", before: rekeyPositions(entry.before, old, name), after: rekeyPositions(entry.after, old, name) };
   if (entry.kind === "groups")

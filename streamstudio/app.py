@@ -17,9 +17,9 @@ from what the page does.
 
 Three rules of the document carry into the routes. **An edit changes the EDITOR's copy; Save writes
 it** (the user's decision 1, explicit Save): ``param`` / ``steps`` / ``rename`` / ``undo`` / ``redo`` /
-``positions`` / ``layout`` / ``groups`` / ``sides`` / ``paste`` / ``PUT`` change what the :class:`Studio` holds and
-answer the graph with ``dirty: true``; ``POST …/save`` writes the files and the sidecar, ``…/save-as``
-writes them elsewhere, ``…/revert`` drops what is held. **A refusal changes nothing**:
+``positions`` / ``layout`` / ``groups`` / ``sides`` / ``directions`` / ``paste`` / ``PUT`` change what the
+:class:`Studio` holds and answer the graph with ``dirty: true``; ``POST …/save`` writes the files and the sidecar,
+``…/save-as`` writes them elsewhere, ``…/revert`` drops what is held. **A refusal changes nothing**:
 :class:`~streamstudio.document.Document` refuses an edit that makes the document stop loading or gain a
 problem, a ``PUT`` of a whole text is held to the same test, and a Save that would overwrite a file
 someone else changed on disk — or write a file the disk will not take — writes nothing and names the file.
@@ -383,6 +383,11 @@ def _is_sides(value: Any) -> bool:  # any JSON value
     )
 
 
+def _is_directions(value: Any) -> bool:  # any JSON value
+    """Whether ``value`` is box directions: ``{holder node: one of layout.DIRECTIONS}``."""
+    return isinstance(value, dict) and all(way in layout.DIRECTIONS for way in value.values())
+
+
 def _aside_name(number: int) -> str:
     """The name the ``number``-th unreadable recovery file is moved aside to: :data:`BROKEN_RECOVERY_FILE`, then
     ``.streamstudio-workspace.broken-2.json`` … — every one matched by the ``.streamstudio-workspace*.json`` line of a
@@ -444,6 +449,9 @@ def _check_recovery(data: Any) -> None:  # the recovery file's JSON, of any shap
         sides = entry.get("sides")
         if sides is not None and not (isinstance(sides, dict) and all(map(_is_sides, sides.values()))):
             raise ValueError(f"graph {number}'s 'sides' must map each node to its inputs / outputs side")
+        directions = entry.get("directions")
+        if directions is not None and not _is_directions(directions):
+            raise ValueError(f"graph {number}'s 'directions' must map each box's holder to its direction")
         if "saved_at" in entry and not isinstance(entry["saved_at"], str):
             raise ValueError(f"graph {number}'s 'saved_at' must be the time it was kept")
 
@@ -907,7 +915,8 @@ class Studio:
         ]
 
     def graph(self, name: str) -> Dict[str, Any]:
-        """``{name, path, kind, text, model, positions, groups, sides, history_depth, dirty, shipped, scopes}`` of one
+        """``{name, path, kind, text, model, positions, groups, sides, directions, history_depth, dirty, shipped,
+        scopes}`` of one
         graph —
         ``path`` is where its Save writes (for a shipped graph: where its copy would go), ``scopes`` the scopes it
         declares (what the bar's scope chooser offers; none while the document does not load).
@@ -925,6 +934,7 @@ class Studio:
             "positions": _positions_dict(document.positions),
             "groups": document.groups,
             "sides": document.sides,
+            "directions": document.directions,
             "history_depth": document.history_depth,
             "dirty": document.dirty,
             "scopes": _declared_or_none(document),
@@ -1630,6 +1640,28 @@ class Studio:
             )
         document.set_sides({str(node): cast(layout.Sides, dict(entry)) for node, entry in sides.items() if entry})
         return {"sides": document.sides, "dirty": document.dirty}
+
+    # -- box directions ----------------------------------------------------------------------
+
+    def set_directions(self, name: str, directions: Any) -> Dict[str, Any]:  # directions: the request's JSON
+        """Replace which way the graph's sequence and stream boxes run (the sidecar's ``directions:`` block, written
+        by Save): ``{holder node: one of streamstudio.layout.DIRECTIONS}``; a box running left to right, as every box
+        without an entry does, is left out. Answers ``{directions, positions, dirty}`` — a turned box takes its room
+        downwards, so a node nobody placed may be laid out elsewhere. The document is never touched."""
+        document = self.document(name)
+        if not _is_directions(directions):
+            raise ValueError(
+                f"{name}.yaml: 'directions' must map a box's holder to one of {', '.join(layout.DIRECTIONS)}, "
+                f"got {directions!r}"
+            )
+        document.set_directions(
+            {str(node): str(way) for node, way in directions.items() if way != layout.DIRECTIONS[0]}
+        )
+        return {
+            "directions": document.directions,
+            "positions": _positions_dict(document.positions),
+            "dirty": document.dirty,
+        }
 
     # -- templates ---------------------------------------------------------------------------
 
@@ -2701,6 +2733,10 @@ def editor_blueprint(
     @blueprint.put("/api/graphs/<name>/sides")
     def set_sides(name: str) -> Response:
         return jsonify(_studio().set_sides(name, _field(_body(), "sides")))
+
+    @blueprint.put("/api/graphs/<name>/directions")
+    def set_directions(name: str) -> Response:
+        return jsonify(_studio().set_directions(name, _field(_body(), "directions")))
 
     @blueprint.get("/api/templates")
     def templates() -> Response:

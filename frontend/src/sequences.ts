@@ -10,6 +10,18 @@
  *     │              [  .condition ]   [  .condition ]                      │
  *     └─────────────────────────────────────────────────────────────────────┘
  *
+ * A box can be turned to run TOP TO BOTTOM (`directions.ts`, the sidecar's `directions:` block): the holder's column
+ * stays at the left, every further column becomes a ROW under the one before it — its head in one column, the cards
+ * written inside it BESIDE it, one place further right per level of nesting — the `then` wires run down from title to
+ * title, a stream box's `record` and `feed` wires from card to card, and a card beside a row hands its value out on
+ * its left, into the right of the card it is written in (`boxFaces`).
+ *
+ *     ┌ runnable · Sequence ───────────────────────────┐
+ *     │ [runnable]   [steps[0]] ←─ [  .condition ]     │
+ *     │                  │ then                        │
+ *     │              [steps[1]] ←─ [  .condition ]     │
+ *     └────────────────────────────────────────────────┘
+ *
  * A COLUMN is one member and the cards written inside it (`runnable.steps[0].condition`, below it); the first column is
  * the holder with the cards written inside IT that are no member. A member that is itself a sequence's holder is a box
  * of its own in its column (a `Sequence` of a `Sequence`). Each box is a React Flow node (`sequence`) and every card
@@ -33,8 +45,10 @@
  * `Model.streams`); a card belongs to the column of the longest member or holder name it is written under
  * (`runnable.steps[1].condition` → `runnable.steps[1]`), the node-name scheme of the document.
  */
+import { runsTopToBottom, type DirectionsMap } from "./directions";
 import type { Size, XY } from "./groups";
-import { parseHandle, type CanvasEdge, type CanvasNode, type GenericNode, type Model, type SequenceList, type SequenceNode, type StreamList } from "./model";
+import type { Side } from "./sides";
+import { handleId, parseHandle, type CanvasEdge, type CanvasNode, type GenericNode, type Model, type SequenceList, type SequenceNode, type StreamList } from "./model";
 
 /** Room around a box's columns, in canvas pixels. */
 export const SEQ_PAD = 24;
@@ -44,6 +58,12 @@ export const SEQ_HEAD = 34;
 export const SEQ_GAP = 90;
 /** Room between a member and each card written inside it. */
 export const SEQ_STACK = 24;
+/** Room between two rows of a box that runs top to bottom: the `then` wire's run. */
+export const SEQ_DOWN_GAP = 60;
+/** Room between a card and the cards beside it, in a box that runs top to bottom. */
+export const SEQ_BESIDE = 70;
+/** How far in from a card's left edge the wires of a box that runs top to bottom leave and arrive: straight down. */
+export const SEQ_RUN_X = 24;
 /** Room a box with no step yet keeps right of its holder: where the first step goes, and the hint saying how. */
 export const SEQ_EMPTY = 220;
 /** A card's size until React Flow has measured it (the card's min-width, a typical height). */
@@ -69,6 +89,8 @@ interface Column {
 export interface Plan {
   list: SequenceList;
   columns: Column[];
+  /** Turned to run top to bottom (`directions.ts`). */
+  down?: boolean;
 }
 
 /** Is `name` written under `owner` — a slot (`owner.condition`) or a list item (`owner[2]`) of it, at any depth? */
@@ -105,9 +127,10 @@ const fixedOf = (list: SequenceList): string[] =>
 
 /**
  * The boxes of a level: one plan per OUTER sequence (one whose holder is no member of another), each holding the plans
- * of the sequences inside it. Empty when the level has none.
+ * of the sequences inside it. Empty when the level has none. `directions` turns the boxes it names top to bottom —
+ * which cards a box places is the same either way.
  */
-export function sequencePlans(view: Model): Plan[] {
+export function sequencePlans(view: Model, directions: DirectionsMap = {}): Plan[] {
   const lists = sequencesOf(view);
   if (lists.length === 0) return [];
   const names = new Set(view.nodes.map((node) => node.name));
@@ -133,6 +156,7 @@ export function sequencePlans(view: Model): Plan[] {
     const end = (name: string | null | undefined): Column[] => (name && names.has(name) ? [column(name)] : []);
     return {
       list,
+      ...(runsTopToBottom(directions, list.holder) ? { down: true } : {}),
       columns: [
         holder,
         ...end(list.source),
@@ -176,8 +200,88 @@ interface Placed {
   boxes: { plan: Plan; at: XY; placed: Placed }[];
 }
 
-/** Lay a box out: its columns left to right, their heads on one line (so the `then` wires run straight). */
+/** Per card beside a row's head: the card of the row it is written in (the longest), else the head. */
+function beside(column: Column): Map<string, string> {
+  return new Map(
+    column.cards.map((card) => {
+      const inside = column.cards.filter((other) => under(card, other)).sort((a, b) => b.length - a.length);
+      return [card, inside[0] ?? column.node];
+    }),
+  );
+}
+
+/** How many cards lie between `card` and the row's head, itself counted: 1 beside the head, 2 beside such a card. */
+function depthOf(card: string, owners: Map<string, string>, head: string): number {
+  let depth = 0;
+  for (let at = card; at !== head; at = owners.get(at) ?? head) depth += 1;
+  return depth;
+}
+
+/**
+ * Lay a box out top to bottom: the holder's column at the left as it is, every further column a row under the one
+ * before it — the heads in one column (so the wires run straight down), the cards written inside a head beside it, each
+ * level of nesting one column further right, a card level with the card it is beside.
+ */
+function placeDown(plan: Plan, sizeOf: (name: string) => Size): Placed {
+  const cards: Placed["cards"] = [];
+  const boxes: Placed["boxes"] = [];
+  const top = SEQ_HEAD + SEQ_PAD;
+  const [first, ...chain] = plan.columns;
+  let bottom = top;
+  let right = SEQ_PAD;
+  const put = (name: string, at: XY): Size => {
+    const size = sizeOf(name);
+    cards.push({ name, at });
+    right = Math.max(right, at.x + size.width);
+    bottom = Math.max(bottom, at.y + size.height);
+    return size;
+  };
+  let y = top;
+  for (const name of [first.node, ...first.cards]) y += put(name, { x: SEQ_PAD, y }).height + SEQ_STACK;
+  const chainX = right + SEQ_GAP;
+  const rows = chain.map((column) => {
+    const inner = column.box ? placeBox(column.box, sizeOf) : undefined;
+    return { column, inner, size: inner ? inner.size : sizeOf(column.node), owners: beside(column) };
+  });
+  // the width of each column of the box: the head cards', then one per level of nesting beside them, the same in every
+  // row. A member's box counts for none: nothing stands beside it, and a wide one would push every other card away
+  const widths: number[] = [Math.max(0, ...rows.filter((row) => !row.inner).map((row) => row.size.width))];
+  for (const row of rows)
+    for (const card of row.column.cards) {
+      const depth = depthOf(card, row.owners, row.column.node);
+      widths[depth] = Math.max(widths[depth] ?? 0, sizeOf(card).width);
+    }
+  const xAt = (depth: number): number => widths.slice(0, depth).reduce((x, width) => x + width + SEQ_BESIDE, chainX);
+  y = top;
+  for (const row of rows) {
+    const head = row.column.node;
+    if (row.inner && row.column.box) {
+      boxes.push({ plan: row.column.box, at: { x: chainX, y }, placed: row.inner });
+      right = Math.max(right, chainX + row.size.width);
+    } else cards.push({ name: head, at: { x: chainX, y } });
+    /** Places the cards beside `owner` from `from` down, and answers where the lowest of them ends. */
+    const place = (owner: string, depth: number, from: number): number => {
+      let at = from;
+      let end = from;
+      for (const card of row.column.cards.filter((each) => row.owners.get(each) === owner)) {
+        const size = put(card, { x: xAt(depth), y: at });
+        end = Math.max(at + size.height, place(card, depth + 1, at));
+        at = end + SEQ_STACK;
+      }
+      return end;
+    };
+    const end = Math.max(y + row.size.height, place(head, 1, y));
+    bottom = Math.max(bottom, end);
+    y = end + SEQ_DOWN_GAP;
+  }
+  if (!isStream(plan.list) && plan.list.members.length === 0) right = chainX + SEQ_EMPTY; // the place of the first step
+  return { size: { width: right + SEQ_PAD, height: bottom + SEQ_PAD }, cards, boxes };
+}
+
+/** Lay a box out: its columns left to right, their heads on one line (so the `then` wires run straight) — or, turned,
+ * top to bottom (`placeDown`). */
 export function placeBox(plan: Plan, sizeOf: (name: string) => Size): Placed {
+  if (plan.down) return placeDown(plan, sizeOf);
   const cards: Placed["cards"] = [];
   const boxes: Placed["boxes"] = [];
   let x = SEQ_PAD;
@@ -232,6 +336,8 @@ function draw(
   byId: Map<string, GenericNode>,
   boxes: SequenceNode[],
   children: GenericNode[],
+  /** The box this one is a member of runs top to bottom. */
+  outerDown = false,
 ): void {
   const id = sequenceNodeId(plan.list.holder);
   const { width, height } = placed.size;
@@ -245,7 +351,13 @@ function draw(
     style: { width, height },
     dragHandle: ".seq-title",
     selectable: false,
-    data: { list: plan.list, title: titleOf(plan, view), ...(parentId ? { member: true } : {}) },
+    data: {
+      list: plan.list,
+      title: titleOf(plan, view),
+      ...(parentId ? { member: true } : {}),
+      ...(plan.down ? { down: true } : {}),
+      ...(outerDown ? { runDown: true } : {}),
+    },
   });
   const steps = new Map(plan.list.members.map((member, index) => [member, index]));
   for (const card of placed.cards) {
@@ -260,11 +372,12 @@ function draw(
         ...node.data,
         ...(card.name === plan.list.holder && !isStream(plan.list) ? { sequenceSlot: plan.list.slot } : {}),
         ...(step !== undefined ? { step, ...(isStream(plan.list) ? { stepWord: "op" } : {}) } : {}),
+        ...(plan.down ? { boxDown: true } : {}),
       },
     });
   }
   for (const inner of placed.boxes) {
-    draw(inner.plan, inner.placed, inner.at, id, view, byId, boxes, children);
+    draw(inner.plan, inner.placed, inner.at, id, view, byId, boxes, children, plan.down);
     // the inner holder is a member here: it carries its place in THIS list
     const step = steps.get(inner.plan.list.holder);
     const holder = children.find((child) => child.id === inner.plan.list.holder);
@@ -282,8 +395,9 @@ export function withSequences(
   nodes: GenericNode[],
   view: Model,
   sizes: Record<string, Size>,
+  directions: DirectionsMap = {},
 ): { boxes: SequenceNode[]; placed: GenericNode[]; free: GenericNode[] } {
-  const plans = sequencePlans(view);
+  const plans = sequencePlans(view, directions);
   if (plans.length === 0) return { boxes: [], placed: [], free: nodes };
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const sizeOf = (name: string): Size => sizes[name] ?? ASSUMED;
@@ -305,7 +419,10 @@ export function withSequences(
  * box's corner never moves. Answers the same array when nothing changed.
  */
 export function refitSequences(nodes: CanvasNode[], view: Model): CanvasNode[] {
-  const plans = sequencePlans(view);
+  // which way each box runs is what it was drawn with
+  const turned: DirectionsMap = {};
+  for (const node of nodes) if (node.type === "sequence" && node.data.down) turned[node.data.list.holder] = "top-to-bottom";
+  const plans = sequencePlans(view, turned);
   if (plans.length === 0) return nodes;
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const sizeOf = (name: string): Size => {
@@ -359,8 +476,9 @@ export function thenEdges(edges: CanvasEdge[], view: Model): CanvasEdge[] {
 /**
  * The place in their list that members dragged together inside their box ask for (`dragged`: each one's dropped
  * position, in the box's own coordinates): side by side in list order, the first of them at the place counted by the
- * OTHER members whose centre is left of the middle of the dragged ones. `undefined` when no dragged card is a member,
- * or when they are members of more than one list — several lists' members say no one place.
+ * OTHER members whose centre is left of the middle of the dragged ones — in a box that runs top to bottom, above it.
+ * `undefined` when no dragged card is a member, or when they are members of more than one list — several lists'
+ * members say no one place.
  */
 export function groupDrop(
   view: Model,
@@ -372,8 +490,13 @@ export function groupDrop(
   const list = lists[0];
   const drawn = (name: string): CanvasNode | undefined =>
     nodes.find((node) => node.id === (sequencesOf(view).some((each) => each.holder === name) ? sequenceNodeId(name) : name));
-  const centre = (node: CanvasNode, position: XY): number => position.x + (node.measured?.width ?? node.width ?? ASSUMED.width) / 2;
   const members = list.members.filter((member) => dragged.has(member));
+  const box = nodes.find((node) => node.id === drawn(members[0])?.parentId);
+  const down = box?.type === "sequence" && box.data.down === true;
+  const centre = (node: CanvasNode, position: XY): number =>
+    down
+      ? position.y + (node.measured?.height ?? node.height ?? ASSUMED.height) / 2
+      : position.x + (node.measured?.width ?? node.width ?? ASSUMED.width) / 2;
   const centres = members.flatMap((member) => {
     const node = drawn(member);
     const at = dragged.get(member);
@@ -399,6 +522,48 @@ export function reorders(list: SequenceList, members: string[], index: number): 
   const rest = list.members.filter((member) => !members.includes(member));
   const order = [...rest.slice(0, index), ...members, ...rest.slice(index)];
   return order.some((member, at) => member !== list.members[at]);
+}
+
+/**
+ * Per card of a box that runs top to bottom, the sides some of its connectors take for the box's own wires: a stream
+ * box's `record` and `feed` wires leave a row's bottom and arrive at the next one's top, and a card beside a row hands
+ * its value out on its left, into the right of the card left of it. A side the person chose for the card's inputs or
+ * outputs wins over these (`GenericNode`). By node, then by handle id.
+ */
+export function boxFaces(edges: CanvasEdge[], view: Model, directions: DirectionsMap): Map<string, Record<string, Side>> {
+  const faces = new Map<string, Record<string, Side>>();
+  const turn = (node: string, handle: string | null | undefined, side: Side): void => {
+    if (!handle) return;
+    const own = faces.get(node) ?? {};
+    if (own[handle] === undefined) faces.set(node, { ...own, [handle]: side });
+  };
+  const visit = (plan: Plan): void => {
+    for (const column of plan.columns) if (column.box) visit(column.box);
+    if (!plan.down) return;
+    // how far right a card stands: the holder's column -1, a row's head 0, the cards beside it 1, 2, …
+    const [first, ...chain] = plan.columns;
+    const depth = new Map<string, number>([first.node, ...first.cards].map((name) => [name, -1]));
+    for (const column of chain) {
+      depth.set(column.node, 0);
+      const owners = beside(column);
+      for (const card of column.cards) depth.set(card, depthOf(card, owners, column.node));
+    }
+    for (const edge of edges) {
+      const from = depth.get(edge.source);
+      const to = depth.get(edge.target);
+      if (from === undefined || to === undefined || edge.source === edge.target) continue;
+      const kind = edge.data?.kind;
+      if ((kind === "record" || kind === "feed") && from === 0 && to === 0) {
+        turn(edge.source, edge.sourceHandle, "bottom");
+        turn(edge.target, edge.targetHandle, "top");
+      } else if (from > to && from > 0) {
+        turn(edge.source, edge.sourceHandle ?? handleId("out", "object"), "left");
+        turn(edge.target, edge.targetHandle, "right");
+      }
+    }
+  };
+  for (const plan of sequencePlans(view, directions)) visit(plan);
+  return faces;
 }
 
 /**

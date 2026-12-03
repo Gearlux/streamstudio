@@ -480,14 +480,18 @@ def fake_layout(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
         positions: Dict[str, Tuple[float, float]],
         groups: Optional[List[Any]] = None,
         sides: Optional[Dict[str, Any]] = None,
+        directions: Optional[Dict[str, str]] = None,
     ) -> None:
-        assert not groups and not sides, "the stand-in's sidecar holds positions only"
+        assert not groups and not sides and not directions, "the stand-in's sidecar holds positions only"
         path.write_text(yaml.safe_dump({k: [x, y] for k, (x, y) in positions.items()}, sort_keys=False))
 
     def read_groups(path: Path) -> List[Any]:  # the stand-in's sidecar has no groups block
         return []
 
     def read_sides(path: Path) -> Dict[str, Any]:  # nor a sides block
+        return {}
+
+    def read_directions(path: Path) -> Dict[str, str]:  # nor a directions block
         return {}
 
     def rename_member(groups: List[Any], old: str, new: str) -> List[Any]:
@@ -497,7 +501,11 @@ def fake_layout(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
         return new + name[len(old) :] if name == old or name.startswith(f"{old}/") else name
 
     def positions(
-        model: Model, sidecar: Path, *, kept: Optional[Dict[str, Tuple[float, float]]] = None
+        model: Model,
+        sidecar: Path,
+        *,
+        kept: Optional[Dict[str, Tuple[float, float]]] = None,
+        directions: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Tuple[float, float]]:
         kept = read_sidecar(sidecar) if kept is None else dict(kept)
         laid = layered_layout(model)
@@ -509,6 +517,7 @@ def fake_layout(monkeypatch: pytest.MonkeyPatch) -> types.ModuleType:
     mod.positions = positions  # type: ignore[attr-defined]
     mod.read_groups = read_groups  # type: ignore[attr-defined]
     mod.read_sides = read_sides  # type: ignore[attr-defined]
+    mod.read_directions = read_directions  # type: ignore[attr-defined]
     mod.rename_member = rename_member  # type: ignore[attr-defined]
     mod.rename_key = rename_key  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "streamstudio.layout", mod)

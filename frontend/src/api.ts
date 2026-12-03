@@ -17,6 +17,7 @@ import type { MapRow } from "./maps";
 import { oncePerClass } from "./catalogue";
 import type { Group } from "./groups";
 import type { SidesMap } from "./sides";
+import type { DirectionsMap } from "./directions";
 import type { HostRun } from "./host";
 import type { Form, Graph, GraphSummary, Json, Model, NewGraphKind, Positions, Problem, Supertypes } from "./model";
 import type { NameShift } from "./levels";
@@ -458,6 +459,16 @@ export const putGroups = (name: string, groups: Group[]): Promise<{ groups: Grou
 /** `PUT api/graphs/<name>/sides` `{sides}` — the sidecar's `sides:` block, replaced whole and held until Save. */
 export const putSides = (name: string, sides: SidesMap): Promise<{ sides: SidesMap; dirty?: boolean }> =>
   call("PUT", `${graphPath(name)}/sides`, { sides });
+
+/**
+ * `PUT api/graphs/<name>/directions` `{directions}` — the sidecar's `directions:` block, replaced whole and held until
+ * Save. Answers the directions and every node's place: a turned box takes its room downwards.
+ */
+export const putDirections = (
+  name: string,
+  directions: DirectionsMap,
+): Promise<{ directions: DirectionsMap; positions: Positions; dirty?: boolean }> =>
+  call("PUT", `${graphPath(name)}/directions`, { directions });
 
 // ---------------------------------------------------------------------------------------------------
 // the palette, the form, the types

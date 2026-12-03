@@ -7,6 +7,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **A sequence's or a stream's box can run top to bottom.** Right-click its title bar ▸ **Box runs ▸** *Top to
+  bottom*: the steps (or ops) stack under one another with the wires running down, and the cards written inside a step
+  stand beside it. Chosen per box, saved in the layout sidecar's new `directions:` block (an earlier streamstudio
+  refuses a sidecar that has one) and undone like a move. New route: `PUT /api/graphs/<name>/directions`; the graph
+  answer carries `directions`.
 - **The side panel on the right collapses.** View ▸ Side panel, `P`, the bar's **Panel** button or the **»** beside
   its tabs hide it and give the canvas its room; the browser remembers it. Run, Step, Run to here, Run all… and a
   host's request for a tab open it again.

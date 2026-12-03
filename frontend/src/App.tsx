@@ -92,6 +92,7 @@ import {
   pasteText,
   putGroups,
   putPositions,
+  putDirections,
   putSides,
   redo as postRedo,
   relayout,
@@ -208,6 +209,7 @@ import { ContextMenu } from "./menu/ContextMenu";
 import type { Entry } from "./menu/entries";
 import { MenuBar } from "./menu/MenuBar";
 import { barMenus, groupMenu, nodeMenu, paneMenu, wireMenu, type MenuContext } from "./menus";
+import { commonDirection, directionPatch, patchDirections, type DirectionsPatch } from "./directions";
 import { commonSide, patchSides, sidePatch, type SidesPatch } from "./sides";
 import type { CanvasNode, Form, Graph, GraphSummary, Json, Model, NewGraphKind, Positions, Problem, Supertypes } from "./model";
 import { NodesSidebar } from "./panels/NodesSidebar";
@@ -239,7 +241,7 @@ import {
 } from "./scopes";
 import { POLL_MS, firstRunning, latestFor } from "./runall";
 import { addedMember, beside, inputTarget, insertTarget, shiftsMembers, wireTarget, type InsertTarget } from "./oplists";
-import { HOLDER_OFFSET, outerHolders, sequenceNodeId } from "./sequences";
+import { HOLDER_OFFSET, outerHolders, sequenceNodeId, sequencesOf } from "./sequences";
 import {
   answered as recoveryAnswered,
   discardQuestion,
@@ -1362,6 +1364,28 @@ function Editor() {
     [accept, push],
   );
 
+  /** Turn boxes to run another way (`directions.ts`): the sidecar's fourth block, one timeline entry. */
+  const writeDirections = useCallback(
+    async (patch: DirectionsPatch, record: boolean): Promise<boolean> => {
+      const current = graphRef.current;
+      if (current === null) return false;
+      const held = current.directions ?? {};
+      const before: DirectionsPatch = Object.fromEntries(Object.keys(patch).map((name) => [name, held[name] ?? null]));
+      try {
+        const answer = await putDirections(current.name, patchDirections(held, patch));
+        accept(
+          { ...(graphRef.current ?? current), directions: answer.directions, positions: answer.positions, dirty: answer.dirty ?? true },
+          record ? { kind: "directions", before, after: patch } : undefined,
+        );
+        return true;
+      } catch (exc) {
+        push("error", errorMessage(exc));
+        return false;
+      }
+    },
+    [accept, push],
+  );
+
   const onLayout = useCallback((change: LayoutChange) => void writeLayout(change.positions, change.groups, true), [writeLayout]);
 
   const groupSelection = useCallback(() => {
@@ -1508,6 +1532,10 @@ function Editor() {
         if (await writeSides(entry[side], false)) done();
         return;
       }
+      if (entry.kind === "directions") {
+        if (await writeDirections(entry[side], false)) done();
+        return;
+      }
       if (entry.kind === "positions" || entry.kind === "groups" || entry.kind === "layout") {
         const ok =
           entry.kind === "positions"
@@ -1556,7 +1584,7 @@ function Editor() {
         push("error", errorMessage(exc));
       }
     },
-    [accept, push, writeLayout, writeSides],
+    [accept, push, writeDirections, writeLayout, writeSides],
   );
 
   // ---- copy / cut / paste as TEXT (§2.4), delete, select all, rename ---------------------------------------------
@@ -2649,10 +2677,22 @@ function Editor() {
     const state = selection.includes(node.name) ? commandState : { ...commandState, selected: 1, hostSelected: isHostCard(node) };
     // the connectors of the whole selection the node is part of move together
     const moved = selection.includes(node.name) ? [...new Set([node.name, ...selectedNow()])] : [node.name];
+    // the boxes among them turn together, offered on a box's holder (its title bar is its menu too)
+    const holders = new Set(sequencesOf(shownView).map((list) => list.holder));
+    const boxes = moved.filter((name) => holders.has(name));
     return nodeMenu({
       ...menuContext,
       state,
       node,
+      box: holders.has(node.name)
+        ? {
+            chosen: commonDirection(graph?.directions ?? {}, boxes),
+            choose: (direction) => {
+              setContext(null);
+              void writeDirections(directionPatch(graphRef.current?.directions ?? {}, boxes, direction), true);
+            },
+          }
+        : undefined,
       connectors: {
         chosen: (which) => commonSide(graph?.sides ?? {}, moved, which),
         choose: (which, side) => {

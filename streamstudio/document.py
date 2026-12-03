@@ -3388,13 +3388,15 @@ _MemberShift = Tuple[str, int, int]
 
 class _Dropped(NamedTuple):
     """What ONE shift of a list's member names dropped: the places (``positions``), group memberships (``groups``:
-    per group id, ``(index in its nodes, name)``) and connector sides (``sides``) of the names that went — the members
+    per group id, ``(index in its nodes, name)``), connector sides (``sides``) and box directions
+    (``directions``) of the names that went — the members
     a removal took out, or the one an undo of an add took out. The step that puts those members back puts them back
     too."""
 
     positions: Dict[str, Tuple[float, float]]
     groups: Dict[str, List[Tuple[int, str]]]
     sides: Dict[str, "Sides"]
+    directions: Dict[str, str]
 
 
 #: A location inside a problem's message: confluid's ``file:line:col`` (relative or absolute) and PyYAML's
@@ -3497,7 +3499,7 @@ class Document:
         self.history_depth = int(history_depth)
         self._texts: _Texts = dict(texts)
         self._saved: _Texts = dict(texts) if saved is None else dict(saved)
-        # Positions, groups or connector sides set since the last save: page state the file does not hold yet.
+        # Positions, groups, connector sides or box directions set since the last save: page state not in the files yet.
         self._layout_dirty = False
         # Each entry is the texts BEFORE an edit and the rename that edit made (``None`` for any other
         # edit): positions and groups are the page's state, not the document's, so undoing a rename
@@ -3513,6 +3515,7 @@ class Document:
         self._positions_whole = False
         self._groups: Optional[List["Group"]] = None
         self._sides: Optional[Dict[str, "Sides"]] = None
+        self._directions: Optional[Dict[str, str]] = None
         # What each file the editor does NOT hold read as, the last time an operation read it
         # (:meth:`_text_of`): the baseline an edit of that file starts from, kept when the edit holds it.
         self._read: _Texts = {}
@@ -3605,6 +3608,9 @@ class Document:
         sides = held.get("sides")
         if sides is not None:
             document._sides = dict(sides)
+        directions = held.get("directions")
+        if directions is not None:
+            document._directions = dict(directions)
         document._layout_dirty = bool(held.get("layout_dirty", False))
         return document
 
@@ -3635,6 +3641,7 @@ class Document:
             "positions_whole": self._positions_whole,
             "groups": None if self._groups is None else [dict(group) for group in self._groups],
             "sides": None if self._sides is None else {name: dict(entry) for name, entry in self._sides.items()},
+            "directions": None if self._directions is None else dict(self._directions),
             "layout_dirty": self._layout_dirty,
         }
 
@@ -4907,7 +4914,7 @@ class Document:
         for old, new in reversed(entry.renames):
             self._rekey(new, old)
         applied: List[_MemberShift] = []
-        undone: List[_Dropped] = [_Dropped({}, {}, {})] * len(entry.members)
+        undone: List[_Dropped] = [_Dropped({}, {}, {}, {})] * len(entry.members)
         for index in reversed(range(len(entry.members))):
             owner, first, shift = entry.members[index]
             inverse: _MemberShift = (owner, first + shift, -shift)
@@ -5008,10 +5015,12 @@ class Document:
                 self._write(key, pending[key])
                 self._saved[key] = pending[key]
                 written.append(key)
-        if self._positions is not None or self._groups is not None or self._sides is not None:
+        if self._layout_held():
             layout = _layout()
             kept = self.positions if self._positions is not None else layout.read_sidecar(self.sidecar_path)
-            layout.write_sidecar(self.sidecar_path, kept, groups=self.groups, sides=self.sides)
+            layout.write_sidecar(
+                self.sidecar_path, kept, groups=self.groups, sides=self.sides, directions=self.directions
+            )
         self._layout_dirty = False
         return written
 
@@ -5067,15 +5076,14 @@ class Document:
 
         held = moved(self._texts)
         old_sidecar, new_sidecar = self.sidecar_path, target.with_suffix(".layout.yaml")
-        held_layout = self._positions is not None or self._groups is not None or self._sides is not None
-        blocks = (self.positions, self.groups, self.sides) if held_layout else None
+        blocks = (self.positions, self.groups, self.sides, self.directions) if self._layout_held() else None
         for key, text in others.items():  # the included files first: a write cut short never leaves a graph naming them
             self._write(key, text)
         if new_settings in held:
             self._write(new_settings, held[new_settings])
         self._write(target, held[new_main])
         if blocks is not None:
-            _layout().write_sidecar(new_sidecar, blocks[0], groups=blocks[1], sides=blocks[2])
+            _layout().write_sidecar(new_sidecar, blocks[0], groups=blocks[1], sides=blocks[2], directions=blocks[3])
         elif old_sidecar.is_file():
             new_sidecar.write_bytes(old_sidecar.read_bytes())
         self._texts = held
@@ -5230,7 +5238,7 @@ class Document:
         laid: Dict[str, Tuple[float, float]] = {}
         kept = self._positions if self._positions_whole else None
         for level in model.levels():
-            laid.update(_layout().positions(level, self.sidecar_path, kept=kept))
+            laid.update(_layout().positions(level, self.sidecar_path, kept=kept, directions=self.directions))
         if self._positions and not self._positions_whole:
             for name, xy in self._positions.items():
                 if name in laid:
@@ -5280,6 +5288,25 @@ class Document:
         """Replace every node's connector sides; written to the sidecar by :meth:`save`, never to the document."""
         self._sides = dict(sides)
         self._layout_dirty = True
+
+    # -- box directions ----------------------------------------------------------------------
+
+    @property
+    def directions(self) -> Dict[str, str]:
+        """Which way the boxes someone turned run (``streamstudio.layout.DIRECTIONS``), by the box's holder: the ones
+        set on this document, else the sidecar's."""
+        if self._directions is not None:
+            return dict(self._directions)
+        return dict(_layout().read_directions(self.sidecar_path))
+
+    def set_directions(self, directions: Mapping[str, str]) -> None:
+        """Replace every box's direction; written to the sidecar by :meth:`save`, never to the document."""
+        self._directions = dict(directions)
+        self._layout_dirty = True
+
+    def _layout_held(self) -> bool:
+        """Whether any block of the sidecar was set on this document."""
+        return any(block is not None for block in (self._positions, self._groups, self._sides, self._directions))
 
     # -- internals ---------------------------------------------------------------------------
 
@@ -6282,6 +6309,10 @@ class Document:
             self._sides = layout.read_sides(self.sidecar_path)
         if self._sides is not None:
             self._sides = {layout.rename_key(name, old, new): entry for name, entry in self._sides.items()}
+        if self._directions is None and self.sidecar_path.exists():
+            self._directions = layout.read_directions(self.sidecar_path)
+        if self._directions is not None:
+            self._directions = {layout.rename_key(name, old, new): way for name, way in self._directions.items()}
 
     def _shift_members(self, owner: str, first: int, shift: int) -> _Dropped:
         """Re-key the positions and group memberships of the members of the list ``owner`` after its length
@@ -6308,7 +6339,7 @@ class Document:
             return f"{owner}[{index + shift}]{name[found.end():]}"
 
         layout = _layout()
-        dropped = _Dropped({}, {}, {})
+        dropped = _Dropped({}, {}, {}, {})
         if not self._positions_whole and self.sidecar_path.exists():
             self._positions = {**layout.read_sidecar(self.sidecar_path), **(self._positions or {})}
         if self._positions is not None:
@@ -6333,11 +6364,18 @@ class Document:
         if self._sides is not None:
             dropped.sides.update({name: entry for name, entry in self._sides.items() if moved(name) is None})
             self._sides = {new: entry for name, entry in self._sides.items() if (new := moved(name)) is not None}
+        if self._directions is None and self.sidecar_path.exists():
+            self._directions = layout.read_directions(self.sidecar_path)
+        if self._directions is not None:
+            dropped.directions.update({name: way for name, way in self._directions.items() if moved(name) is None})
+            self._directions = {new: way for name, way in self._directions.items() if (new := moved(name)) is not None}
         return dropped
 
     def _restore_dropped(self, dropped: _Dropped) -> None:
-        """Put back what a shift dropped: each name's place and connector sides, and each name into its group at the
-        index it had."""
+        """Put back what a shift dropped: each name's place, connector sides and box direction, and each name into its
+        group at the index it had."""
+        if dropped.directions:
+            self._directions = {**(self._directions or {}), **dropped.directions}
         if dropped.sides:
             self._sides = {**(self._sides or {}), **dropped.sides}
         if dropped.positions:
@@ -6445,7 +6483,7 @@ class Document:
         back too."""
         texts, saved, cache = dict(self._texts), dict(self._saved), self._cache
         history, redo = list(self._history), list(self._redo)
-        layout_held = (self._positions, self._positions_whole, self._groups, self._sides)
+        layout_held = (self._positions, self._positions_whole, self._groups, self._sides, self._directions)
         self._joining = True
         self._joined_shifts = []
         self._joined_dropped = []
@@ -6454,7 +6492,7 @@ class Document:
             yield
         except BaseException:
             self._texts, self._saved, self._history, self._redo, self._cache = texts, saved, history, redo, cache
-            self._positions, self._positions_whole, self._groups, self._sides = layout_held
+            self._positions, self._positions_whole, self._groups, self._sides, self._directions = layout_held
             raise
         finally:
             self._joining = False
