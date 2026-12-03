@@ -6,6 +6,7 @@ settings as ``passed``, laid over the config as ``recordstream run <config> key=
 over the config's own, a scope's included).
 """
 
+import time
 from pathlib import Path
 from typing import Any, Dict, Iterator, List
 
@@ -106,6 +107,18 @@ def _client(tmp_path: Path) -> Any:  # flask.testing.FlaskClient
     return create_app(tmp_path).test_client()
 
 
+def _ended(client: Any, job: str) -> Dict[str, Any]:
+    """The job's state once it ended. Waited on a clock, never a count of requests: on a loaded machine any number of
+    them can be over before the job's thread is."""
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        (state,) = [each for each in client.get("/api/jobs").get_json() if each["id"] == job]
+        if not state["running"]:
+            return dict(state)
+        time.sleep(0.01)
+    raise AssertionError(f"job {job} did not end: {state}")
+
+
 class TestTheCardOfAStepThatRunsAConfig:
     def test_it_names_the_parameter_its_config_is_named_by_and_no_other_card_does(self, tmp_path: Path) -> None:
         nodes = _client(tmp_path).get("/api/graphs/parent").get_json()["model"]["nodes"]
@@ -172,11 +185,7 @@ class TestRunningItWithWhatTheStepHandsIt:
         client.post("/api/graphs/parent/config-of", json={"node": "runnable.steps[1]"})
         started = client.post("/api/graphs/child/run-all", json={"passed": {"stop": 3, "top": 2.0}}).get_json()
         assert started["detail"] == {"graph": "child", "scopes": [], "passed": {"stop": 3, "top": 2.0}}
-        job = started["id"]
-        for _ in range(2000):
-            (state,) = [each for each in client.get("/api/jobs").get_json() if each["id"] == job]
-            if not state["running"]:
-                break
+        state = _ended(client, started["id"])
         assert state["status"] == "done", state
         assert WRITTEN["child"] == [0.0, 2.0, 4.0]
 
