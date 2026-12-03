@@ -805,7 +805,8 @@ contract: !class:recordstream.ops.contract.GraphContract
   fits the input, so drawing another one is refused — `hugging_face_source has more than one output that fits
   holder.thing; only stream can be wired into it.`
 - **The record entries.** The root card has one input per output slot (`stream`, `classes`, each marked `*`), then one
-  per record entry (`input · Image`, `target · Label`), then one per OPTIONAL slot — `optional: {classes: "List[str]"}`
+  per record entry (`input · Image`, `target · Label`), then one per entry a record MAY lack —
+  `optional_records: {mask: Image}`, wired like a record entry and never a problem while unwired — then one per OPTIONAL slot — `optional: {classes: "List[str]"}`
   — without the `*`: the host has its own answer when it is left unwired, so it is never a problem; wired, it is
   written under `delivered:` and removed like an output slot. A source card has one output per record entry it declares
   — its class's `produces` (`image · Image`, `class · Label`) — next to `stream`, and a step card one per entry it

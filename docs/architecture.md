@@ -1691,7 +1691,10 @@ Bluetooth pane is 31 nodes, its 59 wires unchanged (no step reads `input` or `re
 starts from the declared inputs (`_Derivation.provided`), and `_contract_problems` reads the declaration from the root's
 parameters, not from the root's sockets. A root with no `inputs` draws no card, so an entry nothing produces stays the
 chain check's refusal, never a host that supplies anything. An `optional` slot is an input without the required mark
-after the record entries, wired and removed like an output, never a problem while unwired.
+after the record entries, wired and removed like an output, never a problem while unwired. An `optional_records` entry
+(recordstream 0a5d82f: a record may lack it) is a record-entry input without the required mark, between the record
+entries and the `optional` slots, its doc `OPTIONAL_RECORD_ENTRY`; wired `delivered: {<entry>: <key>}` like a record
+entry. Measured 2026-12-03: before, `psd_slice_view.yaml` drew `psd` only and `psd_declared` had no socket.
 
 **Example.**
 

@@ -1088,10 +1088,16 @@ def _entry_outputs(cls: type, instance: Any) -> List[Socket]:  # instance: the b
 #: output slot (``classes: [cat, dog]``), the key a record entry is read from (``input: image``).
 DELIVERED_LITERALLY = "delivered literally"
 
+#: The doc of a root's input for an ``optional_records`` entry: a record may lack it (recordstream checks its type only
+#: when a record carries it).
+OPTIONAL_RECORD_ENTRY = "optional: a record may lack this entry"
+
 
 def _describe_contract(kwargs: Dict[str, Any]) -> _Description:
     """A ``GraphContract``: one INPUT per declared output slot (required), then one per ``records`` entry (an ENTRY
-    socket, never required: an entry nothing is wired into is read under its own name), then one per ``optional`` slot
+    socket, never required: an entry nothing is wired into is read under its own name), then one per
+    ``optional_records`` entry (an entry a record may lack — wired and saved like a ``records`` entry, its socket says
+    it is optional), then one per ``optional`` slot
     (never required: the host has its own answer for a slot left unwired — wired, it is saved and checked like an
     output). NO output: what the contract's ``inputs`` declare is the host card's (:meth:`_Builder.root_host`), so the
     root draws only what is wired INTO it.
@@ -1102,18 +1108,25 @@ def _describe_contract(kwargs: Dict[str, Any]) -> _Description:
     wire.
     """
     raw_outputs, raw_optional, raw_delivered = kwargs.get("outputs"), kwargs.get("optional"), kwargs.get("delivered")
-    raw_records = kwargs.get("records")
+    raw_records, raw_optional_records = kwargs.get("records"), kwargs.get("optional_records")
     declared_outputs: Dict[str, Any] = raw_outputs if isinstance(raw_outputs, dict) else {}
     declared_optional: Dict[str, Any] = raw_optional if isinstance(raw_optional, dict) else {}
     declared_records: Dict[str, Any] = raw_records if isinstance(raw_records, dict) else {}
+    maybe_records: Dict[str, Any] = raw_optional_records if isinstance(raw_optional_records, dict) else {}
     inputs = [Socket(str(slot), _slot_kind(kind), required=True) for slot, kind in declared_outputs.items()]
     inputs += [Socket(str(entry), _entry_type(str(kind)), entry=str(entry)) for entry, kind in declared_records.items()]
+    inputs += [
+        Socket(str(entry), _entry_type(str(kind)), doc=OPTIONAL_RECORD_ENTRY, entry=str(entry))
+        for entry, kind in maybe_records.items()
+    ]
     inputs += [Socket(str(slot), _slot_kind(kind)) for slot, kind in declared_optional.items()]
     params = _params(GraphContract, kwargs, {"delivered"})
     delivered: Dict[str, Any] = raw_delivered if isinstance(raw_delivered, dict) else {}
     for slot, value in delivered.items():
         if value is not None and not _holds_fluid(value):
-            kind = declared_outputs.get(slot, declared_records.get(slot, declared_optional.get(slot, ANY)))
+            kind = declared_outputs.get(
+                slot, declared_records.get(slot, maybe_records.get(slot, declared_optional.get(slot, ANY)))
+            )
             params[str(slot)] = Param(str(slot), _slot_kind(kind), value, None, DELIVERED_LITERALLY, {}, True)
     return _Description(params, inputs, [], "", None, _NO_DECLARATION, None)
 
@@ -2967,6 +2980,7 @@ def _contract_problems(derivation: _Derivation) -> List[Problem]:
         records=_contract_slots(root, "records"),
         delivered=delivered,
         optional=_contract_slots(root, "optional"),
+        optional_records=_contract_slots(root, "optional_records"),
     )
     try:
         contract.check_declaration()

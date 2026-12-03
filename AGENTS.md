@@ -353,8 +353,9 @@ arch: "A host mounts the editor through three methods"; pins `tests/test_host.py
   stream's source chain (`_source_chain`) — the host's own fill-by-shape rule —
   and is never saved; its removal is refused verbatim (`WIRE_FROM_THE_HOST`); the page draws it dashed (`.wire-host`)
   and titles the card `host.hostCardTitle` (`from <host>`, `from the host`). A root's `optional` slots are inputs
-  without the required mark, after its record entries, wired and removed like an output, never a problem unwired.
-  (`tests/test_wires.py::TestTheFilesGraph`, `::TestTheHostWire`, `::TestAnOptionalSlot`,
+  without the required mark, after its record entries, wired and removed like an output, never a problem unwired;
+  its `optional_records` entries are record-entry inputs without the mark, between the two (`OPTIONAL_RECORD_ENTRY`).
+  (`tests/test_optional_records.py`, `tests/test_wires.py::TestTheFilesGraph`, `::TestTheHostWire`, `::TestAnOptionalSlot`,
   `tests/test_document.py::TestDerive`, `frontend/src/__tests__/{host,model,wires}.test.ts`,
   `tests/test_canvas.py::TestTheFilesGraphsHostCard`) arch: "What a host hands a rooted graph is one HOST card".
 - **A class that is not an op is a CARD of its own** (user's design 2026-10-05): `Document.add_node` writes
