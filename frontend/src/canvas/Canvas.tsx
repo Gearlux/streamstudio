@@ -92,7 +92,8 @@ import {
   type Size,
   type XY,
 } from "../groups";
-import { DownContext } from "../context";
+import { DownContext, SidesContext } from "../context";
+import type { SidesMap } from "../sides";
 import { runsDown } from "../layout";
 import { EMPTY_MODEL, breadcrumb, isBoundary, levelModel, levelPositions } from "../levels";
 import { CLASS_MIME } from "../panels/NodesSidebar";
@@ -118,6 +119,8 @@ import { entryDropMap } from "../maps";
 import { GenericNodeView } from "./GenericNode";
 import { GroupNodeView } from "./GroupNode";
 import { SequenceNodeView } from "./SequenceNode";
+
+const NO_SIDES: SidesMap = {};
 
 const nodeTypes = { generic: GenericNodeView, group: GroupNodeView, sequence: SequenceNodeView } satisfies NodeTypes;
 
@@ -571,6 +574,7 @@ export function Canvas({
       onDrop={onDrop}
     >
       <DownContext.Provider value={down}>
+      <SidesContext.Provider value={graph.sides ?? NO_SIDES}>
         <ReactFlow<CanvasNode, CanvasEdge>
           nodes={nodes}
           edges={edges}
@@ -641,6 +645,7 @@ export function Canvas({
           <Controls />
           {showMinimap && <MiniMap pannable zoomable bgColor="#181822" nodeColor="#3949ab" maskColor="rgba(0, 0, 0, 0.55)" />}
         </ReactFlow>
+      </SidesContext.Provider>
       </DownContext.Provider>
       {origin}
       {level !== "" && (

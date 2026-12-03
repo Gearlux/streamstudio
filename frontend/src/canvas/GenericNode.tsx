@@ -32,9 +32,10 @@
  * `data-open-subgraph` and its step list by `data-inner-steps`, a source slot's Set source… button by `data-set-slot`
  * (`slots.ts` — a source goes into a slot as a class and its values, never as a drawn wire).
  *
- * On a level drawn top to bottom (`DownContext`, `layout.runsDown`) the input and output sockets leave their rows for
- * the card's top and bottom edges, spread evenly across it in row order (`down` on the card); a parameter's small
- * handle stays on its row, on the left.
+ * Where the input and output sockets sit is `sides.ts`'s: the side chosen for the node (`SidesContext`), else the
+ * level's direction — on a level drawn top to bottom (`DownContext`, `layout.runsDown`, `down` on the card) the top and
+ * bottom edges, else the left and right ones. On a top or bottom edge they leave their rows and are spread evenly
+ * across it in row order; a parameter's small handle stays on its row, on the right when the inputs are there.
  *
  * In a sequence's box (`sequences.ts`) a member's `after` / `then` sockets (type `Run`, its place in the run order) sit on
  * the edges of its title bar, so the `then` wires run straight from one title to the next; the title says the step's
@@ -43,7 +44,7 @@
  */
 import { useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
-import { DownContext, useEditor } from "../context";
+import { DownContext, SidesContext, useEditor } from "../context";
 import { hostCardTitle } from "../host";
 import { isBoundary, levelOfNode, renamedTo, shortName } from "../levels";
 import {
@@ -59,6 +60,7 @@ import {
 } from "../model";
 import { editsAsMap } from "../maps";
 import { nodeBy, nodeMark, paramLock, setBy } from "../scopes";
+import { drawnSides, edgePlace, onEdge, type Connectors, type Side } from "../sides";
 import { isSourceSlot } from "../slots";
 import { ParamWidget, valuesOf } from "./ParamWidget";
 
@@ -118,16 +120,23 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
   const generation = run?.generations[node.name];
   const down = useContext(DownContext);
   const mark = nodeMark(scoped, node.name);
+  const sides = drawnSides(useContext(SidesContext)[node.name], down);
   const updateNodeInternals = useUpdateNodeInternals();
-  // the handles moved: React Flow measures them again — only on a TURN, never as a card mounts (measured: re-measuring
+  // the handles moved: React Flow measures them again — only on a MOVE, never as a card mounts (measured: re-measuring
   // every card on mount held back the first fit of a host's panel and of a subgraph's inside)
-  const drawnDown = useRef(down);
+  const placed = `${sides.inputs} ${sides.outputs}`;
+  const drawnPlaced = useRef(placed);
   useEffect(() => {
-    if (drawnDown.current === down) return;
-    drawnDown.current = down;
+    if (drawnPlaced.current === placed) return;
+    drawnPlaced.current = placed;
     updateNodeInternals(node.name);
-  }, [down, node.name, updateNodeInternals]);
-  const edge = (index: number, count: number) => (down ? { index, count } : undefined);
+  }, [placed, node.name, updateNodeInternals]);
+  // a values card's outputs are its keys' rows
+  const counts = { inputs: inputs.length, outputs: block ? params.length : outputs.length };
+  const edge = (which: Connectors, index: number) => edgePlace(sides, which, index, counts);
+  const paramSide: Side = sides.inputs === "right" ? "right" : "left";
+  const inRow = `row in${onEdge(sides.inputs) ? " on-edge" : sides.inputs === "right" ? " on-right" : ""}`;
+  const outRow = `row out${onEdge(sides.outputs) ? " on-edge" : sides.outputs === "left" ? " on-left" : ""}`;
 
   return (
     <div
@@ -135,6 +144,8 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
       data-node={node.name}
       data-scope-mark={mark || undefined}
       data-kind={node.kind}
+      data-inputs-side={sides.inputs}
+      data-outputs-side={sides.outputs}
       data-class={node.class_path}
       data-run-status={status}
       data-generation={generation === undefined || generation === null ? undefined : String(generation)}
@@ -170,14 +181,15 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
         </div>
       )}
       {inputs.map((socket, index) => (
-        <div className="row in" key={`in:${socket.name}`}>
+        <div className={inRow} key={`in:${socket.name}`}>
           <SocketHandle
             node={node}
             kind="in"
             name={socket.name}
             type={socket.type}
             doc={socket.doc}
-            edge={edge(index, inputs.length)}
+            side={sides.inputs}
+            edge={edge("inputs", index)}
           />
           <span className="label">
             {socket.name}
@@ -206,18 +218,18 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
           )}
         </div>
       ))}
-      {params.map((param) => {
+      {params.map((param, index) => {
         const set = setBy(scoped, node.name, param.name);
         const lock = paramLock(scoped, node.name, param.name);
         return (
           <div
-            className={`row param${set ? " scope-set" : ""}${set === "step" ? " step-set" : ""}`}
+            className={`row param${block && onEdge(sides.outputs) ? " on-edge" : ""}${set ? " scope-set" : ""}${set === "step" ? " step-set" : ""}`}
             key={`param:${param.name}`}
             data-scope-set={set ? param.name : undefined}
             data-set-by={set || undefined}
             title={lock || undefined}
           >
-            {!block && <SocketHandle node={node} kind="in" name={param.name} type={param.type} doc={param.doc} small />}
+            {!block && <SocketHandle node={node} kind="in" name={param.name} type={param.type} doc={param.doc} side={paramSide} small />}
             <label title={lock || param.doc}>{param.name}</label>
             <fieldset className="scope-lock" disabled={lock !== ""}>
               <ParamWidget
@@ -245,12 +257,12 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
                 </button>
               )}
             </fieldset>
-            {block && <BlockOutput node={node} name={param.name} />}
+            {block && <BlockOutput node={node} name={param.name} side={sides.outputs} edge={edge("outputs", index)} />}
           </div>
         );
       })}
       {!block && outputs.map((socket, index) => (
-        <div className="row out" key={`out:${socket.name}`}>
+        <div className={outRow} key={`out:${socket.name}`}>
           <span className="label">
             <i>{socket.type}</i>
             {socket.name}
@@ -261,7 +273,8 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
             name={socket.name}
             type={socket.type}
             doc={socket.doc}
-            edge={edge(index, outputs.length)}
+            side={sides.outputs}
+            edge={edge("outputs", index)}
           />
         </div>
       ))}
@@ -274,11 +287,11 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
   );
 }
 
-/** A values card's key, as the output its readers are wired from — on the right of the key's own row. */
-function BlockOutput({ node, name }: { node: ModelNode; name: string }) {
+/** A values card's key, as the output its readers are wired from — on the key's own row, or on a top or bottom edge. */
+function BlockOutput({ node, name, side, edge }: { node: ModelNode; name: string; side: Side; edge?: { index: number; count: number } }) {
   const socket = node.outputs.find((output) => output.name === name);
   if (socket === undefined) return null;
-  return <SocketHandle node={node} kind="out" name={socket.name} type={socket.type} doc={socket.doc} small />;
+  return <SocketHandle node={node} kind="out" name={socket.name} type={socket.type} doc={socket.doc} side={side} edge={edge} small />;
 }
 
 /**
@@ -386,6 +399,8 @@ function NodeName({ node, label = "" }: { node: ModelNode; label?: string }) {
   );
 }
 
+const POSITION: Record<Side, Position> = { left: Position.Left, right: Position.Right, top: Position.Top, bottom: Position.Bottom };
+
 interface SocketHandleProps {
   node: ModelNode;
   kind: HandleKind;
@@ -395,21 +410,23 @@ interface SocketHandleProps {
   small?: boolean;
   /** A sequence member's `after` / `then`: on the title bar's edge, always left and right. */
   run?: boolean;
-  /** On a card drawn top to bottom: the socket's place among its side's, spread across the top or bottom edge. */
+  /** The card's side the socket sits on; left for an input and right for an output when not given. */
+  side?: Side;
+  /** On the top or bottom edge: the socket's place among that edge's, spread across it. */
   edge?: { index: number; count: number };
 }
 
 /**
- * A typed handle: `in:<name>` on the left, `out:<name>` on the right — on the top and bottom edges when `edge` is given —
- * coloured by type, described by `data-*`.
+ * A typed handle: `in:<name>` on the left, `out:<name>` on the right unless `side` says another — spread along that
+ * edge when `edge` is given — coloured by type, described by `data-*`.
  */
-function SocketHandle({ node, kind, name, type, doc, small, run, edge }: SocketHandleProps) {
-  const side = edge === undefined ? (kind === "in" ? Position.Left : Position.Right) : kind === "in" ? Position.Top : Position.Bottom;
+function SocketHandle({ node, kind, name, type, doc, small, run, side, edge }: SocketHandleProps) {
+  const position = POSITION[side ?? (kind === "in" ? "left" : "right")];
   const across = edge === undefined ? {} : { left: `${((edge.index + 1) / (edge.count + 1)) * 100}%` };
   return (
     <Handle
       type={kind === "in" ? "target" : "source"}
-      position={side}
+      position={position}
       id={handleId(kind, name)}
       className={small ? "socket socket-param" : run ? "socket socket-run" : "socket"}
       data-node={node.name}

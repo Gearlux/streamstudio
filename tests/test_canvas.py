@@ -38,6 +38,7 @@ streamstudio/frontend && npm install && npm run build``.
 """
 
 import json
+import math
 import re
 import shutil
 import threading
@@ -6688,4 +6689,98 @@ class TestOpenInVsCode:
         page.locator('[data-toast="info"]', has_text="in VS Code").wait_for()
         assert len(launched) == 1 and "gain: 4.0" in (graph_dir / "wires.yaml").read_text()
         page.wait_for_selector('.app[data-dirty="false"]')
+        assert opened.errors == []
+
+
+class TestConnectorSides:
+    """User request 2026-12-03: "it must be possible to put the connectors to the top/bottom/left/right of an
+    individual node" — Inputs on ▸ / Outputs on ▸ in a node's menu, kept in the sidecar (`sides:`)."""
+
+    @staticmethod
+    def choose(page: Any, node: str, which: str, side: str) -> None:
+        page.locator(f"{node_root(node)} .title").click(button="right")
+        page.locator(f'[data-submenu="{which}-side"]').hover()
+        page.locator(f'[data-command="{which}-side"][data-side="{side}"]').click()
+
+    @staticmethod
+    def sits_on(page: Any, node: str, socket: str, kind: str) -> str:
+        """The edge of the card the socket's centre lies on."""
+        card = page.locator(node_root(node)).bounding_box()
+        x, y = centre(handle(page, node, socket, kind).bounding_box())
+        away = {
+            "left": abs(x - card["x"]),
+            "right": abs(x - card["x"] - card["width"]),
+            "top": abs(y - card["y"]),
+            "bottom": abs(y - card["y"] - card["height"]),
+        }
+        side = min(away, key=lambda name: away[name])
+        assert away[side] < 4, (node, socket, away)
+        return side
+
+    @staticmethod
+    def wire_end(page: Any, node: str, socket: str, kind: str) -> float:
+        """How far, in screen pixels, the nearest drawn wire's end is from the socket's centre."""
+        at = centre(handle(page, node, socket, kind).bounding_box())
+        ends = page.locator(".react-flow__edge-path").evaluate_all(
+            """paths => paths.flatMap(path => [0, path.getTotalLength()].map(length => {
+                const point = path.getPointAtLength(length).matrixTransform(path.getScreenCTM());
+                return [point.x, point.y];
+            }))"""
+        )
+        return min(math.hypot(x - at[0], y - at[1]) for x, y in ends)
+
+    def test_one_nodes_connectors_move_to_each_side_with_their_wires_and_are_saved(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        opened = open_graph("wires")
+        page = opened.page
+        node = api_get(server, "api/graphs/wires")["model"]["wires"][0]
+        source, out, target = node["source"], node["source_socket"], node["target"]
+        assert self.sits_on(page, source, out, "out") == "right"
+        edges = edge_count(page)
+        saves = 0
+        for side in ("top", "bottom", "left", "right"):
+            self.choose(page, source, "outputs", side)
+            saves += 1
+            page.wait_for_selector(f'.app[data-saves="{saves}"]')
+            page.wait_for_selector(f'{node_root(source)}[data-outputs-side="{side}"]')
+            assert self.sits_on(page, source, out, "out") == side
+            page.wait_for_function("() => new Promise(done => requestAnimationFrame(() => done(true)))")
+            assert self.wire_end(page, source, out, "out") < 12, side
+            assert edge_count(page) == edges
+        # only that node moved its connectors
+        assert page.locator(node_root(target)).get_attribute("data-outputs-side") == "right"
+        self.choose(page, source, "outputs", "bottom")
+        page.wait_for_selector(f'.app[data-saves="{saves + 1}"]')
+        assert api_get(server, "api/graphs/wires")["sides"] == {source: {"outputs": "bottom"}}
+        assert not (graph_dir / "wires.layout.yaml").exists()  # held by the editor until Save
+        save_file(page, saves + 2)
+        assert layout.read_sides(graph_dir / "wires.layout.yaml") == {source: {"outputs": "bottom"}}
+        assert (graph_dir / "wires.yaml").read_text() == WIRES_TEXT
+        page.reload()
+        wait_ready(page, "wires")
+        assert self.sits_on(page, source, out, "out") == "bottom"
+        assert opened.errors == []
+
+    def test_a_selection_moves_together_and_one_undo_takes_it_back(
+        self, open_graph: Callable[[str], Opened], server: str
+    ) -> None:
+        opened = open_graph("wires")
+        page = opened.page
+        box_select(page, "decode", "gain")
+        page.locator(".react-flow__nodesselection-rect").click(button="right")
+        page.locator('[data-submenu="inputs-side"]').hover()
+        page.locator('[data-command="inputs-side"][data-side="top"]').click()
+        page.wait_for_selector('.app[data-saves="1"]')
+        chosen = {"decode": {"inputs": "top"}, "gain": {"inputs": "top"}}
+        assert api_get(server, "api/graphs/wires")["sides"] == chosen
+        page.keyboard.press("ControlOrMeta+z")
+        page.wait_for_selector(f'{node_root("gain")}[data-inputs-side="left"]')
+        assert api_get(server, "api/graphs/wires")["sides"] == {}
+        page.keyboard.press("ControlOrMeta+Shift+z")
+        page.wait_for_selector(f'{node_root("gain")}[data-inputs-side="top"]')
+        assert api_get(server, "api/graphs/wires")["sides"] == chosen
+        page.locator(".react-flow__pane").click(position={"x": 5, "y": 400})  # drop the selection
+        self.choose(page, "gain", "inputs", "auto")
+        page.wait_for_selector(f'{node_root("gain")}[data-inputs-side="left"]')
         assert opened.errors == []

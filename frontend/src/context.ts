@@ -12,6 +12,7 @@
  * server's located message, so a caller only reverts what it drew.
  */
 import { createContext, useContext } from "react";
+import type { SidesMap } from "./sides";
 import type { Run } from "./api";
 import type { Group, Rect } from "./groups";
 import type { HostInfo } from "./host";
@@ -98,3 +99,6 @@ export const useEditor = (): EditorApi => useContext(EditorContext);
  * draws its inputs on its top edge and its outputs on its bottom edge instead of on its sides.
  */
 export const DownContext = createContext(false);
+
+/** The sides someone chose for a node's connectors (`sides.ts`), by node name; the canvas provides the graph's. */
+export const SidesContext = createContext<SidesMap>({});

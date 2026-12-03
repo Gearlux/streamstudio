@@ -10,6 +10,7 @@
  */
 import { MarkerType, type Edge, type Node } from "@xyflow/react";
 import type { Group } from "./groups";
+import type { SidesMap } from "./sides";
 
 /**
  * `subgraph` is a `recordstream.flow.subgraph.Subgraph` step drawn as ONE node (its inside is `Model.inside[name]`);
@@ -157,6 +158,8 @@ export interface Graph extends GraphSummary {
   positions: Positions;
   /** The sidecar's `groups:` block — boxes drawn around nodes, never part of the document (`groups.ts`). */
   groups: Group[];
+  /** The sidecar's `sides:` block — the side of its card each node's connectors were put on (`sides.ts`). */
+  sides?: SidesMap;
   history_depth: number;
   /** Present (`true`) only while unsaved work is held AND a file of the graph says something else on disk now. */
   disk_changed?: boolean;

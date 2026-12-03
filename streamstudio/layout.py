@@ -12,7 +12,9 @@ sidecar deleted. The known cost, measured on the prototypes, is that RENAMING a 
 entry — the editor's rename re-keys the sidecar in the same operation, and :func:`stale_positions`
 reports what is left so the caller can say so.
 
-The sidecar holds two blocks. ``positions:`` is the mapping above. ``groups:`` is the list of boxes
+The sidecar holds three blocks. ``positions:`` is the mapping above. ``sides:`` says on which side of a node's
+card its connectors sit (``{node name: {inputs: top, outputs: bottom}}``, :data:`SIDES`) for the nodes a person
+chose them for; every other card places them by the drawing. ``groups:`` is the list of boxes
 the canvas draws around nodes — a title, a colour and member names (:class:`Group`). A group lives
 HERE and nowhere else because the document has no spelling for one: a group is how a person arranged
 the drawing, not something the pipeline does, so writing it into the YAML would make a cosmetic
@@ -92,12 +94,25 @@ Position = Tuple[float, float]
 #: who finds this file beside a graph must be able to tell what it is without opening the code.
 SIDECAR_HEADER = (
     "# streamstudio layout sidecar — where the canvas draws each node ({node name: [x, y]} in canvas pixels) and the "
-    "boxes it draws around them; written by streamstudio.layout.write_sidecar. Delete a position line to lay that "
-    "node out again, the file to lay out everything."
+    "boxes it draws around them, and the sides chosen for a node's connectors; written by "
+    "streamstudio.layout.write_sidecar. Delete a position line to lay that node out again, the file to lay out "
+    "everything."
 )
 
 #: The blocks a sidecar may hold, in the order they are written.
-BLOCKS: Tuple[str, ...] = ("positions", "groups")
+BLOCKS: Tuple[str, ...] = ("positions", "groups", "sides")
+
+#: The sides of a card its connectors can be put on.
+SIDES: Tuple[str, ...] = ("left", "right", "top", "bottom")
+#: What a ``sides:`` entry may name: the card's input connectors and its output connectors.
+CONNECTORS: Tuple[str, ...] = ("inputs", "outputs")
+
+
+class Sides(TypedDict):
+    """Where one node's connectors sit; a key left out is placed by the drawing."""
+
+    inputs: NotRequired[str]
+    outputs: NotRequired[str]
 
 
 class Group(TypedDict):
@@ -338,8 +353,37 @@ def read_groups(path: Path) -> List[Group]:
     return [cast(Group, dict(group)) for group in loaded["groups"]]
 
 
-def write_sidecar(path: Path, positions: Mapping[str, Position], groups: Optional[Sequence[Group]] = None) -> None:
-    """Write the sidecar: the provenance line, a ``positions:`` block, then a ``groups:`` block.
+def read_sides(path: Path) -> Dict[str, Sides]:
+    """The ``sides:`` block of a sidecar, in file order — ``{}`` when there is no file, block or entry. An entry that
+    is not a mapping of ``inputs`` / ``outputs`` to one of :data:`SIDES` is refused by line."""
+    block = _block(path, _root(path), "sides")
+    if block is None:
+        return {}
+    if not isinstance(block, yaml.MappingNode):
+        raise _located(path, block.start_mark, "the 'sides:' block is not a mapping of node name to its sides")
+    found: Dict[str, Sides] = {}
+    for key_node, value_node in block.value:
+        name = str(key_node.value)
+        if not isinstance(value_node, yaml.MappingNode):
+            raise _located(path, value_node.start_mark, f"the sides of {name!r} are not a mapping (inputs, outputs)")
+        entry: Dict[str, str] = {}
+        for which, side in value_node.value:
+            if str(which.value) not in CONNECTORS:
+                raise _located(path, which.start_mark, f"{name!r} has no connectors {which.value!r} (inputs, outputs)")
+            if not isinstance(side, yaml.ScalarNode) or side.value not in SIDES:
+                raise _located(path, side.start_mark, f"a side of {name!r} is not one of {', '.join(SIDES)}")
+            entry[str(which.value)] = str(side.value)
+        found[name] = cast(Sides, entry)
+    return found
+
+
+def write_sidecar(
+    path: Path,
+    positions: Mapping[str, Position],
+    groups: Optional[Sequence[Group]] = None,
+    sides: Optional[Mapping[str, Sides]] = None,
+) -> None:
+    """Write the sidecar: the provenance line, a ``positions:`` block, a ``groups:`` block, then a ``sides:`` block.
 
     A block with nothing in it is left out, so a graph nobody grouped keeps a file of positions alone.
     Coordinates are written as floats so that reading and writing again reproduces the bytes — a ``40``
@@ -352,6 +396,8 @@ def write_sidecar(path: Path, positions: Mapping[str, Position], groups: Optiona
         blocks["positions"] = {name: [float(x), float(y)] for name, (x, y) in positions.items()}
     if groups:
         blocks["groups"] = [dict(group) for group in groups]
+    if sides:
+        blocks["sides"] = {name: dict(entry) for name, entry in sides.items()}
     body = yaml.safe_dump(blocks, sort_keys=False, default_flow_style=None) if blocks else ""
     path.write_text(f"{SIDECAR_HEADER}\n{body}")
 
