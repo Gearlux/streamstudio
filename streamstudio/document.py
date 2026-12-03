@@ -434,7 +434,8 @@ class Model:
         inside: Per ``subgraph`` node of THIS level, the model of its inside (recursive); every node there
             carries its qualified name (``prep/grey``). A problem found inside is listed there AND here, so
             the top model's problems are every problem of the document.
-        sequences: The :class:`RunnableList` of THIS level, an inner one before the one that holds it (each is listed once its members are built).
+        sequences: The :class:`RunnableList` of THIS level, an inner one before the one that holds it (each is listed
+            once its members are built).
     """
 
     nodes: List[Node] = field(default_factory=list)
@@ -1507,9 +1508,10 @@ class _Builder:
         }
 
     def chain_values(self, doc: Dict[Any, Any]) -> None:
-        """A top-level key that is a ``!ref:`` to another plain value IS that value (``label_names: !ref:standards_names``,
-        which a scope's block then sets to its own): ``!ref:label_names`` reads it as the key it names, however many
-        references stand between. A reference to a card, or round in a circle, is never one."""
+        """A top-level key that is a ``!ref:`` to another plain value IS that value
+        (``label_names: !ref:standards_names``, which a scope's block then sets to its own): ``!ref:label_names`` reads
+        it as the key it names, however many references stand between. A reference to a card, or round in a circle, is
+        never one."""
         for _ in range(len(doc)):
             added = False
             for key, value in doc.items():
@@ -5397,8 +5399,8 @@ class Document:
             return moved
         if sequence.flow_style:
             raise ValueError(
-                f"{_at(self.path.resolve(), sequence)}: {owner_path} is written on one line ([…]) — spell it as a block "
-                "list (one '- ' item per line) to move its members"
+                f"{_at(self.path.resolve(), sequence)}: {owner_path} is written on one line ([…]) — spell it as a "
+                "block list (one '- ' item per line) to move its members"
             )
         body = text.text if text.text.endswith("\n") else text.text + "\n"
         lines = body.splitlines(keepends=True)

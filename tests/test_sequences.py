@@ -137,7 +137,10 @@ class TestMoveAMember:
         assert document.move_member("runnable.steps[0]", 2) == "runnable.steps[2]"
         assert _titles(document) == ["path is set", "shell is set", "home is set"]
         # the comment above the second member stays above it; nothing but the moved lines changes
-        assert "    # the second one\n    - !class:recordstream.workflow.Require\n      title: path is set" in document.text
+        assert (
+            "    # the second one\n    - !class:recordstream.workflow.Require\n      title: path is set"
+            in document.text
+        )
         assert sorted(document.text.splitlines()) == sorted(WORKFLOW_TEXT.splitlines())
 
     def test_moving_up_takes_the_comment_written_above_it(self, tmp_path: Path) -> None:
