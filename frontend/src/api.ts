@@ -279,6 +279,14 @@ export const removeStep = (name: string, node: string): Promise<Graph> =>
   call("DELETE", `${graphPath(name)}/steps/${nodePath(node)}`);
 
 /**
+ * `POST api/graphs/<name>/steps/move` `{node, index}` — move the list member `node` (`runnable.steps[3]`) to place
+ * `index` of its list, its lines and the comments above it with it: ONE edit. The answer is the graph plus `moved`, the
+ * member's new name (`runnable.steps[1]`) — the members between take each other's names.
+ */
+export const moveMember = (name: string, node: string, index: number): Promise<Graph & { moved?: string }> =>
+  call("POST", `${graphPath(name)}/steps/move`, { node, index });
+
+/**
  * `POST api/graphs/<name>/steps/remove` `{nodes}` — remove several steps as ONE edit (one undo entry): what Cut and
  * Delete send for the whole selection, so one Ctrl/Cmd+Z brings every removed step back. Op list MEMBERS are removed
  * the same way (`{nodes: ["stream.ops[1]", "stream.ops[3]"]}`); the later members are renumbered by the server, their

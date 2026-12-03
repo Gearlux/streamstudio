@@ -1,0 +1,233 @@
+"""A sequence — a runnable's list of runnables run in list order, a ``Sequence``'s ``steps`` — is drawn as a box of
+its members chained by ``then`` wires, and edited like an op list (the user's request 2026-12-03: "a sequence like this
+… a group … the runnables connected to each other, a bit like the ops connect").
+
+Measured before this change, on a workflow config of one taidal project (a ``Sequence`` of two ``Require`` and
+four ``RunConfig``): the ``Sequence`` card had six inputs ``steps[0]`` … ``steps[5]``, each step a card wired into one
+by a ``list`` wire, placed by the sidecar wherever it fell; the run order showed only in the input names, and
+``add_step`` of a runnable after ``runnable.steps[2]`` wrote a new top-level card instead of a step.
+
+Now:
+
+* the model lists each sequence (``Model.sequences``: holder, slot, members) and joins consecutive members by a
+  ``then`` wire (``after`` input / ``then`` output, type ``Run``) — a list holding anything but runnables written in
+  place is drawn as before;
+* a runnable added after a member (or at the end of the list) is a new member, written in the list's own style; an op
+  added there is refused naming both; a member is removed like an op list's;
+* ``move_member`` moves a member's lines — the comments above it with them — to another place of its list, ONE edit,
+  every other line byte for byte; ``POST …/steps/move`` answers the graph and the member's new name;
+* a ``then`` wire is the order: removing one, or drawing one, is refused saying how the order changes.
+"""
+
+import difflib
+from pathlib import Path
+from typing import Any, Dict, List
+
+import pytest
+
+from streamstudio.app import create_app
+from streamstudio.document import RUN, WIRE_IS_THE_ORDER, Document, RunnableList
+
+SEQUENCE = "recordstream.workflow.Sequence"
+REQUIRE = "recordstream.workflow.Require"
+ENV_SET = "recordstream.workflow.EnvSet"
+PROBE = "recordstream.ops.debug.PrintRecordOp"
+
+WORKFLOW_TEXT = f"""\
+# a workflow: three runnables in a row
+runnable: !class:{SEQUENCE}
+  steps:
+    - !class:{REQUIRE}
+      title: home is set
+      condition: !class:{ENV_SET}
+        name: HOME
+    # the second one
+    - !class:{REQUIRE}
+      title: path is set
+      condition: !class:{ENV_SET} {{name: PATH}}
+    - !class:{REQUIRE}
+      title: shell is set   # last
+      condition: !class:{ENV_SET} {{name: SHELL}}
+"""
+
+NESTED_TEXT = f"""\
+runnable: !class:{SEQUENCE}
+  steps:
+    - !class:{REQUIRE}
+      condition: !class:{ENV_SET} {{name: HOME}}
+    - !class:{SEQUENCE}
+      name: inner
+      steps:
+        - !class:{REQUIRE}
+          condition: !class:{ENV_SET} {{name: PATH}}
+        - !class:{REQUIRE}
+          condition: !class:{ENV_SET} {{name: SHELL}}
+"""
+
+REFERENCE_TEXT = f"""\
+first: !class:{REQUIRE}
+  condition: !class:{ENV_SET} {{name: HOME}}
+runnable: !class:{SEQUENCE}
+  steps:
+    - !ref:first
+    - !class:{REQUIRE}
+      condition: !class:{ENV_SET} {{name: PATH}}
+"""
+
+MEMBERS = ["runnable.steps[0]", "runnable.steps[1]", "runnable.steps[2]"]
+
+
+def _doc(tmp_path: Path, text: str, name: str = "flow") -> Document:
+    path = tmp_path / f"{name}.yaml"
+    path.write_text(text)
+    return Document.open(path)
+
+
+def _changed_lines(before: str, after: str) -> List[str]:
+    return [
+        line
+        for line in difflib.ndiff(before.splitlines(), after.splitlines())
+        if line.startswith(("+ ", "- ")) and not line.startswith(("+++", "---"))
+    ]
+
+
+def _titles(document: Document) -> List[Any]:
+    """The members' titles in list order — what each place of the list holds."""
+    sequence = document.model.sequence("runnable.steps")
+    assert sequence is not None
+    return [document.model.node(name).params["title"].value for name in sequence.members]
+
+
+class TestTheDrawing:
+    def test_a_sequence_is_listed_and_its_members_are_chained_by_then_wires(self, tmp_path: Path) -> None:
+        model = _doc(tmp_path, WORKFLOW_TEXT).model
+        assert model.sequences == [RunnableList("runnable", "steps", tuple(MEMBERS))]
+        then = [(w.source, w.source_socket, w.target, w.target_socket, w.type) for w in model.wires if w.kind == "then"]
+        assert then == [
+            ("runnable.steps[0]", "then", "runnable.steps[1]", "after", RUN),
+            ("runnable.steps[1]", "then", "runnable.steps[2]", "after", RUN),
+        ]
+        first = model.node("runnable.steps[0]")
+        assert first.input("after") is not None and first.output("then") is not None
+
+    def test_a_sequence_inside_a_member_is_one_of_its_own(self, tmp_path: Path) -> None:
+        model = _doc(tmp_path, NESTED_TEXT).model
+        assert {each.name for each in model.sequences} == {"runnable.steps", "runnable.steps[1].steps"}
+        inner = model.sequence("runnable.steps[1].steps")
+        assert inner is not None and inner.members == ("runnable.steps[1].steps[0]", "runnable.steps[1].steps[1]")
+
+    def test_a_list_holding_a_reference_is_drawn_as_it_was(self, tmp_path: Path) -> None:
+        model = _doc(tmp_path, REFERENCE_TEXT).model
+        assert model.sequences == []
+        assert not [wire for wire in model.wires if wire.kind == "then"]
+
+    def test_the_graph_answer_carries_the_sequences(self, client: Any) -> None:
+        answer = client.get("/api/graphs/flow").get_json()
+        assert answer["model"]["sequences"] == [{"holder": "runnable", "slot": "steps", "members": MEMBERS}]
+
+
+class TestMoveAMember:
+    def test_moving_down_puts_its_lines_after_the_member_at_that_place(self, tmp_path: Path) -> None:
+        document = _doc(tmp_path, WORKFLOW_TEXT)
+        assert document.move_member("runnable.steps[0]", 2) == "runnable.steps[2]"
+        assert _titles(document) == ["path is set", "shell is set", "home is set"]
+        # the comment above the second member stays above it; nothing but the moved lines changes
+        assert "    # the second one\n    - !class:recordstream.workflow.Require\n      title: path is set" in document.text
+        assert sorted(document.text.splitlines()) == sorted(WORKFLOW_TEXT.splitlines())
+
+    def test_moving_up_takes_the_comment_written_above_it(self, tmp_path: Path) -> None:
+        document = _doc(tmp_path, WORKFLOW_TEXT)
+        assert document.move_member("runnable.steps[1]", 0) == "runnable.steps[0]"
+        assert _titles(document) == ["path is set", "home is set", "shell is set"]
+        assert document.text.index("# the second one") < document.text.index("title: home is set")
+        assert sorted(document.text.splitlines()) == sorted(WORKFLOW_TEXT.splitlines())
+
+    def test_a_move_is_one_undo(self, tmp_path: Path) -> None:
+        document = _doc(tmp_path, WORKFLOW_TEXT)
+        document.move_member("runnable.steps[2]", 0)
+        assert document.undo() is True
+        assert document.text == WORKFLOW_TEXT
+
+    def test_a_move_inside_a_nested_sequence_stays_in_it(self, tmp_path: Path) -> None:
+        document = _doc(tmp_path, NESTED_TEXT)
+        document.move_member("runnable.steps[1].steps[1]", 0)
+        inner = document.model.sequence("runnable.steps[1].steps")
+        assert inner is not None
+        names = [document.model.node(f"{member}.condition").params["name"].value for member in inner.members]
+        assert names == ["SHELL", "PATH"]
+
+    def test_a_place_the_list_has_not_and_a_node_that_is_no_member_are_refused(self, tmp_path: Path) -> None:
+        document = _doc(tmp_path, WORKFLOW_TEXT)
+        with pytest.raises(ValueError, match=r"has 3 members — \[3\] is no place in it"):
+            document.move_member("runnable.steps[0]", 3)
+        with pytest.raises(ValueError, match="is not a member of a list"):
+            document.move_member("runnable", 0)
+        assert document.text == WORKFLOW_TEXT
+
+
+class TestAddAndRemoveAMember:
+    def test_a_runnable_added_after_a_member_is_the_next_member(self, tmp_path: Path) -> None:
+        document = _doc(tmp_path, WORKFLOW_TEXT)
+        added = document.add_step("", "runnable.steps[0]", REQUIRE, {"title": "new"})
+        assert added == "runnable.steps[1]"
+        assert _changed_lines(WORKFLOW_TEXT, document.text) == [f"+     - !class:{REQUIRE} {{title: new}}"]
+        assert _titles(document) == ["home is set", "new", "path is set", "shell is set"]
+
+    def test_a_runnable_added_to_the_list_goes_at_its_end(self, tmp_path: Path) -> None:
+        document = _doc(tmp_path, WORKFLOW_TEXT)
+        assert document.add_step("", None, REQUIRE, {"title": "end"}, into="runnable.steps") == "runnable.steps[3]"
+        assert _titles(document)[-1] == "end"
+
+    def test_an_op_after_a_member_is_refused_naming_both(self, tmp_path: Path) -> None:
+        document = _doc(tmp_path, WORKFLOW_TEXT)
+        with pytest.raises(ValueError, match="runnable.steps is a sequence of runnables — PrintRecordOp is an op"):
+            document.add_step("", "runnable.steps[0]", PROBE, {})
+        assert document.text == WORKFLOW_TEXT
+
+    def test_a_member_is_removed_with_the_comment_above_it(self, tmp_path: Path) -> None:
+        document = _doc(tmp_path, WORKFLOW_TEXT)
+        document.remove_step("runnable.steps[1]")
+        assert _titles(document) == ["home is set", "shell is set"]
+        assert "# the second one" not in document.text
+
+
+class TestTheOrderIsNoWire:
+    def test_removing_a_then_wire_is_refused_saying_how_the_order_changes(self, tmp_path: Path) -> None:
+        document = _doc(tmp_path, WORKFLOW_TEXT)
+        with pytest.raises(ValueError, match="drag a runnable to another place in its box"):
+            document.remove_wires([("runnable.steps[0]", "then", "runnable.steps[1]", "after")])
+        assert WIRE_IS_THE_ORDER.startswith("This wire is the order of the sequence")
+
+    def test_drawing_a_then_wire_is_refused_the_same_way(self, tmp_path: Path) -> None:
+        document = _doc(tmp_path, WORKFLOW_TEXT)
+        with pytest.raises(ValueError, match="This wire is the order of the sequence"):
+            document.add_wire("runnable.steps[0]", "then", "runnable.steps[2]", "after")
+        assert document.text == WORKFLOW_TEXT
+
+
+@pytest.fixture
+def client(tmp_path: Path) -> Any:  # flask.testing.FlaskClient
+    folder = tmp_path / "graphs"
+    folder.mkdir()
+    (folder / "flow.yaml").write_text(WORKFLOW_TEXT)
+    return create_app(folder, templates_dir=tmp_path / "templates").test_client()
+
+
+def _post(client: Any, url: str, body: Dict[str, Any], status: int = 200) -> Dict[str, Any]:
+    response = client.post(url, json=body)
+    assert response.status_code == status, response.get_json()
+    answer: Dict[str, Any] = response.get_json()
+    return answer
+
+
+class TestTheMoveRoute:
+    def test_move_answers_the_graph_and_the_members_new_name(self, client: Any, tmp_path: Path) -> None:
+        answer = _post(client, "/api/graphs/flow/steps/move", {"node": "runnable.steps[2]", "index": 0})
+        assert answer["moved"] == "runnable.steps[0]"
+        assert answer["dirty"] is True
+        assert answer["text"].index("shell is set") < answer["text"].index("home is set")
+        assert (tmp_path / "graphs" / "flow.yaml").read_text() == WORKFLOW_TEXT  # held until Save
+
+    def test_an_index_that_is_no_whole_number_is_a_400(self, client: Any) -> None:
+        answer = _post(client, "/api/graphs/flow/steps/move", {"node": "runnable.steps[2]", "index": "0"}, status=400)
+        assert "index must be a whole number" in answer["error"]

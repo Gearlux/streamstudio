@@ -143,13 +143,18 @@ export function withGroups(
 export function absolutePositions(nodes: CanvasNode[], overrides: Record<string, XY> = {}): Record<string, XY> {
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const at = (node: CanvasNode): XY => overrides[node.id] ?? node.position;
-  const placed: Record<string, XY> = {};
-  for (const node of nodes) {
-    if (node.type === "group") continue;
+  // a parent may sit in a parent of its own (a sequence's box inside another's, `sequences.ts`)
+  const absolute = (node: CanvasNode, depth = 0): XY => {
     const own = at(node);
     const parent = node.parentId ? byId.get(node.parentId) : undefined;
-    const origin = parent ? at(parent) : { x: 0, y: 0 };
-    placed[node.id] = { x: origin.x + own.x, y: origin.y + own.y };
+    if (!parent || depth > 32) return own;
+    const origin = absolute(parent, depth + 1);
+    return { x: origin.x + own.x, y: origin.y + own.y };
+  };
+  const placed: Record<string, XY> = {};
+  for (const node of nodes) {
+    if (node.type !== "generic") continue; // a box (a group's, a sequence's) is no document node
+    placed[node.id] = absolute(node);
   }
   return placed;
 }

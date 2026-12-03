@@ -488,14 +488,18 @@ def _plain(value: Any) -> Any:  # any Python value the model holds → what JSON
 
 
 def _model_dict(model: Model) -> Dict[str, Any]:
-    """The model as plain dicts — nodes (with their params and sockets), wires, problems, outputs, and
-    ``inside``: per subgraph node of the level, the same shape for its inside (recursive)."""
+    """The model as plain dicts — nodes (with their params and sockets), wires, problems, outputs,
+    ``inside``: per subgraph node of the level, the same shape for its inside (recursive), and ``sequences``: the
+    level's runnable lists, ``{holder, slot, members}`` each (:class:`~streamstudio.document.RunnableList`)."""
     return {
         "nodes": [_plain(asdict(node)) for node in model.nodes],
         "wires": [asdict(wire) for wire in model.wires],
         "problems": [asdict(problem) for problem in model.problems],
         "outputs": list(model.outputs),
         "inside": {name: _model_dict(inner) for name, inner in model.inside.items()},
+        "sequences": [
+            {"holder": each.holder, "slot": each.slot, "members": list(each.members)} for each in model.sequences
+        ],
     }
 
 
@@ -1417,6 +1421,12 @@ class Studio:
     def remove_step(self, name: str, step: str) -> Dict[str, Any]:
         self.document(name).remove_step(step)
         return self.graph(name)
+
+    def move_member(self, name: str, node: str, index: int) -> Dict[str, Any]:
+        """Move the list member ``node`` to place ``index`` of its list (:meth:`Document.move_member`); one edit.
+        Answers the graph plus ``moved``: the member's new name (``runnable.steps[1]``)."""
+        moved = self.document(name).move_member(node, index)
+        return {**self.graph(name), "moved": moved}
 
     def remove_steps(self, name: str, steps: Sequence[str]) -> Dict[str, Any]:
         """Remove several steps as ONE edit — all or none, one undo entry (Cut, Delete of a selection)."""
@@ -2528,6 +2538,14 @@ def editor_blueprint(
     @blueprint.delete("/api/graphs/<name>/steps/<path:node>")
     def remove_step(name: str, node: str) -> Response:
         return jsonify(_studio().remove_step(name, node))
+
+    @blueprint.post("/api/graphs/<name>/steps/move")
+    def move_member(name: str) -> Response:
+        body = _body()
+        index = _field(body, "index")
+        if not isinstance(index, int) or isinstance(index, bool):
+            raise ValueError(f"index must be a whole number, got {index!r}")
+        return jsonify(_studio().move_member(name, str(_field(body, "node")), index))
 
     @blueprint.post("/api/graphs/<name>/steps/remove")
     def remove_steps(name: str) -> Response:

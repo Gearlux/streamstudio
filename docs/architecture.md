@@ -2165,3 +2165,35 @@ its field and draws no wire across the level.
 **What you may change.** The card's look. What must hold: the card is derived from the mapping, never written; a
 reader's parameter stays a field; the editor never replaces a reference by a literal. Pins:
 `tests/test_values_cards.py`, `tests/test_canvas.py::TestAValuesCard`, `frontend/src/__tests__/model.test.ts`.
+
+## A sequence is a box of runnables chained in list order, and a drag in it moves the member in the list (`RunnableList`, `Document.move_member`, `sequences.ts`, `POST /api/graphs/<name>/steps/move`, 2026-12-03)
+
+**Context.** A workflow is a `Sequence` whose `steps` are runnables run in list order. Measured 2026-12-03 on a
+workspace workflow (a `Sequence` of two `Require` and four `RunConfig`): the `Sequence` card had six inputs
+`steps[0]` … `steps[5]`, each step a card wired into one by a `list` wire and placed wherever the sidecar put it; the
+run order showed only in the input names, and adding a runnable with a step selected wrote a new top-level card
+instead of a step. The user asked for "a group … the runnables connected to each other, a bit like the ops connect".
+
+**Decision** (the user's approval 2026-12-03 of the drawn proposal). A list kwarg of a runnable whose every item is a
+runnable WRITTEN IN PLACE is a SEQUENCE (`RunnableList(holder, slot, members)`, `Model.sequences`, an inner one listed
+before the one holding it). Consecutive members are joined by a derived `then` wire (`then` output → `after` input,
+type `Run`); it is never saved, and removing or drawing one is refused (`WIRE_IS_THE_ORDER`) — the order is the list.
+A sequence is an op list for every edit: `_op_member`/`_op_list` accept it, so `add_step` after a member or into the
+list writes a member in the list's own style, a removal takes the comment above with it, and later members shift. An
+op added to a sequence (and a runnable to an op list) is refused naming both (`_refuse_misfit`). `move_member` cuts a
+member's lines (comments above included) and writes them before the member at the target place (moving up) or after
+it (moving down): ONE edit, no shift map — every member keeps a place, only names change. The page draws each outer
+sequence as a React Flow parent node (`sequence`), the holder's card first and each member's column left to right,
+cards written in a member below it, a member holding a sequence a box in its column (`sequences.ts`); children are
+placed RELATIVE to their box from measured sizes (`refitSequences`), so the sidecar keeps only the outer holder's
+place and the box's corner is `HOLDER_OFFSET` up-left of it. A member dropped in its box asks for the place counted
+by the other members whose centre is left of its own (`dropIndex`), then snaps back to the answer's drawing.
+
+**Rejected.** A subgraph (a sequence's members are not a flow's steps, and a box drawn round them changes no text);
+`then` wires as the editable order (a drawn wire would have to express insert-and-shift, and an undrawn one would
+leave a member nowhere); a sidecar place per member (the order would be two truths).
+
+**What you may change.** The box's look, gaps and title. What must hold: a sequence is derived from the text, never
+written; a `then` wire is never saved; a move is one edit that leaves every other line byte for byte; a list holding
+anything but runnables written in place is drawn as before. Pins: `tests/test_sequences.py`,
+`frontend/src/__tests__/sequences.test.ts`.

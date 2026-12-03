@@ -89,6 +89,7 @@ import {
   redo as postRedo,
   relayout,
   removeSteps,
+  moveMember,
   removeWires,
   renameNode,
   getMap,
@@ -203,6 +204,7 @@ import { SizeEdge } from "./panels/SizeEdge";
 import { JobBar, RunAll } from "./panels/RunAll";
 import { POLL_MS, firstRunning, latestFor } from "./runall";
 import { addedMember, beside, inputTarget, insertTarget, shiftsMembers, wireTarget, type InsertTarget } from "./oplists";
+import { HOLDER_OFFSET, outerHolders, sequenceNodeId } from "./sequences";
 import {
   answered as recoveryAnswered,
   discardQuestion,
@@ -1217,17 +1219,34 @@ function Editor() {
     if (fitRequests > 0) void flow.fitView({ padding: 0.1, maxZoom: 1, duration: 200 });
   }, [fitRequests, flow]);
 
-  /** dagre over the MEASURED cards along the wires, in `direction` — then saved like a drag, and shown whole. */
+  /**
+   * dagre over the MEASURED cards along the wires, in `direction` — then saved like a drag, and shown whole. A sequence's
+   * box is ONE block, at its holder's place: the canvas places what is in it (`sequences.ts`).
+   */
   const arrangeHere = useCallback((direction: Direction) => {
     const current = graphRef.current;
     if (current === null) return;
-    const drawn = flow.getNodes().filter((node) => node.type === "generic");
-    const boxes = drawn.map((node) => ({
-      id: node.id,
-      width: node.measured?.width ?? CARD.width,
-      height: node.measured?.height ?? CARD.height,
-    }));
-    const placed = arrange(boxes, viewNow().wires, direction);
+    const view = viewNow();
+    const outerOf = outerHolders(view);
+    const drawn = flow.getNodes().filter((node) => node.type === "generic" && (outerOf.get(node.id) ?? node.id) === node.id);
+    const boxes = drawn.map((node) => {
+      const box = outerOf.has(node.id) ? flow.getNode(sequenceNodeId(node.id)) : undefined;
+      const sized = box ?? node;
+      return {
+        id: node.id,
+        width: sized.measured?.width ?? sized.width ?? CARD.width,
+        height: sized.measured?.height ?? sized.height ?? CARD.height,
+      };
+    });
+    const wires = view.wires
+      .map((wire) => ({ ...wire, source: outerOf.get(wire.source) ?? wire.source, target: outerOf.get(wire.target) ?? wire.target }))
+      .filter((wire) => wire.source !== wire.target);
+    const corners = arrange(boxes, wires, direction);
+    const placed = Object.fromEntries(
+      Object.entries(corners).map(([name, at]) =>
+        outerOf.has(name) ? [name, { x: at.x + HOLDER_OFFSET.x, y: at.y + HOLDER_OFFSET.y }] : [name, at],
+      ),
+    );
     void writeLayout(Object.fromEntries(Object.entries(placed).map(([name, { x, y }]) => [name, [x, y]])), undefined, true).then(
       (written) => {
         if (written) showWhole();
@@ -1362,6 +1381,25 @@ function Editor() {
       }
     },
     [accept, push, selectOnly, viewNow],
+  );
+
+  /**
+   * A sequence's member dropped at another place in its box: moved there in the list (`POST …/steps/move`), ONE edit. A
+   * member is named by its POSITION, so the members between take each other's names — nothing stays selected.
+   */
+  const moveNode = useCallback(
+    async (node: string, index: number) => {
+      const current = graphRef.current;
+      if (current === null) return;
+      selectOnly([]);
+      setInspected(undefined);
+      try {
+        accept(await moveMember(current.name, node, index), { kind: "document" });
+      } catch (exc) {
+        push("error", errorMessage(exc));
+      }
+    },
+    [accept, push, selectOnly],
   );
 
   const cut = useCallback(async () => {
@@ -2510,6 +2548,7 @@ function Editor() {
               onNodeClick={onNodeClick}
               onContextMenu={onContextMenu}
               onDropClass={(classPath, at) => void addClass(specs?.find((spec) => spec.class_path === classPath) ?? { class_path: classPath }, at)}
+              onMoveMember={(node, index) => void moveNode(node, index)}
               onOpenSubgraph={openSubgraph}
               onLevel={goTo}
             />

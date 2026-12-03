@@ -469,6 +469,50 @@ number changes (`stream.ops[3]` → `stream.ops[2]`), and an undo moves the numb
   that says which, answers `this graph holds 2 op lists (stream.ops, other.ops) — select a member of one, or the node
   holding it, to add to it`.
 
+## Sequences — a box of runnables run in order
+
+A workflow runs its runnables one after the other: a `Sequence`'s `steps` (any runnable's list slot whose every item
+is a runnable written in place). The canvas draws such a list as ONE box, as a Stream's ops are one chain:
+
+```yaml
+# a workflow: three runnables in a row
+runnable: !class:recordstream.workflow.Sequence
+  steps:
+    - !class:recordstream.workflow.Require
+      title: home is set
+      condition: !class:recordstream.workflow.EnvSet {name: HOME}
+    # the second one
+    - !class:recordstream.workflow.Require
+      title: path is set
+      condition: !class:recordstream.workflow.EnvSet {name: PATH}
+    - !class:recordstream.workflow.Require
+      title: shell is set
+      condition: !class:recordstream.workflow.EnvSet {name: SHELL}
+```
+
+is drawn as a box titled `runnable · Sequence · 3 steps` (the holder's `title:`, else its `name:`, else its key):
+the `Sequence` card first, then each step left to right in list order — badged `step 1`, `step 2`, … and titled by
+its `title:` or `name:` — joined by `then` arrows; a card written inside a step (its `condition`) sits under it. A step
+that is itself a `Sequence` is a box inside the box, with its own chain. The box is placed where its holder's card is
+(drag it by its title bar); everything inside it is placed by the canvas, never by the sidecar — the order IS the
+picture.
+
+| you do | what changes in the text (in the editor, until Save) |
+| --- | --- |
+| drag `step 3` (shell) left of `step 1` and let go | its three lines move above `home is set` — ONE edit, every other line byte for byte; the box redraws in the new order, one Ctrl+Z puts it back |
+| select `step 1`, click `Require` in the Nodes sidebar (or the palette, Add Node ▸) | one line after the first step's block: `- !class:recordstream.workflow.Require {}` — the new `step 2`; the others renumber |
+| select the `Sequence` card (or nothing, when it is the level's only list), then click `Require` | one line at the end of `steps:` — with a nested sequence on the level, nothing selected is refused asking which list |
+| select a step, press `Delete` | its lines go, the comment above it with them; the gap closes |
+
+- **A comment on its own line above a step moves with it**, as an op-list member's does.
+- **The order is not a wire.** Deleting a `then` arrow, or drawing one, is refused: `This wire is the order of the
+  sequence — drag a runnable to another place in its box to change it.`
+- **Only runnables go in.** An op picked with a step selected is refused naming both (`runnable.steps is a sequence of
+  runnables — PrintRecordOp is an op; pick a runnable, or select a node outside the sequence`).
+- **What is not a box:** a list holding a `!ref:` to a runnable defined elsewhere, or anything but runnables, is drawn
+  as before (one card per item, wired into the holder's `steps[i]`); so is a `Sequence` with no steps yet. Dragging
+  several cards at once moves them, but reorders nothing.
+
 ## A class that is not an op — a card of its own
 
 An op goes after a step or into an op list. Any other class — a value like `ClassNamesScan`, a source, an engine, a

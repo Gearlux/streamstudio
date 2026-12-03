@@ -173,13 +173,17 @@ NodeKind = Literal[
 #: (:meth:`_Builder.host_wires`).
 #: ``text`` is a ``${<card>.<key>}`` written inside a value, from the ``values`` card that key is of
 #: (:func:`_interpolation_wires`) — the text tab changes it, never a wire edit.
-WireKind = Literal["record", "entry", "gate", "bind", "ref", "delivered", "list", "host", "text"]
+#: ``then`` joins two consecutive runnables of a SEQUENCE (:class:`RunnableList`): the one on the left runs first —
+#: the list's order, drawn as a chain like a Stream's ``record`` wires (:meth:`_Builder.then_chain`).
+WireKind = Literal["record", "entry", "gate", "bind", "ref", "delivered", "list", "host", "text", "then"]
 
 RECORD: SocketType = "Record"
 STREAM: SocketType = "Stream"
 SOURCE: SocketType = "Source"
 OP: SocketType = "Op"
 SINK: SocketType = "Sink"
+#: The type of a sequence member's ``after`` input and ``then`` output: the order its runnables run in, never a value.
+RUN: SocketType = "Run"
 LIST_STR: SocketType = "List[str]"
 OBJECT: SocketType = "object"
 ANY: SocketType = "*"
@@ -362,6 +366,28 @@ class Problem:
     loc: str
 
 
+@dataclass(frozen=True)
+class RunnableList:
+    """A SEQUENCE: a runnable's list slot whose every item is a runnable written in place, run in list order — a
+    ``Sequence``'s ``steps``. The canvas draws the holder as a box around its members, chained by ``then`` wires; a
+    member is named by its position (``runnable.steps[2]``), and is added, removed and moved as an op list's member is.
+
+    Args:
+        holder: The node holding the list (``runnable``).
+        slot: The list's parameter (``steps``).
+        members: Its members in list order (``runnable.steps[0]``, …).
+    """
+
+    holder: str
+    slot: str
+    members: Tuple[str, ...]
+
+    @property
+    def name(self) -> str:
+        """The list as a request names it: ``runnable.steps``."""
+        return f"{self.holder}.{self.slot}"
+
+
 @dataclass
 class Model:
     """The drawing: nodes, wires, and what the document gets wrong.
@@ -375,6 +401,7 @@ class Model:
         inside: Per ``subgraph`` node of THIS level, the model of its inside (recursive); every node there
             carries its qualified name (``prep/grey``). A problem found inside is listed there AND here, so
             the top model's problems are every problem of the document.
+        sequences: The :class:`RunnableList` of THIS level, an inner one before the one that holds it (each is listed once its members are built).
     """
 
     nodes: List[Node] = field(default_factory=list)
@@ -382,6 +409,7 @@ class Model:
     problems: List[Problem] = field(default_factory=list)
     outputs: List[str] = field(default_factory=list)
     inside: Dict[str, "Model"] = field(default_factory=dict)
+    sequences: List[RunnableList] = field(default_factory=list)
 
     def node(self, name: str) -> Node:
         """The node named ``name`` on this level or inside any subgraph (a qualified name); a miss names the
@@ -414,6 +442,10 @@ class Model:
     def holder(self, name: str) -> Optional["Model"]:
         """The level whose nodes include ``name`` (``None`` when no level does)."""
         return next((level for level in self.levels() if any(node.name == name for node in level.nodes)), None)
+
+    def sequence(self, name: str) -> Optional[RunnableList]:
+        """The sequence ``name`` (``runnable.steps``) on any level, else ``None``."""
+        return next((each for level in self.levels() for each in level.sequences if each.name == name), None)
 
     def inside_of(self, name: str) -> "Model":
         """The inside of the subgraph node ``name`` (on any level); a ``KeyError`` when it is not one."""
@@ -1385,7 +1417,36 @@ class _Builder:
         if kind == "engine" and members:
             self.streams.append((name, members))
             self.chain(members)
+        if kind == "runnable":
+            self.add_sequences(node, kwargs)
         return node
+
+    def add_sequences(self, node: Node, kwargs: Dict[str, Any]) -> None:
+        """Each list parameter of the runnable ``node`` whose every item is a runnable written in place is a SEQUENCE
+        (:class:`RunnableList`): recorded, and its members chained by ``then`` wires. A list holding anything else (a
+        ``!ref:``, a value, a ``None``) is drawn as it was — one input per item."""
+        for key, value in kwargs.items():
+            if not isinstance(value, (list, tuple)) or not value or not all(isinstance(item, Target) for item in value):
+                continue
+            names = [f"{node.name}.{key}[{index}]" for index in range(len(value))]
+            if not all(self.seen.get(id(item)) == name for item, name in zip(value, names)):
+                continue  # an item that is an alias of a node written elsewhere is no member of its own
+            if not all(self.model.node(name).kind == "runnable" for name in names):
+                continue
+            self.model.sequences.append(RunnableList(node.name, key, tuple(names)))
+            self.then_chain(names)
+
+    def then_chain(self, members: Sequence[str]) -> None:
+        """A sequence's members: an ``after`` input and a ``then`` output on each, and a ``then`` wire from each to the
+        next — the order they run in, as :meth:`chain` draws a Stream's ops."""
+        for name in members:
+            node = self.model.node(name)
+            if node.input("after") is None:
+                node.inputs.insert(0, Socket("after", RUN, doc="runs after the runnable before it in the list"))
+            if node.output("then") is None:
+                node.outputs.insert(0, Socket("then", RUN, doc="the runnable after it in the list runs next"))
+        for previous, current in zip(members, members[1:]):
+            self.model.wires.append(Wire(previous, "then", current, "after", "then", RUN))
 
     def value_references(self, kind: NodeKind, kwargs: Dict[str, Any]) -> Dict[str, str]:
         """The parameters the document fills with ``!ref:<key>`` where ``<key>`` is a top-level plain value, each by
@@ -2472,6 +2533,8 @@ ALREADY_EXISTS = "{path} already exists — pick another name, or open it with F
 #: ``remove_wires``); the page shows it in a toast as it is, and nothing is drawn or written. A Stream's record
 #: wires ARE its ``ops:`` order, and a member of an op list is placed by its position in it.
 WIRE_CHANGES_ORDER = "This wire would change the order of the steps — the editor can't save that yet."
+#: A ``then`` wire IS a sequence's order (:class:`RunnableList`): it changes when a member is moved, never as a wire.
+WIRE_IS_THE_ORDER = "This wire is the order of the sequence — drag a runnable to another place in its box to change it."
 #: A flow's wires are its steps' ``from:`` / ``bind:`` / gates, which no route writes yet.
 WIRE_IN_A_FLOW = "The editor can't save wires in this kind of graph yet."
 #: Any other wire there is no spelling for yet.
@@ -3390,6 +3453,8 @@ class Document:
         self._refuse_wire_place(derivation, source, target)
         if (source, source_socket, target, target_socket) in _wire_ends(model):
             raise ValueError(f"{source}.{source_socket} is already wired into {target}.{target_socket}.")
+        if output.type == RUN or (socket is not None and socket.type == RUN):
+            raise ValueError(WIRE_IS_THE_ORDER)
         if output.type == RECORD or (socket is not None and socket.type == RECORD):
             raise ValueError(WIRE_CHANGES_ORDER)
         listed = _LIST_SOCKET.match(target_socket)
@@ -3569,6 +3634,8 @@ class Document:
             self._unspell_interpolation(model, source, source_socket, target, target_socket)
             return None
         self._refuse_wire_place(derivation, source, target)
+        if wire.kind == "then":
+            raise ValueError(WIRE_IS_THE_ORDER)
         if wire.kind in ("record", "list"):
             raise ValueError(WIRE_CHANGES_ORDER)
         if wire.kind in ("bind", "gate"):
@@ -3911,6 +3978,11 @@ class Document:
             after = None
         cls = _resolve(class_path)
         kind = _kind_of(cls) if cls is not None else None
+        if kind == "runnable":
+            member = self._op_member(after) if after is not None else None
+            target = member[0] if member is not None else (into if after is None else None)
+            if target is not None and derivation.model.sequence(target) is not None:
+                return self._add_member(after, into, class_path, params)
         if kind is not None and kind not in _STEP_KINDS:
             if after is not None and SEPARATOR in after:
                 raise ValueError(CARD_INSIDE_A_SUBGRAPH.format(article=_a(kind), kind=kind))
@@ -4776,17 +4848,19 @@ class Document:
 
     # -- op lists: members added and removed -----------------------------------------------------
 
-    @staticmethod
-    def _op_member(name: str) -> Optional[Tuple[str, int]]:
+    def _op_member(self, name: str) -> Optional[Tuple[str, int]]:
         """``(the list, the index)`` when ``name`` is a member of an op list — ``stream.ops[1]`` → ``("stream.ops",
-        1)``, also inside a subgraph (``prep/pipe.transforms[0]``) — else ``None``. The list must be a SLOT of a node
-        (``<node>.ops``): a top-level ``ops:`` key is a list of the document, not of a Stream."""
+        1)``, also inside a subgraph (``prep/pipe.transforms[0]``) — or of a sequence (``runnable.steps[2]``,
+        :class:`RunnableList`), else ``None``. The list must be a SLOT of a node (``<node>.ops``): a top-level ``ops:``
+        key is a list of the document, not of a Stream."""
         match = _LIST_MEMBER.match(name)
         if match is None:
             return None
         owner_path = match.group("owner")
         owner, dot, slot = owner_path.rpartition(".")
-        if not dot or not owner or slot not in OP_LISTS or SEPARATOR in slot:
+        if not dot or not owner or SEPARATOR in slot:
+            return None
+        if slot not in OP_LISTS and self._derivation().model.sequence(owner_path) is None:
             return None
         return owner_path, int(match.group("index"))
 
@@ -4797,7 +4871,7 @@ class Document:
         list ``owner_path`` (``stream.ops``), its key and the list — refused, naming why, when that is not an op list
         of a node the main file spells, or not a list."""
         owner, dot, slot = owner_path.rpartition(".")
-        if not dot or not owner or slot not in OP_LISTS:
+        if not dot or not owner or (slot not in OP_LISTS and derivation.model.sequence(owner_path) is None):
             lists = ", ".join(f"'<node>.{each}'" for each in OP_LISTS)
             raise ValueError(
                 f"{owner_path!r} is not an op list — a class is added to the ops of a Stream or the transforms of a "
@@ -4900,6 +4974,7 @@ class Document:
             owner_path, position, loc = member[0], member[1] + 1, anchor.loc
             if into is not None and into != owner_path:
                 raise ValueError(f"{after!r} is a member of {owner_path}, not of {into}")
+        self._refuse_misfit(owner_path, class_path, derivation)
         text, marker, key, sequence = self._op_list(owner_path, derivation, create=after is None)
         items = sequence.value
         position = len(items) if position < 0 else position
@@ -4934,6 +5009,59 @@ class Document:
             members=shift,
         )
         return f"{owner_path}[{position}]"
+
+    @staticmethod
+    def _refuse_misfit(owner_path: str, class_path: str, derivation: _Derivation) -> None:
+        """A sequence takes runnables and an op list takes ops: a class of the other kind is refused, naming both."""
+        cls = _resolve(class_path)
+        kind = _kind_of(cls) if cls is not None else None
+        runs = derivation.model.sequence(owner_path) is not None
+        short = class_path.rsplit(".", 1)[-1]
+        if runs and kind is not None and kind != "runnable":
+            raise ValueError(
+                f"{owner_path} is a sequence of runnables — {short} is {_a(kind)} {kind}; pick a runnable, or select "
+                "a node outside the sequence"
+            )
+        if not runs and kind == "runnable":
+            raise ValueError(f"{owner_path} is a list of ops — {short} is a runnable")
+
+    @_structural
+    def move_member(self, name: str, index: int) -> str:
+        """Move the list member ``name`` (``runnable.steps[3]``) to place ``index`` of its list — its lines, with the
+        comment lines written above it, cut and put in front of the member now at ``index`` (moving up) or after it
+        (moving down); every other line stays byte for byte. ONE edit; answers its new name (``runnable.steps[1]``).
+        A member is named by its position, so the members between swap their names with it; nothing in the sidecar
+        follows (a sequence's members are placed by the canvas, in list order).
+
+        Refused, unwritten: a node that is no list member, a place the list has not, a list written on one line."""
+        derivation = self._derivation()
+        member = self._op_member(name)
+        if member is None:
+            raise ValueError(f"{name!r} is not a member of a list — only a list's members move")
+        owner_path, at = member
+        text, _marker, _key, sequence = self._op_list(owner_path, derivation, create=False)
+        items = sequence.value
+        if not 0 <= index < len(items):
+            raise ValueError(f"{owner_path} has {len(items)} members — [{index}] is no place in it")
+        moved = f"{owner_path}[{index}]"
+        if index == at:
+            return moved
+        if sequence.flow_style:
+            raise ValueError(
+                f"{_at(self.path.resolve(), sequence)}: {owner_path} is written on one line ([…]) — spell it as a block "
+                "list (one '- ' item per line) to move its members"
+            )
+        body = text.text if text.text.endswith("\n") else text.text + "\n"
+        lines = body.splitlines(keepends=True)
+        start, stop = self._member_start(text, sequence, at), self._member_stop(text, sequence, at)
+        dest = self._member_start(text, sequence, index) if index < at else self._member_stop(text, sequence, index)
+        block = lines[start:stop]
+        rest = lines[:start] + lines[stop:]
+        dest = dest if dest <= start else dest - (stop - start)
+        moved_text = "".join(rest[:dest] + block + rest[dest:])
+        node = derivation.model.node(name)
+        self._commit({self.path.resolve(): moved_text}, f"move {name!r} to [{index}]", node.loc)
+        return moved
 
     def _remove_member(self, name: str) -> None:
         """:meth:`remove_step` for a member of an op list: its lines (or its text and one comma in a one-line

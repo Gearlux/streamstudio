@@ -8,7 +8,7 @@
  * half of it the page cannot compute (`issubclass` between registered items, `Stream` into `Source`) is asked
  * from the server once (`GET api/types`) and applied by `compatible`.
  */
-import type { Edge, Node } from "@xyflow/react";
+import { MarkerType, type Edge, type Node } from "@xyflow/react";
 import type { Group } from "./groups";
 
 /**
@@ -26,8 +26,10 @@ export type NodeKind = (typeof NODE_KINDS)[number];
  * `host` is the one wire no text spells: where the host puts what it hands a rooted graph (the host card's `files` into a
  * `FilesSource`'s `files`) — drawn dashed, never saved, and its removal is the server's refusal (`document.host_wires`).
  * `text` is a `${<card>.<key>}` written inside a value, from a values card — drawn dotted, changed in the text tab.
+ * `then` joins two consecutive runnables of a sequence (`sequences.ts`): the left one runs first — never saved as a wire,
+ * a member is MOVED to change the order.
  */
-export const WIRE_KINDS = ["record", "entry", "gate", "bind", "ref", "delivered", "list", "host", "text"] as const;
+export const WIRE_KINDS = ["record", "entry", "gate", "bind", "ref", "delivered", "list", "host", "text", "then"] as const;
 export type WireKind = (typeof WIRE_KINDS)[number];
 
 export const GRAPH_KINDS = ["flow", "graph", "contract"] as const;
@@ -122,6 +124,18 @@ export interface Model {
    * names qualified, with the `<in>`/`<out>` boundary nodes; absent on a server without subgraphs (`levels.ts`).
    */
   inside?: Record<string, Model>;
+  /**
+   * The level's SEQUENCES — a runnable's list of runnables run in list order (a `Sequence`'s `steps`), each drawn as a
+   * box around its members (`sequences.ts`); absent on a server without them.
+   */
+  sequences?: SequenceList[];
+}
+
+/** One sequence: the node holding the list, its slot, and its members in list order (`runnable.steps[0]`, …). */
+export interface SequenceList {
+  holder: string;
+  slot: string;
+  members: string[];
 }
 
 /** `{node name: [x, y]}` — the sidecar's shape. */
@@ -194,18 +208,30 @@ export function socketType(node: ModelNode, handle: string | null | undefined): 
 // React Flow arrays
 // ---------------------------------------------------------------------------------------------------
 
-/** A document node on the canvas — every class through the ONE component (`canvas/GenericNode.tsx`). */
-export type GenericNode = Node<{ node: ModelNode }, "generic">;
+/**
+ * A document node on the canvas — every class through the ONE component (`canvas/GenericNode.tsx`). In a sequence's box
+ * (`sequences.ts`) the holder carries `sequenceSlot` (its list's item inputs are not drawn: the box shows them) and a
+ * member its place, `step` (0-based).
+ */
+export type GenericNode = Node<{ node: ModelNode; sequenceSlot?: string; step?: number }, "generic">;
 
 /** A group's box: the sidecar's group and the members it draws (a member the model no longer has is left out). */
 export type GroupNode = Node<{ group: Group; members: string[] }, "group">;
 
-export type CanvasNode = GenericNode | GroupNode;
+/** A sequence's box: its holder's list, drawn around the holder and the members (`sequences.ts`). */
+export type SequenceNode = Node<{ list: SequenceList; title: string; member?: boolean }, "sequence">;
+
+export type CanvasNode = GenericNode | GroupNode | SequenceNode;
 
 /** What an edge carries: the document wire's kind and type — every edge IS a wire of the document. */
 export interface EdgeData extends Record<string, unknown> {
   kind: WireKind;
   type: SocketType;
+  /**
+   * The wire's own ends, when the edge is drawn between OTHER nodes: a sequence's `then` wire into or out of a member that
+   * holds a sequence of its own runs to that member's box (`sequences.ts`), not to its card.
+   */
+  ends?: { source: string; target: string };
 }
 export type CanvasEdge = Edge<EdgeData>;
 
@@ -237,6 +263,8 @@ export function modelToFlow(model: Model, positions: Positions): { nodes: Generi
     target: wire.target,
     targetHandle: handleId("in", wire.target_socket),
     className: `wire wire-${wire.kind}`,
+    // a sequence's order reads as arrows: the left runnable runs first
+    ...(wire.kind === "then" ? { markerEnd: { type: MarkerType.ArrowClosed, color: THEN_COLOR, width: 16, height: 16 } } : {}),
     data: { kind: wire.kind, type: wire.type },
   }));
   return { nodes, edges };
@@ -246,8 +274,12 @@ export function modelToFlow(model: Model, positions: Positions): { nodes: Generi
 // colours: fixed for the structural types, hashed (stable) for item types the page has never seen
 // ---------------------------------------------------------------------------------------------------
 
+/** A sequence's `then` wires and `after` / `then` sockets (`document.RUN`). */
+const THEN_COLOR = "#ef9a9a";
+
 const FIXED_COLORS: Record<string, string> = {
   Record: "#ffd54f",
+  Run: THEN_COLOR,
   Stream: "#4db6ac",
   Source: "#26a69a",
   Op: "#7986cb",

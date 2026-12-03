@@ -559,3 +559,15 @@ button { font: inherit; }
 .map-remove { background: none; border: none; color: #cfcfdc; cursor: pointer; font-size: 16px; }
 .map-add { align-self: flex-start; margin-top: 4px; }
 .gnode .edit-map { margin-left: 4px; font-size: 11px; background: #2c2c3c; color: #cfcfdc; border: 1px solid #44445a; border-radius: 3px; cursor: pointer; }
+
+/* sequences: a runnable's list of runnables in one box (`sequences.ts`) — like a group's frame, but the canvas places
+   what is in it; the `then` wires run between its members' title bars */
+.react-flow__node-sequence { padding: 0 !important; border: 0 !important; background: transparent !important; box-shadow: none !important; pointer-events: none !important; }
+.seq-box { position: relative; width: 100%; height: 100%; border: 2px solid #c6282899; border-radius: 10px; box-sizing: border-box; background: #c628280f; }
+.seq-title { pointer-events: all; display: flex; align-items: center; height: 30px; padding: 0 10px; color: #fff; font-weight: 600; font-size: 12px; background: #c6282866; border-radius: 7px 7px 0 0; cursor: grab; }
+.seq-title .seq-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.react-flow__edge.wire-then .react-flow__edge-path { stroke: #ef9a9a; stroke-width: 2.5; }
+.gnode .title .socket-run { top: 13px; }
+.gnode .title .step-no { font-size: 9px; font-weight: 600; padding: 1px 5px; border-radius: 8px; background: #c62828; margin-right: 6px; }
+.gnode .title { position: relative; }
+.seq-title { position: relative; }

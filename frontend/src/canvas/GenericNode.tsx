@@ -35,6 +35,11 @@
  * On a level drawn top to bottom (`DownContext`, `layout.runsDown`) the input and output sockets leave their rows for
  * the card's top and bottom edges, spread evenly across it in row order (`down` on the card); a parameter's small
  * handle stays on its row, on the left.
+ *
+ * In a sequence's box (`sequences.ts`) a member's `after` / `then` sockets (type `Run`, its place in the run order) sit on
+ * the edges of its title bar, so the `then` wires run straight from one title to the next; the title says the step's
+ * own `name` (else its `title`) with its place (`step 3`), the class line its node name and class. The holder does not
+ * draw its list's item inputs (`steps[0]`, …): the box holds them.
  */
 import { useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
@@ -62,6 +67,18 @@ const DELIVERED_LITERALLY = "delivered literally";
 /** A filled slot's value as its row shows it: a word as it is, anything else as JSON. */
 const filledText = (value: Json): string => (typeof value === "string" ? value : JSON.stringify(value));
 
+/** The type of a sequence member's `after` / `then` sockets (`document.RUN`): drawn on the title bar, never as a row. */
+const RUN = "Run";
+
+/** A sequence member's own words for itself: its `name`, else its `title` (blank: none). */
+function stepLabel(node: ModelNode): string {
+  for (const key of ["name", "title"]) {
+    const value = node.params[key]?.value;
+    if (typeof value === "string" && value.trim() !== "") return value;
+  }
+  return "";
+}
+
 /** What the class line says: a root's contract name, the class short name, or — without a class — what the node is. */
 function classLine(node: ModelNode): string {
   const named = node.params.name?.value;
@@ -79,6 +96,16 @@ function classLine(node: ModelNode): string {
 export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
   const { graph, form, run, setParam, chooseSlot, editMap } = useEditor();
   const node = data.node;
+  const step = data.step;
+  const label = step === undefined ? "" : stepLabel(node);
+  // a sequence's holder: its list's items are the box's members, not inputs of this card
+  const slot = data.sequenceSlot;
+  const isItem = (name: string): boolean => slot !== undefined && name.startsWith(`${slot}[`) && /\[\d+\]$/.test(name);
+  const inputs = node.inputs.filter((socket) => socket.type !== RUN && !isItem(socket.name));
+  const outputs = node.outputs.filter((socket) => socket.type !== RUN);
+  // a member that holds a sequence of its own: its box's title bar carries its place in the outer order
+  const runIn = slot === undefined ? node.inputs.find((socket) => socket.type === RUN) : undefined;
+  const runOut = slot === undefined ? node.outputs.find((socket) => socket.type === RUN) : undefined;
   const schemas = form[node.name] ?? {};
   // a graph's root shows only its sockets: its declaration is the document's text, never a row of widgets
   const params = node.kind === "contract" ? [] : Object.values(node.params);
@@ -111,11 +138,15 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
       title={node.loc}
     >
       <div className="title">
-        <NodeName node={node} />
-        <span className="badge">{node.kind}</span>
+        {runIn && <SocketHandle node={node} kind="in" name={runIn.name} type={runIn.type} doc={runIn.doc} run />}
+        <NodeName node={node} label={label} />
+        <span className="badge" data-step={step === undefined ? undefined : String(step + 1)}>
+          {step === undefined ? node.kind : `step ${step + 1}`}
+        </span>
         <div className="cls" data-subtitle>
-          {classLine(node)}
+          {label ? `${node.name} · ${classLine(node)}` : classLine(node)}
         </div>
+        {runOut && <SocketHandle node={node} kind="out" name={runOut.name} type={runOut.type} doc={runOut.doc} run />}
       </div>
       {node.kind === "subgraph" && <SubgraphBar node={node} />}
       {status && (
@@ -126,7 +157,7 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
           {generation !== undefined && generation !== null && <span className="gen">gen {generation}</span>}
         </div>
       )}
-      {node.inputs.map((socket, index) => (
+      {inputs.map((socket, index) => (
         <div className="row in" key={`in:${socket.name}`}>
           <SocketHandle
             node={node}
@@ -134,7 +165,7 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
             name={socket.name}
             type={socket.type}
             doc={socket.doc}
-            edge={edge(index, node.inputs.length)}
+            edge={edge(index, inputs.length)}
           />
           <span className="label">
             {socket.name}
@@ -193,7 +224,7 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
           {block && <BlockOutput node={node} name={param.name} />}
         </div>
       ))}
-      {!block && node.outputs.map((socket, index) => (
+      {!block && outputs.map((socket, index) => (
         <div className="row out" key={`out:${socket.name}`}>
           <span className="label">
             <i>{socket.type}</i>
@@ -205,7 +236,7 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
             name={socket.name}
             type={socket.type}
             doc={socket.doc}
-            edge={edge(index, node.outputs.length)}
+            edge={edge(index, outputs.length)}
           />
         </div>
       ))}
@@ -249,7 +280,7 @@ function SubgraphBar({ node }: { node: ModelNode }) {
 }
 
 /** The name in the title; a double-click, F2 or Rename… edits it in place (the editor context says which title). */
-function NodeName({ node }: { node: ModelNode }) {
+function NodeName({ node, label = "" }: { node: ModelNode; label?: string }) {
   const { rename, editing: which, setEditing, host } = useEditor();
   const editing = which === `node:${node.name}`;
   const own = shortName(node.name);
@@ -264,6 +295,14 @@ function NodeName({ node }: { node: ModelNode }) {
         {hostCardTitle(host)}
       </span>
     );
+  if (!editing && label) {
+    // a sequence member is named by its place in the list: its own words stand in the title
+    return (
+      <span className="name" data-step-label title={`${node.name} — a list member, named by its place; drag it in its box to move it`}>
+        {label}
+      </span>
+    );
+  }
   if (!editing) {
     return (
       <span
@@ -309,6 +348,8 @@ interface SocketHandleProps {
   type: string;
   doc: string;
   small?: boolean;
+  /** A sequence member's `after` / `then`: on the title bar's edge, always left and right. */
+  run?: boolean;
   /** On a card drawn top to bottom: the socket's place among its side's, spread across the top or bottom edge. */
   edge?: { index: number; count: number };
 }
@@ -317,7 +358,7 @@ interface SocketHandleProps {
  * A typed handle: `in:<name>` on the left, `out:<name>` on the right — on the top and bottom edges when `edge` is given —
  * coloured by type, described by `data-*`.
  */
-function SocketHandle({ node, kind, name, type, doc, small, edge }: SocketHandleProps) {
+function SocketHandle({ node, kind, name, type, doc, small, run, edge }: SocketHandleProps) {
   const side = edge === undefined ? (kind === "in" ? Position.Left : Position.Right) : kind === "in" ? Position.Top : Position.Bottom;
   const across = edge === undefined ? {} : { left: `${((edge.index + 1) / (edge.count + 1)) * 100}%` };
   return (
@@ -325,7 +366,7 @@ function SocketHandle({ node, kind, name, type, doc, small, edge }: SocketHandle
       type={kind === "in" ? "target" : "source"}
       position={side}
       id={handleId(kind, name)}
-      className={small ? "socket socket-param" : "socket"}
+      className={small ? "socket socket-param" : run ? "socket socket-run" : "socket"}
       data-node={node.name}
       data-socket={name}
       data-type={type}
