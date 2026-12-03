@@ -157,20 +157,29 @@ A menu bar across the top, the canvas in the middle, a side panel on the right w
 YAML as the editor holds it), **node** (the selected card in full, below), **settings** (a form of every node on the level the canvas shows — of the graph's
 `app:` fields when it declares them, [below](settings.md#settings-a-graphs-app-fields)) and **run**.
 
-**The node tab** shows the selected card as YAML with every parameter it is given: the value the graph writes, else
-the class's default, marked `# default` (a required one left out says `# required, not set`), a value read from a
-top-level key marked with its `!ref:`, and under `# wired in` each wire into the card and where it comes from. Under
-a ticked scope it shows the values the scope sets. Several cards selected are shown one after another. Nothing is
-typed here: change a value on the card, in the settings tab or in the file.
+**The node tab** shows the selected card with the values a run is handed — the graph read the way a run reads it,
+stopped before anything is built: every `!ref:` is its value (a card wired in is written out in full where it is
+used), every `${…}` is filled in, a top-level key reaches the parameters of its name, the settings file and the ticked
+scopes are applied, and every parameter the class takes is written, the ones the graph hands nothing marked
+`# default`. Several cards selected are shown one after another. A card a run has no object for (the host card, a
+step inside a subgraph, a block of values) shows what the graph writes for it instead, and a graph that cannot be read
+says why on the card's second line. Nothing is typed here: change a value on the card, in the settings tab or in the
+file. Under `paths: {data: /data/run1}` and `pattern: "*.png"`:
 
 ```
-# stream.source — source · demo.yaml:4:11
-stream.source: !class:recordstream.sources.files.FilesSource
+images: !class:recordstream.sources.files.FilesSource      # in the file
+  root: "${paths.data}/images"
+  pattern: !ref:pattern
+```
+
+```
+# images — source · demo.yaml:7:9                           # in the node tab
+images: !class:recordstream.sources.files.FilesSource
+  pattern: '*.png'
+  root: /data/run1/images
   files: null    # default
   name: files    # default
-  exclude: ""    # default
-  root: /tmp/none
-  pattern: "*.png"
+  exclude: ''    # default
   formats: null  # default
 ```
 

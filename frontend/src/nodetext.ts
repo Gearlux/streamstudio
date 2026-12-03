@@ -1,8 +1,9 @@
 /**
- * The node tab's dump of the selected nodes: each node as the YAML it would read if every parameter were written out —
- * the value the document spells, else the constructor's default (marked `# default`), a value read from a top-level key
- * marked with its `!ref:`, and what is wired into the node. Read from the drawn model only (under a ticked scope, the
- * scope's values): nothing is asked of the server and nothing here is written.
+ * The node tab's text of the selected nodes. The server's reading comes first (`nodeTabText`): each node as confluid
+ * delivers it to a run, every reference and placeholder resolved and every default written (`streamstudio/resolved.py`).
+ * Where it has none, the drawing's own dump stands in (`nodeText`): every parameter as the drawn model holds it — the
+ * value the document spells, else the default (marked `# default`), a value read from a top-level key marked with its
+ * `!ref:` — and what is wired into the node. Nothing here is written.
  */
 import { findNode } from "./levels";
 import type { Json, Model, ModelNode, Param, Wire } from "./model";
@@ -55,10 +56,15 @@ function aligned(rows: Array<[string, string]>): string[] {
   return rows.map(([text, note]) => (note === "" ? text : `${text.padEnd(width)}  # ${note}`));
 }
 
+/** A node's heading comment: its name, its kind and where the file spells it. */
+export function nodeHeader(node: ModelNode): string {
+  const where = node.loc ? ` · ${shortLoc(node.loc)}` : ""; // the file's full path is in the text tab
+  return `# ${node.name} — ${node.kind}${where}`;
+}
+
 /** One node's dump: a heading comment, its class line, every parameter, then the wires into it. */
 export function nodeText(node: ModelNode, level: Model | undefined): string {
-  const where = node.loc ? ` · ${shortLoc(node.loc)}` : ""; // the file's full path is in the text tab
-  const lines = [`# ${node.name} — ${node.kind}${where}`];
+  const lines = [nodeHeader(node)];
   if (node.alias_of) lines.push(`# the same object as ${node.alias_of}`);
   lines.push(`${yamlValue(node.name)}: !class:${node.class_path || "?"}`);
   const params = Object.values(node.params);
@@ -82,6 +88,37 @@ export function selectionText(model: Model, names: readonly string[]): string {
     .map((name) => {
       const node = findNode(model, name);
       return node === undefined ? "" : nodeText(node, levelHolding(model, name));
+    })
+    .filter((text) => text !== "")
+    .join("\n\n");
+}
+
+/** The server's answer for the node tab (`POST …/resolved`): each node as confluid delivers it, or why there is none. */
+export interface Delivered {
+  texts: Record<string, string | null>;
+  problem: string;
+}
+
+/**
+ * The node tab's text: each selected node with the values a run is handed — the server's reading (every reference and
+ * placeholder resolved, every default written) under its heading. A node the server has no text for (the host card, a
+ * subgraph's inside, a values card, a graph that does not settle) is its drawing's dump, saying why; with no answer yet,
+ * the drawing's dump alone.
+ */
+export function nodeTabText(model: Model, names: readonly string[], delivered: Delivered | undefined): string {
+  return names
+    .map((name) => {
+      const node = findNode(model, name);
+      if (node === undefined) return "";
+      const text = delivered?.texts[name];
+      if (typeof text === "string") return `${nodeHeader(node)}\n${text.trimEnd()}`;
+      const drawn = nodeText(node, levelHolding(model, name));
+      if (delivered === undefined) return drawn;
+      const why = delivered.problem
+        ? `# not resolved: ${delivered.problem}`
+        : "# as the graph writes it: a run is handed no object of this name";
+      const [head, ...rest] = drawn.split("\n");
+      return [head, why, ...rest].join("\n");
     })
     .filter((text) => text !== "")
     .join("\n\n");

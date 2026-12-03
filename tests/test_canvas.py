@@ -7060,11 +7060,12 @@ class TestBoxDirections:
 
 
 class TestTheNodeTabDumpsTheSelectedNode:
-    """The node tab shows the selected node with EVERY parameter — the value the document spells, else the default,
-    marked — and what is wired into it; the text tab stays the file alone (user request 2026-12-03: "a full dump of
-    the selected node with all the values/parameters set", in "a different tab")."""
+    """The node tab shows the selected node as confluid DELIVERS it to a run — every reference and placeholder
+    resolved, EVERY parameter written, a default marked — and the text tab stays the file alone (user requests
+    2026-12-03: "a full dump of the selected node with all the values/parameters set", in "a different tab", resolving
+    "all references and values so user can see the actual values")."""
 
-    def test_a_selected_op_shows_its_spelled_value_and_its_defaults_in_the_node_tab(
+    def test_a_selected_op_shows_its_value_and_its_defaults_as_a_run_is_handed_them(
         self, open_graph: Callable[[str], Opened]
     ) -> None:
         opened = open_graph("pets")
@@ -7074,14 +7075,29 @@ class TestTheNodeTabDumpsTheSelectedNode:
         page.locator("[data-node-text-empty]").wait_for()
         page.locator(f'{node_root("stream.ops[1]")} .title .cls').click()
         page.wait_for_selector('.app[data-selection="stream.ops[1]"]')
-        text = dump.inner_text()
-        assert text.splitlines()[1] == '"stream.ops[1]": !class:recordstream.ops.numpy.Threshold'
-        assert "  low_level: 0.5\n" in text + "\n"  # spelled in the document: no note
-        assert any(line.endswith("# default") for line in text.splitlines())
+        page.wait_for_selector('pre[data-node-text][data-resolved="true"]')
+        lines = dump.inner_text().splitlines()
+        assert lines[0].startswith("# stream.ops[1] — op · pets.yaml:")
+        assert lines[1] == "stream.ops[1]: !class:recordstream.ops.numpy.Threshold"
+        assert "  low_level: 0.5" in lines  # the graph writes it: no note
+        assert any(line.endswith("# default") for line in lines)
         page.locator('[data-tab="text"]').click()
         assert dump.count() == 0 and "# the mask" in page.locator("pre[data-yaml]").inner_text()
         page.locator('[data-tab="node"]').click()
         page.mouse.click(*EMPTY)
         page.wait_for_selector('.app[data-selection=""]')
         page.locator("[data-node-text-empty]").wait_for()
+        assert opened.errors == []
+
+    def test_the_stream_shows_its_source_and_ops_written_in_full(self, open_graph: Callable[[str], Opened]) -> None:
+        opened = open_graph("pets")
+        page = opened.page
+        page.locator('[data-tab="node"]').click()
+        page.locator(f'{node_root("stream")} .title .cls').click()
+        page.wait_for_selector('.app[data-selection="stream"]')
+        page.wait_for_selector('pre[data-node-text][data-resolved="true"]')
+        lines = page.locator("pre[data-node-text]").inner_text().splitlines()
+        assert f"  source: !class:{MOD}.TinySource" in lines
+        assert "    size: 4" in lines
+        assert "    - !class:recordstream.ops.numpy.ConnectedComponents" in lines
         assert opened.errors == []

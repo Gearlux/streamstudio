@@ -693,6 +693,20 @@ export type ConfigOpened = {
 export const configOf = (name: string, node: string, scopes: string[] = [], passed: Passed = {}): Promise<ConfigOpened> =>
   call("POST", `${graphPath(name)}/config-of`, { node, ...runUnder(scopes, passed) });
 
+/**
+ * `POST api/graphs/<name>/resolved {nodes, scopes, passed}` — the nodes as confluid DELIVERS them to a run under the
+ * scopes and a step's settings: every reference and placeholder resolved, every default written (`texts`, one YAML text
+ * per node; `null` for a node no object of the run is), or why the graph does not settle (`problem`). Read-only.
+ */
+export type ResolvedNodes = { name: string; texts: Record<string, string | null>; problem: string };
+
+export const getResolved = (
+  name: string,
+  nodes: string[],
+  scopes: string[] = [],
+  passed: Passed = {},
+): Promise<ResolvedNodes> => call("POST", `${graphPath(name)}/resolved`, { nodes, ...runUnder(scopes, passed) });
+
 /** One card the scopes or a step's settings change (`step`: the settings do): written by them (`new`: no edit by its
  * name reaches what is drawn), or the parameters they set, each with the value it has without (none for a parameter
  * only they bring). */

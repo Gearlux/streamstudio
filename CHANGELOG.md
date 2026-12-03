@@ -7,9 +7,10 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- **A node tab in the side panel.** It shows the selected card as YAML with every parameter it is given — the value
-  the graph writes, else the default, marked `# default` — and what is wired into it. `editor_link(tab="node")` and
-  `?tab=node` open it.
+- **A node tab in the side panel.** It shows the selected card with the values a run is handed: every reference and
+  `${…}` resolved, a card wired in written out in full, the settings and the ticked scopes applied, and every
+  parameter written — a default marked `# default`. `editor_link(tab="node")` and `?tab=node` open it. New route:
+  `POST /api/graphs/<name>/resolved`.
 - **Delete removes a card of its own.** A top-level card the editor added (or any written in another card's slot)
   is removed with every `!ref:` that reads it whole — its pair, or its list item — in one edit. Before, Delete refused
   every card that was neither a flow step nor a list member.

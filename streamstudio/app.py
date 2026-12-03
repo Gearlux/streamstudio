@@ -106,7 +106,7 @@ from streamstudio import catalogue as catalogue_module
 from streamstudio import document as document_module
 from streamstudio import layout, lookups
 from streamstudio import page as page_module
-from streamstudio import palette, vscode
+from streamstudio import palette, resolved, vscode
 from streamstudio._yamltext import YamlText
 from streamstudio.catalogue import CatalogueUnavailable
 from streamstudio.document import (
@@ -1757,6 +1757,18 @@ class Studio:
             "values": _plain(read.values),
         }
 
+    def resolved(
+        self, name: str, nodes: Sequence[str], scopes: Sequence[str], passed: Optional[Mapping[str, Any]] = None
+    ) -> Dict[str, Any]:  # passed: settings of any YAML type
+        """``nodes`` as confluid DELIVERS them under ``scopes`` and with ``passed`` over the graph — every reference
+        inlined, every placeholder filled, every default written (:func:`streamstudio.resolved.resolved`):
+        ``{name, texts: {node: text | null}, problem}``. Read-only. A scope the graph does not declare is refused by
+        name."""
+        document = self.document(name)
+        _refuse_undeclared(document, scopes)
+        read = resolved.resolved(document, nodes, scopes, passed)
+        return {"name": name, "texts": read.texts, "problem": read.problem}
+
     def app_form(self, name: str) -> Dict[str, Any]:
         """The graph's SETTINGS: the fields its ``app:`` block lists — ``{declared, graph, fields, form, problems}``.
 
@@ -2772,6 +2784,13 @@ def editor_blueprint(
     @blueprint.get("/api/palette/<class_path>")
     def class_route(class_path: str) -> Response:
         return jsonify(_studio().class_spec(class_path))
+
+    @blueprint.post("/api/graphs/<name>/resolved")
+    def resolved_nodes(name: str) -> Response:
+        body = _body()
+        return jsonify(
+            _studio().resolved(name, _names(body, "nodes"), _names(body, "scopes"), _mapping(body, "passed"))
+        )
 
     @blueprint.get("/api/graphs/<name>/scoped")
     def scoped(name: str) -> Response:

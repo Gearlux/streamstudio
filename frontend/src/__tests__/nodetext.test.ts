@@ -1,6 +1,6 @@
 /** The node tab's dump of the selected nodes (`nodetext.ts`) — every parameter, its default marked, the wires in. */
 import { describe, expect, it } from "vitest";
-import { levelHolding, nodeText, paramNote, selectionText, shortLoc, yamlValue } from "../nodetext";
+import { levelHolding, nodeTabText, nodeText, paramNote, selectionText, shortLoc, yamlValue } from "../nodetext";
 import type { Model, ModelNode, Param, Wire } from "../model";
 
 const param = (name: string, value: Param["value"], extra: Partial<Param> = {}): Param => ({
@@ -120,5 +120,29 @@ describe("selectionText", () => {
     expect(selectionText(model, [])).toBe("");
     expect(selectionText(model, ["gone"])).toBe("");
     expect(selectionText(model, ["a", "b"]).split("\n\n")).toHaveLength(2);
+  });
+});
+
+describe("nodeTabText", () => {
+  const op = node("stream.ops[1]", [param("level", 0.4), param("invert", false, { spelled: false })]);
+  const model: Model = { nodes: [op, node("<host>", [], { kind: "host", loc: "" })], wires: [], problems: [], outputs: [] };
+  const delivered = "stream.ops[1]: !class:recordstream.ops.numpy.Threshold\n  level: 0.4\n  invert: false  # default\n";
+
+  it("shows the server's reading under the node's heading", () => {
+    expect(nodeTabText(model, ["stream.ops[1]"], { texts: { "stream.ops[1]": delivered }, problem: "" })).toBe(
+      `# stream.ops[1] — op · demo.yaml:14:7\n${delivered.trimEnd()}`,
+    );
+  });
+
+  it("shows the drawing's dump while no answer is in, and says why when the server has no text", () => {
+    expect(nodeTabText(model, ["stream.ops[1]"], undefined)).toBe(nodeText(op, model));
+    const unsettled = nodeTabText(model, ["stream.ops[1]"], { texts: { "stream.ops[1]": null }, problem: "graph.yaml:3:1: no key x" });
+    expect(unsettled.split("\n").slice(0, 3)).toEqual([
+      "# stream.ops[1] — op · demo.yaml:14:7",
+      "# not resolved: graph.yaml:3:1: no key x",
+      '"stream.ops[1]": !class:recordstream.ops.Threshold',
+    ]);
+    const host = nodeTabText(model, ["<host>"], { texts: { "<host>": null }, problem: "" });
+    expect(host.split("\n")[1]).toBe("# as the graph writes it: a run is handed no object of this name");
   });
 });

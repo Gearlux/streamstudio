@@ -65,6 +65,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import {
   getScoped,
+  getResolved,
   ApiError,
   addStep,
   addWire,
@@ -192,7 +193,7 @@ import {
   withoutHost,
   type NameShift,
 } from "./levels";
-import { selectionText } from "./nodetext";
+import { nodeTabText, type Delivered } from "./nodetext";
 import {
   SIDE_TABS,
   embedFromSearch,
@@ -2774,8 +2775,28 @@ function Editor() {
   );
 
   const inspectedNode = drawn !== null && inspected !== undefined ? findNode(drawn.model, inspected) : undefined;
-  // the node tab's dump of the selected nodes: every parameter as the drawing holds it (`nodetext.ts`)
-  const selectedText = useMemo(() => (drawn === null ? "" : selectionText(drawn.model, selection)), [drawn, selection]);
+  // the node tab: the selected nodes as confluid delivers them to a run, asked while the tab shows and read again for
+  // every drawing the server answers (an edit, a setting) and every scope or step setting (`nodetext.ts`, `resolved.py`)
+  const selectionKey = selection.join("\n");
+  const deliveredKey = JSON.stringify([graphName ?? "", selectionKey, scopeKey, passedKey]);
+  const [delivered, setDelivered] = useState<{ key: string; answer: Delivered } | null>(null);
+  useEffect(() => {
+    if (sideTab !== "node" || graphName === undefined || selectionKey === "") return;
+    const scopes = scopeKey === "" ? [] : scopeKey.split(",");
+    let live = true;
+    getResolved(graphName, selectionKey.split("\n"), scopes, JSON.parse(passedKey) as Passed).then(
+      (answer) => live && setDelivered({ key: deliveredKey, answer }),
+      (exc) => live && setDelivered({ key: deliveredKey, answer: { texts: {}, problem: errorMessage(exc) } }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [sideTab, graphName, selectionKey, scopeKey, passedKey, deliveredKey, graph?.model]);
+  const deliveredNow = delivered !== null && delivered.key === deliveredKey ? delivered.answer : undefined;
+  const selectedText = useMemo(
+    () => (drawn === null ? "" : nodeTabText(drawn.model, selection, deliveredNow)),
+    [drawn, selection, deliveredNow],
+  );
   /** Run sends the host's record: a host is there and the graph has no source of its own (`host.runRecord`). */
   const fromHost = drawn !== null && host !== null && !hasOwnSource(drawn.model);
   const targetShown: InsertTarget = graph ? insertTarget(shownView, shown, graph.kind, selectedAnchor(shownView, selection)) : { kind: "none" };
@@ -3136,7 +3157,16 @@ function Editor() {
             )}
             {sideTab === "node" &&
               (selectedText !== "" ? (
-                <pre data-node-text>{selectedText}</pre>
+                <>
+                  {deliveredNow === undefined && (
+                    <p className="dim" data-node-resolving>
+                      reading the values a run is handed…
+                    </p>
+                  )}
+                  <pre data-node-text data-resolved={deliveredNow === undefined ? "false" : "true"}>
+                    {selectedText}
+                  </pre>
+                </>
               ) : (
                 <p className="dim" data-node-text-empty>
                   Select a card to see every parameter it is given — the value the graph writes, else its default.
