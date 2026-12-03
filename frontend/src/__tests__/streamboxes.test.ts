@@ -20,7 +20,7 @@
 import { describe, expect, it } from "vitest";
 import type { CanvasEdge, CanvasNode, GenericNode, Model, ModelNode, NodeKind, Socket, StreamList, Wire } from "../model";
 import { modelToFlow } from "../model";
-import { boxShape, dropIndex, placedCards, sequenceNodeId, sequencePlans, sequencesOf, withSequences } from "../sequences";
+import { boxShape, dropIndex, placedCards, sequenceNodeId, sequencePlans, sequencesOf, unlisted, withSequences } from "../sequences";
 
 const socket = (name: string, type: string): Socket => ({ name, type, required: false, doc: "", entry: "" });
 
@@ -159,6 +159,24 @@ describe("a stream is a box the way its records flow", () => {
     const [plan] = sequencePlans(view);
     expect(plan.columns.map((column) => column.node)).toEqual(["runnable.stream", SOURCE, ...OPS]);
     expect(plan.columns[0].cards).toEqual([]);
+  });
+
+  it("hides the op sockets of a Stream that is its own box, as of one a runnable holds", () => {
+    const view = processor();
+    view.streams = [{ holder: "runnable.stream", stream: "runnable.stream", slot: "ops", members: OPS, source: SOURCE, sink: null }];
+    // what the canvas hands `boxShape`: the stream's own list wires are still there for it to leave out
+    const listed = unlisted(edgesOf(view), view);
+    expect(listed.filter((edge) => edge.data?.kind === "list")).toHaveLength(3);
+    const shape = boxShape(listed, view);
+    expect(shape.hidden.get("runnable.stream")).toEqual(["in:ops[0]", "in:ops[1]", "in:ops[2]"]);
+    expect(shape.edges.some((edge) => edge.data?.kind === "list")).toBe(false);
+  });
+
+  it("leaves out a sequence's list wires before the stream boxes are shaped", () => {
+    const view = processor();
+    view.streams = [];
+    view.sequences = [{ holder: "runnable.stream", slot: "ops", members: OPS }];
+    expect(unlisted(edgesOf(view), view).some((edge) => edge.data?.kind === "list")).toBe(false);
   });
 
   it("is a box in a sequence's column when a step of the sequence holds it, and left out when it is written inside one", () => {

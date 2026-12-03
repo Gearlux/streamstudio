@@ -4,9 +4,9 @@ holding it writes to, left to right — as a sequence is drawn as a box of its r
 records").
 
 Measured before this change, on a ``DatasetProcessor`` holding a ``Stream`` (a ``FilesSource``, three ops) and an
-``HDF5Sink``: 7 cards and 8 wires — the source wired into ``stream.source``, each op into ``stream.ops[i]``, the Stream
-and the sink into the runnable's ``stream`` and ``sink`` — and only the two ``record`` wires between the ops followed the
-records; nothing joined the source to the first op or the last op to the sink.
+``HDF5Sink``: 7 cards and 8 wires — the source wired into ``stream.source``, each op into ``stream.ops[i]``, the
+Stream and the sink into the runnable's ``stream`` and ``sink`` — and only the two ``record`` wires between the ops
+followed the records; nothing joined the source to the first op or the last op to the sink.
 
 Now:
 
@@ -112,8 +112,9 @@ class TestTheBox:
             (OPS[2], "record", "runnable.sink", "record"),
         ]
         source, sink = document.model.node("runnable.stream.source"), document.model.node("runnable.sink")
-        assert source.output("record") is not None and source.output("record").type == RECORD  # type: ignore[union-attr]
-        assert sink.input("record") is not None and sink.input("record").type == RECORD  # type: ignore[union-attr]
+        out, into = source.output("record"), sink.input("record")
+        assert out is not None and out.type == RECORD
+        assert into is not None and into.type == RECORD
         # the wires of what holds what are still the model's: the canvas leaves them out, the document keeps them
         held = {(w.source, w.target, w.target_socket) for w in document.model.wires if w.kind == "ref"}
         assert ("runnable.sink", "runnable", "sink") in held

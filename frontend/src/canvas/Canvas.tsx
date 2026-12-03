@@ -99,7 +99,7 @@ import type { SidesMap } from "../sides";
 import { runsDown } from "../layout";
 import { EMPTY_MODEL, breadcrumb, isBoundary, levelModel, levelPositions } from "../levels";
 import { CLASS_MIME } from "../panels/NodesSidebar";
-import { boxShape, groupDrop, placedCards, reorders, refitSequences, sequencesOf, thenEdges, withSequences } from "../sequences";
+import { boxShape, groupDrop, placedCards, refitSequences, reorders, sequencesOf, thenEdges, unlisted, withSequences } from "../sequences";
 import { addToSelection, shiftAddsCard } from "../selection";
 import type { Connected, WireEnds } from "../wires";
 import {
@@ -221,12 +221,7 @@ function redraw(graph: Graph, previous: CanvasNode[], level: string): { nodes: C
   // a sequence's boxes first: the cards they place are never a group's
   const boxed = withSequences(flow.nodes, view, sizes);
   // a sequence's members go into its holder one item each: the box and the `then` wires show that, not these wires
-  const lists = new Set(sequencesOf(view).map((list) => `${list.holder}\u0000${list.slot}`));
-  const listed = flow.edges.filter((edge) => {
-    if (edge.data?.kind !== "list") return true;
-    const socket = parseHandle(edge.targetHandle)?.socket ?? "";
-    return !lists.has(`${edge.target}\u0000${socket.replace(/\[\d+\]$/, "")}`);
-  });
+  const listed = unlisted(flow.edges, view);
   // a stream box IS what holds what: those wires, and the sockets only they use, are not drawn
   const shape = boxShape(listed, view);
   const nodes = [...boxed.boxes, ...withGroups(boxed.free, graph.groups, sizes, level), ...boxed.placed].map((node) => {

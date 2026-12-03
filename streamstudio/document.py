@@ -178,8 +178,8 @@ NodeKind = Literal[
 #: ``named`` is a top-level card that confluid HANDS a same-named parameter no line of its taker spells
 #: (``sets: [!class:…]`` beside a ``FileSelection`` reaches its ``sets``) — read from confluid's settled reading, never
 #: written (:func:`_handed_by_name`).
-#: ``feed`` carries a STREAM's records where no op wire does (:class:`StreamBox`): from its source into its first op, and
-#: from its last op into the sink the runnable holding it writes to — the stream's own shape, derived, never saved
+#: ``feed`` carries a STREAM's records where no op wire does (:class:`StreamBox`): from its source into its first op,
+#: and from its last op into the sink the runnable holding it writes to — the stream's own shape, derived, never saved
 #: (:meth:`_Builder.feed_chain`).
 WireKind = Literal[
     "record", "entry", "gate", "bind", "ref", "delivered", "list", "host", "text", "then", "named", "feed"
