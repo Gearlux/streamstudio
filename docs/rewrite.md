@@ -483,7 +483,7 @@ and with its reason in `docs/architecture.md`:
 1. **A host supplies the record** — `editor_blueprint(host=…)`, a `name` and three methods: `folder()` (asked at each
    request, so a folder the host moves is followed), `record(graph, path)` (what a Run of a graph without a source of
    its own runs, with the window and band the host fills in), `saved(paths)` (after every Save, Save As and New…).
-   `docs/hosting.md`; architecture → "A host mounts the editor through three methods".
+   `docs/hosting.md`; architecture → "A host mounts the editor through a name and four methods".
 2. **Settings narrowed to the `app:` fields**, with *all parameters*; `requires` is never a field; `?tab=settings`
    opens the tab. `docs/settings.md` → "Settings: a graph's `app:` fields".
 3. **An unknown `?graph=` says so**, naming the graphs there are, instead of opening the first one.
@@ -496,7 +496,7 @@ and with its reason in `docs/architecture.md`:
    `docs/hosting.md` → "The page in the host's panel"; architecture → "The page in a host's panel speaks through its link and
    three messages".
 8. **Loading speed** — `import streamstudio.app` 6.2–8.0 s → 0.2 s, no torch (step 3 left the package root with no
-   second half to be lazy about). Architecture → "A host mounts the editor through three methods", its update of 2026-10-14.
+   second half to be lazy about). Architecture → "A host mounts the editor through a name and four methods".
 
 **Step 2 — the workspace runs the YAML and mounts the editor** (the annotation workspace and the signal domain's
 templates; landed 2026-10-01). The workspace implements the host — `folder()` its state folder, `record()` the selected record

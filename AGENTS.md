@@ -55,7 +55,7 @@ Each is a record of `docs/architecture.md`; its heading starts with the words qu
 - **Settings:** "A graph's settings live in a file of their own" · "A settings file the editor holds nothing
   unsaved of follows the disk" · "A field another parameter does not ask for is grayed" · "A plugin supplies the
   list beside a field" · "A container of plain values has a field".
-- **In a host:** "A host mounts the editor through three methods" · "The page in a host's panel" · "One editor
+- **In a host:** "A host mounts the editor through a name and four methods" · "The page in a host's panel" · "One editor
   request at a time".
 - **The page:** "The canvas is a React Flow page over the document routes" · "The canvas page is a build artifact
   beside the package" · "The canvas page builds itself at a server's start" · "The built page is committed inside
@@ -101,7 +101,7 @@ Each is a record of `docs/architecture.md`; its heading starts with the words qu
 - **A `!ref:` to a top-level PLAIN value is that value:** the parameter is a field carrying `Param.ref`, never a
   socket, a wire or a card; `set_param` of it is refused naming the key, because the key may feed several
   parameters. A root's and a subgraph marker's parameters are not read this way. **Other places a plain value is a
-  value, never a problem** (measured 2026-12-03 on four shipped graphs `recordstream run` accepts): a reference
+  value, never a problem** (measured on four shipped graphs `recordstream run` accepts): a reference
   inside a list or a map (`sets: [!ref:folder]`, `train_config: {lr: !ref:learning_rate}` —
   `_Builder.read_as_value`: no wire, the parameter as before) and a top-level key that is itself a `!ref:` to a plain
   value (`label_names: !ref:standards_names`, `_Builder.chain_values`); a slot a class declares for a card still says
@@ -244,7 +244,7 @@ Each is a record of `docs/architecture.md`; its heading starts with the words qu
   reads none of its graphs is in `app.TURN_FREE`; a run takes the lock only to read the document and to keep the
   run. A new route that reads the graph list or a document never joins `TURN_FREE`; `page_blueprint` never takes
   the lock. (`tests/test_studio_threads.py`)
-- **VS Code is started on the editor's machine, never named by the page** (user request 2026-12-03): `POST …/vscode
+- **VS Code is started on the editor's machine, never named by the page** (user request): `POST …/vscode
   {node}` → `Studio.open_in_vscode` → `vscode.open_file` (`code --goto`, else a macOS installation's command line) on
   a file of the graph only — the node's `loc`, else the graph's own. It changes nothing; a body without `node` starts
   nothing (what another site can post unasked). The page asks before opening unsaved work (`vscode.saveFirstQuestion`)
@@ -337,7 +337,7 @@ there. The editor's part (`tests/test_graph_settings.py`):
   (`tests/test_canvas.py::TestUndoRedo`)
 - **Groups live in the sidecar's `groups:` block only,** stored as the page spelled them; the server reads inside
   one only to follow a rename. (`tests/test_layout.py::TestGroups`)
-- **A box's direction lives in the sidecar's `directions:` block** (user request 2026-12-03): `{holder:
+- **A box's direction lives in the sidecar's `directions:` block** (user request): `{holder:
   top-to-bottom}` for a sequence's or a stream's box; left to right is no entry. Which cards a box places never depends
   on it; the page draws a turned box (`sequences.placeDown`, `boxFaces`) and the server's first layout stacks its rows
   (`layout._rows_down`). Whatever re-keys positions re-keys the directions. A turn keeps the box's corner and moves
@@ -345,7 +345,7 @@ there. The editor's part (`tests/test_graph_settings.py`):
   (`clearance.clearTurned`, the entry's `moved`); under a scope it moves nothing. (`tests/test_box_directions.py`,
   `tests/test_canvas.py::TestBoxDirections`, `frontend/src/__tests__/{boxdirections,clearance}.test.ts`) arch: "A box
   runs left to right or top to bottom".
-- **A node's connector sides live in the sidecar's `sides:` block** (user request 2026-12-03): `{node: {inputs?,
+- **A node's connector sides live in the sidecar's `sides:` block** (user request): `{node: {inputs?,
   outputs?}}`, one of `layout.SIDES`; a node without an entry follows the drawing (`sides.drawnSides`). Whatever
   re-keys positions re-keys the sides (a rename, a list's member shifts and reorders, and their undo). A subgraph's
   `<in>` / `<out>` takes a side though no command acts on it: its menu offers the connectors it has, and a selected
@@ -379,7 +379,7 @@ there. The editor's part (`tests/test_graph_settings.py`):
 
 ### Scopes and opened configs
 
-- **The scope is the bar's; a step that runs a config opens it** (user request 2026-12-02): ONE chooser in the bar
+- **The scope is the bar's; a step that runs a config opens it** (user request): ONE chooser in the bar
   (`panels/ScopeChooser.tsx`) holds a graph's scopes for the tab's life — and the chain of opened configs with them, in
   `sessionStorage` (`scopes.REMEMBERED_KEY`), so a reload keeps both, never another tab or a file; Run, the plan and Run all send them (Run all's
   tick boxes are the same choice), and the graph answer carries `scopes` (`declared_scopes`). A card whose class an
@@ -391,7 +391,7 @@ there. The editor's part (`tests/test_graph_settings.py`):
   settings as a HELD text included last (`passed_over`) — the precedence of `recordstream run <config> key=value`: a
   passed value wins over the config's own and its scope's. Never a subprocess for it. (`tests/test_run_config.py`,
   `frontend/src/__tests__/scopes.test.ts`) arch: "A step that runs a config opens it, and the bar holds the scope".
-- **A ticked scope is DRAWN** (user request 2026-12-03): `GET …/scoped` (`Document.under`) is the graph as confluid
+- **A ticked scope is DRAWN** (user request): `GET …/scoped` (`Document.under`) is the graph as confluid
   reads it under the scopes — the `document` stage's drawing, with every plain value the `settled` stage delivers
   differently laid on its card (`_deliver`: a top-level key a scope sets) — never a merge of the editor's own. The page
   draws that model in place of the graph's (`scopes.drawnGraph`) and keeps the graph's answer for every write. **An edit
@@ -400,7 +400,7 @@ there. The editor's part (`tests/test_graph_settings.py`):
   such gesture calls it), and a move of a card only the scope draws is the page's alone. (`tests/test_scoped.py`,
   `tests/test_canvas.py::TestTheCanvasUnderAScope`, `frontend/src/__tests__/scopes.test.ts`) arch: "The canvas shows
   the graph under the ticked scope".
-- **A step's settings are drawn too** (user request 2026-12-03): `under(scopes, passed)` lays them as a run does
+- **A step's settings are drawn too** (user request): `under(scopes, passed)` lays them as a run does
   (`passed_over`) and marks every parameter they REACH — found by loading once with each value replaced by a mark
   (`_under_step`), never by comparing values alone: a step that hands the file's own value still sets it. Those values
   are read-only; structural gestures stay open without a scope while the settings write or leave out no card
@@ -458,25 +458,24 @@ there. The editor's part (`tests/test_graph_settings.py`):
 
 ## Standing user rulings
 
-- 2026-09-28: the class-vocabulary slot is `classes` (§6, decision A). 2026-09-29: changes stay in the editor
-  until Save; New… writes its file at once; reuse is copy, template or include; Shift+click adds to the selection.
-  2026-10-04: the built page is committed inside the package (decision B).
-- 2026-10-05: a graph and its settings are two files, and a setting names its node; `?only=settings` saves each
-  change at once, the settings file alone; a rooted graph's inputs are one HOST card; a class that is not an op is
-  a card of its own.
-- 2026-10-08: a domain package depends on the editor, never the reverse; the tests use synthetic documents only —
-  a graph SHAPED like a domain's, never the domain's file, whose shipped graphs are pinned in its own suite.
-- 2026-10-09: any node whose result is a number meets a number setting. 2026-10-15: the README is the short PyPI
-  page, the depth in the topic pages. 2026-10-16: a plugin's list is asked again only on "↻ ask again".
-- 2026-10-14: one editor — the older one was deleted before the first release and does not come back; a parameter
-  ONE node of the drawing has may be written bare in the settings file; the user documentation names neither the
-  workspace nor a dependent.
-- 2026-10-28: the file browser's shortcut list is fixed (`PLACE_VARIABLES`), with no override variable.
-  2026-11-25: a `!ref:` to a top-level plain value is a read-only field, not a card; a traced entry's picture is
-  recordstream's; `open` on a graph's file opens the browser on that graph.
-- 2026-11-26: the repository is public; each release raises every workspace floor to the newest release and runs
-  the suite there, and a dependent's next release raises its `streamstudio>=` the same way; a sidebar's width is
-  the person's; a full run is a job of the editor.
+- The class-vocabulary slot is `classes` (§6, decision A); changes stay in the editor until Save; New… writes its file
+  at once; reuse is copy, template or include; Shift+click adds to the selection; the built page is committed inside the
+  package (decision B).
+- A graph and its settings are two files, and a setting names its node; `?only=settings` saves each change at once, the
+  settings file alone; a rooted graph's inputs are one HOST card; a class that is not an op is a card of its own.
+- A domain package depends on the editor, never the reverse; the tests use synthetic documents only — a graph SHAPED
+  like a domain's, never the domain's file, whose shipped graphs are pinned in its own suite.
+- Any node whose result is a number meets a number setting; the README is the short PyPI page, the depth in the topic
+  pages; a plugin's list is asked again only on "↻ ask again".
+- One editor — the older one was deleted before the first release and does not come back; a parameter ONE node of the
+  drawing has may be written bare in the settings file; the user documentation names neither the workspace nor a
+  dependent.
+- The file browser's shortcut list is fixed (`PLACE_VARIABLES`), with no override variable; a `!ref:` to a top-level
+  plain value is a read-only field, not a card; a traced entry's picture is recordstream's; `open` on a graph's file
+  opens the browser on that graph.
+- The repository is public; each release raises every workspace floor to the newest release and runs the suite there,
+  and a dependent's next release raises its `streamstudio>=` the same way; a sidebar's width is the person's; a full run
+  is a job of the editor.
 - A periodic autosave, and saving the wires still refused (a Stream's record wires, a flow's), are the user's call.
 
 ## Working on it
