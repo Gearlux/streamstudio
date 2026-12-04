@@ -883,7 +883,7 @@ an older text than its file; a shipped file is never written; importing the edit
 `::TestAShippedGraphThatIncludesAFileShippedBesideIt`, `tests/test_lazy_package.py`,
 `tests/test_logflow_colorize_default.py::test_a_host_mounting_the_editor_keeps_its_environment_and_its_colors`.
 
-## The page in a host's panel speaks through its link and three messages (`?embed=1`, `frontend/src/host.ts`, `link.ts`)
+## The page in a host's panel speaks through its link and its messages (`?embed=1`, `frontend/src/host.ts`, `link.ts`)
 
 **Context.** A host app shows the page in an `<iframe>` of its own page. Its buttons must open a graph on a given tab;
 before it closes the panel it must know whether the person holds unsaved edits; when a Save writes a graph its own
@@ -1581,7 +1581,7 @@ Rejected:
 
 **Consequences.** Every platform integration is a plugin, not a special case. A dependent list re-asks when any field
 of its node changes (the cache key holds every value): a list cheap to ask is assumed. `committed` is part of the host
-contract ("The page in a host's panel speaks through its link and three messages"); a host that never sends `commit`
+contract ("The page in a host's panel speaks through its link and its messages"); a host that never sends `commit`
 is unaffected. The lists are process-level state like the catalogue (`lookups._FOUND`).
 
 **Example.**
@@ -1650,7 +1650,7 @@ Rejected:
 
 **Consequences.** Any form that reads the schema can gray the same way; one that does not shows the field live. A
 malformed declaration grays nothing rather than taking a field away. `values` is part of the host contract ("The page
-in a host's panel speaks through its link and three messages"); a host that never sends it gets the node's values.
+in a host's panel speaks through its link and its messages"); a host that never sends it gets the node's values.
 Values are compared as text, because a host sends what its own field holds.
 
 **Example.**

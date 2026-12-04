@@ -494,7 +494,7 @@ and with its reason in `docs/architecture.md`:
    `…` browser and lists. `docs/settings.md` → "Pickers".
 7. **Embedded mode** — `?embed=1`, the page under a prefix (`/studio/`), and its `state` / `saved` / `open` messages.
    `docs/hosting.md` → "The page in the host's panel"; architecture → "The page in a host's panel speaks through its link and
-   three messages".
+   its messages".
 8. **Loading speed** — `import streamstudio.app` 6.2–8.0 s → 0.2 s, no torch (step 3 left the package root with no
    second half to be lazy about). Architecture → "A host mounts the editor through a name and four methods".
 
