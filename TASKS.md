@@ -1,65 +1,202 @@
 # streamstudio — backlog
 
-Open work for this project. Cross-cutting / multi-project initiatives live in the
-workspace root `TASKS.md`. Completed items are not archived here — git history is the record.
+Open work for this project. Work that spans projects — agent tools for graphs and nodes, the rewrite's phase 5 — is
+in the workspace root's `TASKS.md`. Finished items are deleted; git history is the record.
 
-- [ ] **A closed terminal sometimes still ends the editor with exit code 120** @medium @bug — the nightly run of
-  2026-10-14 failed `tests/test_recovery_process.py::test_a_closed_terminal_window_keeps_the_work_although_nothing_can_be_printed`
-  with `assert 120 == 0` (1 of 29 recorded runs, `aisland tests report streamstudio`). 120 is Python's exit code when
-  its final flush at shutdown fails — the case `cli._terminal_gone` exists to prevent, so some write still reaches the
-  closed terminal after it ran. The failed assertion is on the exit code only, so whether the work was kept that time
-  is not known. NOT reproduced 2026-10-15 in 92 runs: 12 idle and 20 beside 16 busy processes (load ≈12) through a
-  harness that traced every stdout/stderr write, 60 of the real test with `--cov=streamstudio` beside 12 busy
-  processes — every one exit 0 (at 1 in 29, 92 clean runs had a 4 % chance). The trace of the exit path: SIGHUP →
-  stash → `Unsaved work … is kept` fails `EIO` → `_terminal_gone` (fds 1, 2 → /dev/null) → exit 0; a write to a pty
-  whose master is closed failed `EIO` 40 of 40 times; the request thread's access-log line lands 0.4 ms before the
-  close and, late, is flushed after `_terminal_gone`. No path found leaves a failed write pending at the final flush.
-  Since 2026-10-15 the test's child notes every write in a trace (`TRACED_EDITOR_CLI`) and a failing exit prints it
-  from the moment the terminal closed — shown on a copy where the redirect never happens: `exit 120`, then `atexit` and
-  `stdout.flush failed: OSError(5, 'Input/output error')`. When it fails again, read that output for the write. The
-  other lever, fds 1 and 2 to /dev/null at once on SIGHUP, is a behaviour change (a SIGHUP sent by hand to an editor
-  whose terminal is open would silence its last line) — decide with the user. @2026-10-15
-- [ ] **A SAVED `!ref:` into a parameter is drawn without its types meeting** @low @bug — measured 2026-10-09: `samplerate: !ref:up_rate` with `up_rate` a value node offering `object` derived with no problem and the wire drawn (`up_rate → upsample_rate.samplerate`), while drawing the same wire is refused (`up_rate.object (object) cannot be wired into upsample_rate.samplerate (number): the types do not meet`). The reference resolution (`_Builder.resolve_references`) does not apply `wire()`'s meet check. Decide with the user whether a saved mismatch becomes a problem. @2026-10-09
-- [ ] **A second Set source… after Escape did not open once in a full run** @low @test — measured 2026-10-05 at load ~105: `tests/test_canvas.py::TestTheCatalogueIsAskedForOnFirstNeed::test_nothing_asks_while_the_page_opens_and_the_first_surface_asks_once[set-source]` timed out at its SECOND `show` (`tests/test_canvas.py:1085` → `Locator.wait_for: Timeout 30000ms exceeded … waiting for locator("[data-dialog=\"set-slot\"]") to be visible`) after Escape had closed the first dialog; it passed alone, and the cause is not known yet. Reproduce it under load first (several full runs, or the test repeated beside a CPU hog) before changing anything. @2026-10-05
-- [ ] **Renaming or removing a node a setting names is refused instead of following it** @low @feature — measured 2026-10-05: with `pane.settings.yaml` holding `flow.first.op.level: 0.9`, `POST …/rename {node: first, new: head}` and `DELETE …/steps/first` answer `400 … pane.settings.yaml:1:1: flow.first.op.level is not a setting of pane …` (pinned by `tests/test_graph_settings.py::TestTheEditorHoldsTheSettings::test_a_node_a_setting_names_is_not_removed_or_renamed_from_under_it`). A rename could re-key the line (`flow.head.op.level`) in the same edit, and a removal drop it; decide with the user. @2026-10-05
-- [ ] **No gesture drops a setting back to the graph's own value** @low @feature — a setting stays in `<graph>.settings.yaml` until its line is removed by hand; typing the graph's value writes that value as a setting. A "back to the graph's value" on a settings field (a route removing the line, `settings.set_setting`'s sibling) would let a shipped graph's later default reach it again. @2026-10-05
-- [ ] **A node inside a subgraph is set through its class, never its name** @low @feature — a setting names a flow step of the TOP level (`flow.<step>.op.<param>`) or a top-level key; an inner node (`prep/grey`) falls back to its class, refused when the class is used twice. No shipped graph with an `app:` block has a subgraph (measured 2026-10-05). Its key would be the path into the subgraph's `steps:`. @2026-10-05
-- [ ] **An editor started on its own still waits ~6 s for its first graph list over the shipped panes** @small @perf — measured 2026-10-02 after the short-name lookup went entry point by entry point: over copies of a signal project's 21 annotation pane graphs, `streamstudio <folder>`'s first `GET /api/graphs` takes 6.1–7.9 s (5.7–7.9 s before; the second 0.003 s), because nothing has imported that project yet, so nothing ranks its entry points first, and the walk loads 85 entry points — every backend listed before it, `raidar.ultralytics` and `deltaid.tensorflow` included — until its detection entry point (116th listed) registers `WindowSignal`. A host app that has already imported the package is not affected (annotaide: 13.9 s → 1.1–1.4 s). Lever: rank the not-yet-imported entry points by a cheap static hint before importing (a `class <Name>` match in the entry point's own source files), keeping the import as the only proof. @2026-10-02
-- [ ] **A short class name two installed classes share is drawn as the first one the lookup imports, while a run refuses it** @low @bug — measured 2026-10-02 in a fresh process on `_target_: FourierOp` (a package's NumPy and torch Fourier modules both register it; 18 short names are shared with every package installed, none in a shipped graph): the lookup draws the NumPy op; a run refuses it (`AmbiguousClassError 'FourierOp' is registered by 2 classes …`). Since 2026-10-05 the editor never imports every package (the catalogue is built by a helper process), so the card no longer flips to `cannot resolve the class 'FourierOp'` once the catalogue was opened — it keeps drawing the NumPy op. Workaround (`docs/editor.md` → What is not there yet): the dotted spelling `_target_: <package>.fourier.FourierOp`. Fix options: import the rest of the defining package before answering (14 of the 18; measured +0.12 s warm, +9.5 s cold on the sink graph), or have the card say the name may be shared — the helper's list names every class that shares it. @2026-10-02
-- [ ] **Two editors started on the SAME port at the same moment: the loser dies with werkzeug's error, not streamstudio's refusal** @low @bug — measured 2026-10-02 on a scratch copy with a 5 s build: two `streamstudio <folder> --port 8193` starts both passed the port check, the start check's lock released them one after the other, and the second exited with `Address already in use / Port 8193 is in use by another program` instead of streamstudio's own "already running" line. A start that comes AFTER the build is refused correctly (the port is asked again once the page is current). The fix is to hold the port from the first probe until the server binds. Two plain starts at the same moment collided the same way before the page check existed. @2026-10-02
-- [ ] **`npm run build` needs a `python3` command, which python.org's Windows installer does not provide** @low @chore — the hand build is `python3 ../streamstudio/page.py begin && npm run build:page && python3 ../streamstudio/page.py` (`docs/development.md` "Building the canvas page"); a server's START runs `build:page` and needs only Node, so only a developer editing the page on Windows (python.org installs `python` and `py`, not `python3`) is affected. Lever: run the two steps through a one-line `node` script that picks `python3`, `python` or `py`. @2026-10-04
-- [ ] **Whether `npm ci` runs is decided by file times, so a branch switched away and back can cost one unneeded install** @low @perf — measured 2026-10-02: `package-lock.json` rewritten with identical bytes and a newer time, plus one src change, made the start print `installing the page's libraries first (npm ci) — the first time takes about a minute` and run `npm ci` again. Recording the lock's content hash at install time would avoid it; the `docs/development.md` and the architecture record state today's rule and its cost. @2026-10-02
-- [ ] **A card added beside a top-level key named like one of its settings receives that key at load, drawn as no wire** @low @bug — measured 2026-10-05: in `source: !class:…FilesSource {files: [a.png]}` / `stream: … {source: !ref:source}`, a card added with `add_node("recordstream.ops.contract.ClassNamesScan", {})` (`class_names_scan: …ClassNamesScan {}`) loads with `class_names_scan.source` = the FilesSource (confluid hands a top-level key to every same-named parameter), while the canvas draws no wire into it and `check()` finds nothing. The card's own NAME is guarded by the move-out rule (`Document._free_key`); its parameters are not. Options for the user: refuse the add naming the key, draw the hand-over as a wire, or a documented limit. Pre-existing for any hand-written card. @2026-10-05
-- [ ] **The catalogue files 35 ops under Values** @low @bug — measured 2026-10-05 over 829 classes: `palette.kind_of` answers `value` where `document._kind_of` derives `op` for an untagged class whose `__call__` takes the record (`recordstream.core.wrappers.FilterOp`, `WrappedOp`, `recordstream.ops.contract.WiredEntries`, `matrainer.metric_names.MetricNames`, Keras and fastai losses, the framework model classes), and `value` where it derives `source` for 45 more. The Nodes sidebar files them under Values; an add follows the DOCUMENT's kind (`add_step` hands only true non-ops to `add_node`), so nothing is misplaced — the folders are. Make `kind_of` follow `_kind_of`'s order, or tag the classes upstream. @2026-10-05
-- [ ] **The palette's meta line says only where an op goes** @low @ui — opened by a wire dragged out of the root's `classes`, it reads `… · an output giving List[str] · nothing feeds contract — a step can only be inserted after another one`, while a card picked there is added and wired (`cards.ts`); the Nodes sidebar's footer (`Click adds after stream.ops[0]`) says the same of a class that becomes a card. Say both: where an op goes, and that any other class is a card of its own. @2026-10-05
-- [ ] **Save the wires still refused: a Stream's record wires and a flow's** @medium @feature — since 2026-10-04 a drawn wire into a root's slot or record entry, or a card's single slot, is saved (`Document.add_wire`); two kinds are still refused in one line: a record wire or a wire into an `ops[i]` member on a Pipeline (`This wire would change the order of the steps — the editor can't save that yet.` — they ARE the list's order, so saving one is a REORDER of `ops:`), and every wire of a `flow:` (`The editor can't save wires in this kind of graph yet.` — a step's `from:` / `bind:` / gate, a patch of the step's own mapping). Also refused: a wire inside a subgraph, and from a card inside a list member (`stream.ops[1].op`, which no `!ref:` can name). Each is a located text patch like the others; decide the gesture for a reorder (a drawn record wire moves which member?) with the user first. @2026-10-04
-- [ ] **The page's bundle crosses vite's 500 kB warning** @low @chore — measured 2026-10-01: `npm run build` → `dist/assets/index-*.js 510.28 kB │ gzip: 166.94 kB` (after the review fixes; 507.64 kB before them) and `(!) Some chunks are larger than 500 kB after minification` (486.27 kB before phase 4a's page half). The build still succeeds; the page loads one script. Split React Flow and React into their own chunks (`build.rollupOptions.output.manualChunks` in `frontend/vite.config.ts`) rather than raising `chunkSizeWarningLimit`; `tests/test_host.py::TestTheMount::test_the_checkouts_built_page_and_every_asset_it_names_answer_under_the_prefix` then pins every chunk under a mount prefix. @2026-10-01
-- [ ] **In a host's panel the side panel is a fixed 320 px that cannot be hidden** @low @feature — measured 2026-10-01 (the review of the mount): at 900x700 the canvas is 580 px wide, 280 px with the Nodes sidebar open; the panel now opens a graph FITTED, which shows the shipped Bluetooth pane's 30 cards at zoom 0.057 — the whole graph, no text readable until zoomed. A way to fold the side panel (a button on its tab strip; kept in the link like `?tab=`) would give the canvas the panel's full width. @2026-10-01
-- [ ] **Run of a files graph in a mounted editor cannot use the files the host holds** @low @feature — measured 2026-10-01 (the review of the mount): `read_recording_files.yaml`'s `FilesSource` is wired but empty — the workspace fills its `files` when IT runs the graph — so Run in the editor is refused (now in words: `… stream.source (FilesSource) yields no records … what <host> fills into it when <host> runs this graph is not handed to the editor; spell what the source reads (a folder, files) to run it here`). Running it on the host's files needs a host contract for a SOURCE (a `HostRecord` fill reaching `stream.source`, or the host answering a record for a graph whose own source yields nothing); decide with step 2 (the workspace mounts the editor). @2026-10-01
-- [ ] **The run panel shows only `error` for a failing step; its message appears only on the canvas card** @low @feature — measured 2026-10-02 in a host's panel: the fft pane's graph, `fft_size` 0 (unsaved), Run → the panel reads `stream.ops[0] ok 0.02 ms 0 | stream.ops[1] error 0.02 ms 0`; clicking the row adds nothing, and the page's text holds no `window length` anywhere. The run answer carries `{'error': 'ValueError: window length n must be positive; got 0'}`, and it shows on the canvas card only after the card is clicked — in a half-width panel the cards are a few pixels tall. Show the failing step's message in its run-panel row (or under it). @2026-10-02
-- [ ] **A host's fills do not reach an op inside a subgraph step** @low @feature — `app._fill` sets a `HostRecord.fills` group on the TOP-LEVEL ops only (a `flow:`'s steps, the `Stream`'s `ops` members, `_top_ops`); an op inside a `Subgraph` step keeps its own `start_s` / `f0_hz`. No shipped pane has one today (measured 2026-10-01: the 16 view documents are flat). Reaching them needs the subgraph's built inner ops (`recordstream.flow.subgraph`) and their document names (`prep/grey`). @2026-10-01
-- [ ] **`set_param` on a value written over several lines takes the comment line below it** @low @bug — measured 2026-10-01: `YamlText(text).set_kwarg(…, "keys", {"a": "c"})` on `op: !class:x.Y` / `  keys:` / `    a: b` / `  # the next knob` / `  level: 0.5` gives `keys: {a: c}` / `level: 0.5` — the own-line comment that belongs to `level` is gone, because the replaced span runs to the block value's end mark (the NEXT token, past the comment lines). `YamlText.set_marker` (the slot route, 2026-10-01) stops at the value's last line of content (`_last_content_line`); `set_kwarg` could do the same. Pre-existing. @2026-10-01
-- [ ] **Two refusals name no `file:line:col`** @low @bug — measured 2026-09-28 through the routes on synthetic graphs: `POST …/rename` to a taken name → `'gain' is already a node (the nodes are: ['gain', 'clip'])` (re-measured 2026-09-29); a refused `POST /api/runs/<run>/rerun` → `…/pets.yaml:stream:stream.ops[1]: limit must be positive, got -1` (a path and a node, no line). `set_param`'s refusal already names `…/clip.yaml:5:9`, and the model holds every node's location. @2026-09-28
-- [ ] **A `recordstream.transform.Pipeline` flow step switches off the whole flow's canvas check** @medium @bug — the deriver builds a `Subgraph` marker so the chain check stays on (a defect two steps after a subgraph is now reported at its node), but a `Pipeline` marker is still left unbuilt, and the same defect behind a Pipeline step gives `check() -> []` (measured 2026-09-29). Building a Pipeline marker the same way is the likely fix; its members are named differently on the canvas, so decide the scope first. Pre-existing. @2026-09-29
-- [ ] **A flow step whose op holds nested markers (`ConfigureOp(ops: […], target: …)`) switches off the whole flow's canvas check** @medium @bug — `document._build` builds nothing whose settings hold markers, and `_chain_problems` skips the flow when any step has no instance. Measured 2026-10-01 on copies of a rooted detection-model pane graph (`threshold_detector_model.yaml`) with a head step `floor_first: {op: !class:<package>.processing.NoiseFloorEstimate {}}` (it reads `spectrogram`, which nothing before it produces): as shipped, `Document.open(p).check()` → `[]`; with the `threshold` step's `ConfigureOp` replaced by a plain `Threshold(field: spectrogram)` → `[…:floor_first: NoiseFloorEstimate needs the record entry 'spectrogram', which nothing before it produces — the chain has input, signal, target at that point …]`. So that graph's `contract:` root changes what is drawn (its host card holds the contract's three inputs, where an unrooted `<host>` grows whatever the steps read) but refuses nothing yet. The sibling of the Pipeline item above (the `Subgraph` builder is the precedent); `tests/test_document.py::test_the_detection_models_root_is_what_its_chain_is_checked_against` runs on the plain-`Threshold` copy until then. Pre-existing. @2026-10-01
-- [ ] **The editor never checks a `contract:` root's `records`** @low @bug — measured 2026-10-01 on copies of that rooted detection-model pane graph (root `records: {input: Image, target: Boxes}`): `records: {nonsense: Image}`, `records: {input: Imagee, target: Boxes}` and a `records` naming `signal` (which the chain's closing `SelectFields` drops) each give `Document.open(p).check() == []`, while the same typo in `inputs` is refused (`input 'signal' declares the type 'Signall', which is neither a graph slot type … nor a registered item type at …:94:11`). `document.py` hands `records` only to recordstream's `GraphContract.check_declaration()`, which checks the kinds of `inputs` and `outputs` and never `records`, and nothing holds `records` against what the chain's last step hands back. Today only its own project's test guards that file. @2026-10-01
-- [ ] **Renaming a step that a QUOTED flow-style `bind:` names is refused** @low @bug — `bind: {label: 'b[image]'}`, then rename `b` → `bb`: `replace_scalar_edit` drops the quotes, the text stops loading, and the rename is refused (`rename 'b' to 'bb' refused … does not load: ParserError …`); nothing is written. Keep the scalar's quoting style when patching it. Pre-existing (measured 2026-09-29). @2026-09-29
-- [ ] **Rename accepts YAML-special names and writes them unquoted** @low @bug — measured 2026-09-29: rename `probe` → `~` answers 200 with nodes `['None', 'mask']`, and the next edit by the answered name gives `404 no node '~'`; the same for `true` → `True` and `'q'` → `q`. `rename` keeps its old, unvalidated name rule (the new-step rule `[A-Za-z_][\w-]*` does not apply to it). Refuse such names like a new step's, or quote the key. Pre-existing. @2026-09-29
-- [ ] **One non-UTF-8 `*.yaml` in the graph folder breaks the whole graph list** @medium @bug — measured 2026-09-29: `GET /api/graphs` answers `400 {'error': "'utf-8' codec can't decode byte 0xff in position 0: invalid start byte"}`, naming no file, because the list derives every file to answer `kind` (next item). The list should answer every readable graph and show a bad file with its problem (or leave it out), naming it. An UNREADABLE file opened with File ▸ Open is already a 400 naming it. Re-measured 2026-09-29 through the recovery dialog: with a kept graph whose file is not UTF-8, the start comes up and the dialog names the file (`…/flow.yaml cannot be read: it is not UTF-8 text (byte 0xe9 at position 5)`), but **Open the saved files** answers `400 {'error': "'utf-8' codec can't decode byte 0xe9 in position 5: invalid continuation byte"}` although the recovery file WAS removed, and `GET /api/graphs` stays a 400 until the file is fixed — so the page opens on nothing. Pre-existing. @2026-09-29
-- [ ] **`Studio.graphs()` derives every listed document to answer `kind`** @low @perf — each file opened with File ▸ Open makes every `GET /api/graphs` more expensive (not measured). Read `kind` from the root keys without a full derive, or cache it per text. Since 2026-09-29 `streamstudio stop` asks `GET /api/graphs` (which graphs are unsaved) and waits at most `cli.ASK_TIMEOUT` = 5 s: on a large folder the question can time out, and the stop line then leaves out where the unsaved work went (the work is still kept — the editor writes it as it stops). Pre-existing. @2026-09-29
-- [ ] **A graph with no sidecar opens at zoom 1 with its right-hand cards behind the side panel** @low @ui — measured 2026-09-29 on a `FilesSource` + 5-op Stream in the standalone editor: `stream`, `stream.ops[3]` and `stream.ops[4]` sit behind the side panel (canvas right edge 1020), because the server's layered layout puts one column per step and the top level opens at zoom 1. Inside a host's panel the top level already opens fitted (`fitOnOpen`); the standalone page does not. Fit (or lay out inside the visible canvas) on the first open of a graph with no saved positions. @2026-09-29
-- [ ] **Right-click ▸ Add Group drops the box exactly where you clicked, even over cards** @low @ui — Graph ▸ Add group searches for free canvas near the middle of the view (`groups.placeBox`); the right-click item passes the click point and skips the search (`frontend/src/App.tsx` `addGroup`), so the box can cover cards it does not hold. Run the same search starting from the click. @2026-09-29
-- [ ] **No gesture adds a member at the START of an op list** @low @feature — review P11, measured 2026-09-29 on `demo.yaml`: dragging a wire out of `stream.ops[0]`'s `record` input and dropping it on empty canvas gives the palette meta line `156 of 447 classes · an output giving Record · nothing feeds stream.ops[0] — a step can only be inserted after another one`; the same gesture on `stream.ops[2]` says `added after stream.ops[1]`. `POST …/steps` takes only `after` (a member) or `list` (append), and the sidebar, the palette and paste only insert after a member or at the end, so index 0 is reached only by deleting the members before it. The approved scope asked only for "after the selected member / at the end", so this is a gap in the design, not a defect — but the message says "step" where a Pipeline shows members. Options: a `before` field (or `list` + `index`), and member wording in that message (`frontend/src/App.tsx`, the `nothing feeds …` line). @2026-09-29
-- [ ] **Paste, Insert template and Insert steps file still choose their place by the flow rule on a Pipeline** @low @feature — their routes take only `after`, while `POST …/steps` also takes `list` (2026-09-29). After a selected member, or after the last member, they work; into an empty `ops: []` with nothing selected they are refused. Give them the same `{after} | {list}` choice (`frontend/src/oplists.ts::insertTarget` already computes it). @2026-09-29
-- [ ] **Adding to or removing from an op list written in an INCLUDED steps file is refused** @low @feature — `… comes from <file>; edit that list there` (the same rule as Copy/Paste of members; flow steps in an included file CAN be edited). Lifting it means patching the included file's text as `set_param` already does for flow steps. @2026-09-29
-- [ ] **Renaming a node after a PARTIAL move is held loses the renamed node's saved position** @medium @bug — measured 2026-09-29: sidecar `a=(100, 0)`, `b=(500, 500)`; `set_positions({a: (111, 0)})`; rename `b` → `c`; then `c` is laid out afresh at `(380.0, 200.0)`, not `(500, 500)`. `Document._rekey` renames only the HELD positions when some are held and does not merge in the sidecar's first — the op-list shifts (`_shift_members`) already merge and mark the held map whole; the plain `set_positions` / rename paths kept the older behaviour. @2026-09-29
-- [ ] **Removing a flow step takes the comment written above the NEXT step** @low @bug — the flow-step twin of the op-list rule fixed 2026-09-29 (a comment on its own line above a member belongs to that member, `Document._member_start`): removing a flow step still ends its lines at the next step's key (`pair_stop_line`), so an own-line comment written above the next step goes with the removed one. Measure on a three-step flow with a comment above the third, then apply the same ownership rule. @2026-09-29
-- [ ] **A request still being handled when the editor stops is not waited for** @low — the stop's `Studio.stash()` runs on the main thread while Flask's request threads are daemon threads, so an edit arriving in the same moment as the stop may or may not be in the recovery file. Not reproduced; measure with an edit sent in the same instant as SIGTERM before deciding on a drain. @2026-09-29
-- [ ] **Two edits of ONE document at the same moment are not serialized** @low — `document._DISK_LOCK` covers the disk (loads, saves, reads); the in-memory history and texts of a document are not locked, so two `POST …/param` requests arriving together (Flask serves threaded — a page and an agent's tool) could interleave. Not reproduced; measure with two threads before deciding on a per-document lock. @2026-09-29
-- [ ] **A Save refused for the positions sidecar has already written the graph** @low @bug — measured 2026-09-30: a graph folder `chmod 555` holding a writable `demo.yaml`, one value edit and one moved node, then Save → `400 …/demo.layout.yaml: Permission denied`, with `demo.yaml` ALREADY rewritten (the graph still loads; only the positions are lost). `Document.save` writes the YAML files, then `layout.write_sidecar`; `Document._refuse_unwritable` checks the YAML files only. Same at HEAD before 2026-09-30 — not caused by the texts= change. Decide whether the sidecar joins the check (its refusal message would then change from `…: Permission denied` to `… cannot be written: Permission denied`). @2026-09-30
-- [ ] **Save As cannot rescue a graph out of a read-only folder once a steps file was moved out and not saved** @medium @bug — review R4-4, measured 2026-09-30 through the routes on a synthetic `run.yaml` (a `Stream` whose `ops[1]` is a subgraph): Move to its own file… `stream.ops[1]` to `prep.steps.yaml`, `chmod 555` on `graphs/`, an inner edit (`200 dirty=True` — a load writes nothing, so only Save needs the folder), then `POST /api/graphs/run/save-as {path: other/run2.yaml}` with `other/` writable → `400 …/graphs/prep.steps.yaml cannot be written: Permission denied`. `Document.save_as` writes every held steps file back to its OLD path (`_save_as_write` writes `others` at their keys, and `rebase_includes` makes the new graph say `steps: {include: ../graphs/prep.steps.yaml}`), so the obvious way out of a read-only folder is refused. When the review measured it (and at HEAD) the refusal came AFTER `other/run2.yaml` was written, and a fresh `confluid.load(other/run2.yaml)` raised `ConfigFileNotFoundError: …/other/run2.yaml includes ../graphs/prep.steps.yaml: Not found`; re-measured on the working tree the same refusal writes nothing (`other/: []`, `::TestASaveTheDiskRefusesWritesNothing`). Decide whether Save As carries a steps file that was never saved beside the new graph (its `include:` then names `prep.steps.yaml`). @2026-09-30
-- [ ] **Move to its own file… on a graph that is a symbolic link to a FILE puts the steps file beside the LINK** @low @question — measured 2026-09-30: `served/demo.yaml` → `shared/demo.yaml`, an inline subgraph `prep`, the editor serving `served/`; `POST /api/graphs/demo/subgraph/prep/extract {}` then Save wrote `served/prep.steps.yaml` and `shared/demo.yaml` now says `steps: {include: ../served/prep.steps.yaml}` — it loads, but the real graph now depends on the served folder, while every include is otherwise read beside the real file (`Document._folder`). The default target is `document.path.parent` (`app.Studio.extract_steps`); decide whether it should be the real file's folder. @2026-09-30
-- [ ] **Check graph reports a problem on annotaide's two shipped sink templates** @small @decision — `annotaide/annotaide/workspaces/{classification,detection}/sink.yaml` declare `outputs: {sink: Sink}` and deliberately wire no sink (the person connects one; annotaide's `tests/test_template_twins.py` pins `GraphContract.check()` refusing with `'sink' is not delivered`). `Document.check()` reports it as `contract.sink (Sink) is required and nothing is wired into it` at `sink.yaml:31:11` (`:35:11` for detection; measured 2026-10-02) while the two `model` twins, whose Stream likewise has no source, check clean. Decide whether an open template slot is a problem the canvas shows, or a state it names differently. Decide together with the next item. @2026-09-30
-- [ ] **Check graph reports three problems on annotaide's classification WORKSPACE file** @small @decision — beside the sink templates above: `Document.open(Path("annotaide/annotaide/workspaces/classification.yaml")).check()` answers `workspace.graphs.source: workspace.graphs.source has no output socket at …/classification.yaml:10:12`, `workspace.graphs.source.stream (Stream) is required and nothing is wired into it at …:16:13` and the same for `classes (List[str])`, while `detection.yaml`, `restoration.yaml`, `segmentation.yaml` and `signal.yaml` of that folder check clean (measured 2026-09-30; the file was last changed 2026-09-28 and the day's merge did not touch it). It shows only when someone opens `streamstudio annotaide/annotaide/workspaces`. The `GraphContract` held in a `Workspace`'s `graphs:` is a DECLARATION of what another graph must deliver, not a node of this document. Decide with the sink-template item: the editor stops listing a declared contract's open slots as problems, or this is accepted and recorded. @2026-09-30
-- [ ] **A `contract:` root that differs from what the host supplies goes unnoticed: an input no step reads gets no note, and an input taken out is not missed** @low @decision — measured 2026-10-01 on a copy of a signal project's `selection_stats.yaml` pane whose root says `inputs: {input: Signal, regions: Regions, iq_extra: Signal}`: `check()` answers `[]`, and the root card grows an `iq_extra: Signal` output wired to nothing. Adding a step after `window` that reads `iq_extra` by name is then ACCEPTED (`check() == []`), while the host's own check of the same chain, `check_chain(ops, provided=['input', 'regions'])`, refuses it: `ReadsInput needs the record entry 'iq_extra', which nothing before it produces — the chain has input, regions at that point`; on the shipped root the editor refuses that step in the same words. The editor trusts the root over the host, so a root wider than what the host supplies goes unnoticed (the shipped root matches the host exactly). The other direction is as silent (re-measured 2026-10-02): copies of the same file with the root's `inputs` replaced by `{regions: Regions}`, `{input: Signal}` or `{}` (likewise `psd_spectrogram_view.yaml`, `bte_view.yaml`, `power_time_view.yaml`) all answer `check() == []`, and a record without `input` then fails at RUN time on a later entry (`NoiseFloorFromMean needs the input 'spectrogram' (Spectrogram) from the record entry 'spectrogram', which this record does not carry`), because `WindowSignal` and `SelectionPsd` find their `Signal` by TYPE (a blank `field`) and declare no read of `input`, so the chain check has nothing to hold against the root. A note on an unread root input is no drop-in fix: today no step of any shipped pane reads `input` or `regions` by name, so it would fire on every pane until those ops read by name — the lever is the item "Migrate the analysis nodes to `recordstream.Algorithm`" in that project's backlog. @2026-10-01
-- [ ] **On a gated chain the canvas draws an entry wire from only the LAST of the producers that may write it** @low @ui — measured 2026-10-01 on that `selection_stats.yaml` pane (the same before and after its `contract:` root was added): `Document.open(p).model.wires` holds `entry median.noise_floor_db → levels.noise_floor_db` and `entry median.noise_floor_method → levels.noise_floor_method` and none from `mean`, although `method` (`ChooseNoiseFloor`) runs `mean` OR `median` — with `kind: mean` the trace reports `median` `Not run: the floor method chose another node.` and the levels read floor method `mean`. The value comes from whichever gated step ran; draw both gated producers as possible sources (or the wire from where the decision closes). @2026-10-01
+## What the check misses
+
+- [ ] **A `Pipeline` flow step switches off the whole flow's canvas check** @medium @bug — the deriver builds a
+  `Subgraph` marker so the chain check stays on, but leaves a `recordstream.transform.Pipeline` marker unbuilt, and
+  `document._chain_problems` skips a flow in which any step has no instance: a defect behind a Pipeline step gives
+  `check() == []`. Done: the defect is reported at its node. Decide first how the Pipeline's members are named on
+  the canvas.
+- [ ] **A flow step whose op holds nested markers switches off the whole flow's canvas check** @medium @bug —
+  `document._build` builds nothing whose settings hold markers (`ConfigureOp(ops: […], target: …)`), so the same
+  skip applies: a step reading an entry nothing produces is accepted on a rooted graph holding such a step. Done:
+  the chain check runs on that flow and refuses the step. The `Subgraph` builder is the precedent.
+- [ ] **A `contract:` root's `records` are never checked** @low @bug — `records: {nonsense: Imagee}` gives
+  `Document.check() == []`, while the same typo in `inputs` is refused naming the type. `document.py` hands
+  `records` only to recordstream's `GraphContract.check_declaration()`, which checks the kinds of `inputs` and
+  `outputs`, and nothing holds `records` against what the chain's last step hands back. Done: an unknown type and
+  an entry the chain does not deliver are located problems.
+- [ ] **A `contract:` root that differs from what the host supplies goes unnoticed** @low @decision — an input no
+  step reads gets no note (the root card grows an output wired to nothing, and a step reading it by name is then
+  accepted although the host never supplies it), and an input taken out of `inputs` is not missed when the steps
+  find their item by TYPE and declare no read by name. The editor trusts the root over the host. Decide what the
+  check says; a note on an unread input fires on every graph whose steps read by type.
+- [ ] **A saved `!ref:` is drawn without its types meeting** @low @bug — `_Builder.resolve_references` draws the
+  wire of a `<param>: !ref:<P>` without the meet check `add_wire` applies to the same wire when it is drawn, so a
+  mismatch is a problem only when the built class refuses the value (`check()`'s build). Decide with the user
+  whether a saved mismatch is a located problem of its own.
+- [ ] **A card beside a top-level key named like one of its parameters receives that key at load, drawn as no
+  wire** @low @bug — confluid hands a top-level key to every same-named parameter: a card added with
+  `Document.add_node` beside a top-level `source:` loads with its own `source` set to that object, the canvas
+  draws no wire and `check()` finds nothing. `Document._free_key` guards the card's NAME, not its parameters.
+  Options for the user: refuse the add naming the key, draw the hand-over as a wire, or a documented limit.
+- [ ] **A declared contract held in another document is checked as a node** @small @decision — `Document.check()`
+  reports `contract.sink (Sink) is required and nothing is wired into it` on annotaide's two sink templates
+  (`annotaide/annotaide/workspaces/{classification,detection}/sink.yaml`, which leave the sink for the person to
+  wire), and three problems on `annotaide/annotaide/workspaces/classification.yaml`, whose `graphs:` hold a
+  `GraphContract` that DECLARES what another graph must deliver. Decide: the editor stops listing a declared
+  contract's open slots as problems, an open template slot gets a name of its own, or both are accepted.
+- [ ] **On a gated chain an entry wire is drawn from only the LAST producer that may write it** @low @ui — with
+  two gated steps writing one entry (one runs OR the other), `model.wires` holds the entry wire from the second
+  only. Done: both gated producers are drawn as possible sources, or the wire leaves where the decision closes.
+
+## Edits
+
+- [ ] **`set_param` on a value written over several lines takes the comment line below it** @low @bug —
+  recordstream's `flow.yamltext.YamlText.set_kwarg` replaces the block value up to the next token, so an own-line
+  comment that belongs to the NEXT key goes with it; `set_marker` stops at the value's last line of content
+  (`_last_content_line`). Done: `set_kwarg` stops there too, pinned in recordstream.
+- [ ] **Removing a flow step takes the comment written above the NEXT step** @low @bug — `Document.remove_steps`
+  ends the step's lines at the next step's key (`pair_stop_line`). Done: an own-line comment directly above a step
+  belongs to that step, the rule op-list members follow (`Document._member_start`).
+- [ ] **Renaming a step that a QUOTED flow-style `bind:` names is refused** @low @bug — with
+  `bind: {label: 'b[label]'}`, renaming `b` makes `replace_scalar_edit` drop the quotes; the text stops loading and
+  the rename is refused. Done: the patch keeps the scalar's quoting style and the rename lands.
+- [ ] **Rename accepts YAML-special names and writes them unquoted** @low @bug — `Document.rename_node("a", "~")`
+  answers the node `None` (likewise `true`, a quoted name). `rename_node` does not apply the new-step rule
+  (`document._STEP_NAME`). Done: such a name is refused like a new step's, or the key is quoted.
+- [ ] **Renaming a node after a PARTIAL move loses its saved position** @medium @bug — with a sidecar holding
+  `a` and `b`, `set_positions({a: …})` then renaming `b` lays the renamed node out afresh: `Document._rekey`
+  renames only the HELD positions and does not merge the sidecar's first, as `_shift_members` does. Done: the
+  renamed node keeps the sidecar's place.
+- [ ] **Two refusals name no `file:line:col`** @low @bug — a rename to a taken name (`'b' is already a node (the
+  nodes are: […])`, `Document.rename_node`) and a refused `POST /api/runs/<run>/rerun` (a path and a node, no
+  line). Done: both start with the node's location, which the model holds.
+- [ ] **Renaming or removing a node a setting names is refused instead of following it** @low @feature — pinned
+  by `tests/test_graph_settings.py::TestTheEditorHoldsTheSettings::test_a_node_a_setting_names_is_not_removed_or_renamed_from_under_it`.
+  A rename could re-key the line (`flow.head.op.level`) in the same edit, and a removal drop it; decide with the
+  user.
+- [ ] **No gesture drops one setting back to the graph's own value** @low @feature — a setting stays in
+  `<graph>.settings.yaml` until its line is removed by hand (`Document.reset_settings` empties the whole file).
+  Done: a route removing one line (the sibling of recordstream's `flow.settings.set_setting`) and a gesture on the
+  settings field.
+- [ ] **A node inside a subgraph is set through its class, never its name** @low @feature — a setting names a
+  top-level flow step (`flow.<step>.op.<param>`) or a top-level key; an inner node (`prep/grey`) falls back to its
+  class, refused when the class is used twice. Done: a key that is the path into the subgraph's `steps:`, in
+  `recordstream.flow.settings` and the editor's node list together.
+
+## Op lists, paste, wires
+
+- [ ] **Save the wires still refused: a Stream's record wires and a flow's** @medium @feature —
+  `Document.add_wire` refuses a record wire or a wire into an `ops[i]` member (`WIRE_CHANGES_ORDER`: saving one is
+  a REORDER of `ops:`), every wire of a `flow:` (`WIRE_IN_A_FLOW`: a step's `from:` / `bind:` / gate), a wire
+  inside a subgraph (`WIRE_INSIDE_A_SUBGRAPH`) and one from a card inside a list member. Each is a located text
+  patch; decide the gesture for a reorder with the user first.
+- [ ] **No gesture adds a member at the START of an op list** @low @feature — `POST …/steps` takes `after` (a
+  member) or `list` (append), so index 0 is reached only by deleting the members before it, and the page says
+  `nothing feeds stream.ops[0] — a step can only be inserted after another one` (`frontend/src/App.tsx`). Done: a
+  `before` field (or `list` + an index), and member wording in that line.
+- [ ] **Paste, Insert template and Insert steps file choose their place by the flow rule on a Pipeline** @low
+  @feature — `Studio.paste`, `insert_template` and `include_steps` take only `after`, so into an empty `ops: []`
+  with nothing selected they are refused. Done: the `{after} | {list}` choice `POST …/steps` has
+  (`frontend/src/oplists.ts::insertTarget` already computes it).
+- [ ] **Adding to or removing from an op list written in an INCLUDED steps file is refused** @low @feature —
+  `… comes from <file>; edit that list there` (`document.py`); flow steps in an included file can be edited. Done:
+  the included file's text is patched, as `set_param` does.
+- [ ] **The catalogue files ops under Values** @low @bug — `palette.kind_of` answers `value` where
+  `document._kind_of` derives `op` for an untagged class whose `__call__` takes the record
+  (`recordstream.core.wrappers.FilterOp`, `WrappedOp`), and `value` where it derives `source` for others. An add
+  follows the document's kind, so only the Nodes sidebar's folders are wrong. Done: `kind_of` follows `_kind_of`'s
+  order, or the classes are tagged where they are defined.
+- [ ] **The palette's meta line says only where an op goes** @low @ui — opened by a wire dragged out of the root's
+  `classes`, it reads `nothing feeds contract — a step can only be inserted after another one`, while a class
+  picked there becomes a card and is wired (`cards.ts`); the Nodes sidebar's footer says the same. Done: both say
+  where an op goes and that any other class is a card of its own.
+
+## Save and files
+
+- [ ] **A Save refused for the positions sidecar has already written the graph** @low @bug — in a folder that
+  cannot be written, holding a writable graph, Save answers `…layout.yaml: Permission denied` with the graph file
+  already rewritten: `Document._refuse_unwritable` checks the YAML files only. Decide whether the sidecar joins the
+  check (its message then becomes `… cannot be written: Permission denied`).
+- [ ] **Save As cannot rescue a graph out of a read-only folder once a steps file was moved out and not saved**
+  @medium @bug — `Document.save_as` writes every held steps file back to its OLD path (`_save_as_write`), so Save
+  As into a writable folder is refused for the read-only one. Decide whether Save As carries a never-saved steps
+  file beside the new graph (its `include:` then names the file beside it).
+- [ ] **Move to its own file… on a graph that is a symbolic link puts the steps file beside the LINK** @low
+  @question — `Studio.extract_steps` defaults to `document.path.parent`, while every include is read beside the
+  REAL file (`Document._folder`); the real graph then includes `../<served>/…`. Decide whether the default is the
+  real file's folder.
+- [ ] **One non-UTF-8 `*.yaml` in the graph folder breaks the whole graph list** @medium @bug — `GET /api/graphs`
+  answers `400 'utf-8' codec can't decode byte …`, naming no file, because `Studio.graphs` derives every file to
+  answer `kind`. The recovery dialog's **Open the saved files** fails the same way for a kept graph whose file is
+  not UTF-8, after the recovery file is removed. Done: the list answers every readable graph and names the bad
+  file with its problem.
+- [ ] **`Studio.graphs()` derives every listed document to answer `kind`** @low @perf — every opened file makes
+  each `GET /api/graphs` dearer, and `streamstudio stop` asks that route with `cli.ASK_TIMEOUT`: on a large folder
+  the question can time out and the stop line leaves out where the unsaved work went (the work is still kept).
+  Done: `kind` read from the root keys without a derive, or kept per text.
+
+## Class lookup
+
+- [ ] **An editor started on its own waits seconds for its first graph list when its graphs spell short class
+  names** @small @perf — nothing has imported the defining package, so recordstream's `flow.classes._import_until`
+  walks the entry points in listed order; `_shared_words` puts a module named with the name's words first, which
+  does not help a class in a module named otherwise. Lever: rank the not-yet-imported entry points by a cheap
+  static hint (a `class <Name>` match in the entry point's own source), the import staying the only proof. Done:
+  the first `GET /api/graphs` over such a folder costs what the defining package's import costs.
+- [ ] **A short class name two installed classes share is drawn as the first one the lookup imports, while a run
+  refuses it** @low @bug — the lookup stops at the first entry point that registers the name; a run raises
+  `AmbiguousClassError`. The dotted spelling is the workaround (`docs/editor.md` → What is not there yet). Done:
+  the card says the name is shared (the catalogue's list names every class that shares it), or the lookup imports
+  the rest of the defining package before it answers.
+
+## In a host
+
+- [ ] **Run of a files graph in a mounted editor cannot use the files the host holds** @low @feature — a
+  `FilesSource` the host fills when IT runs the graph is empty in the editor, so Run is refused in words. Done
+  needs a host contract for a SOURCE (a `HostRecord` fill reaching `stream.source`, or the host answering a record
+  for a graph whose own source yields nothing); decide with the user.
+- [ ] **A host's fills do not reach an op inside a subgraph step** @low @feature — `app._fill` sets a
+  `HostRecord.fills` group on the top-level ops only (`app._top_ops`). Done: the subgraph's built inner ops
+  (`recordstream.flow.subgraph`) are filled under their document names (`prep/grey`).
+- [ ] **In a host's panel the side panel cannot be folded away** @low @feature — its width is dragged
+  (`panels/SizeEdge.tsx`, never below `widths.MIN_WIDTH`), but nothing hides it, so a narrow panel leaves little
+  canvas. Done: a fold button on its tab strip, kept in the link like `?tab=`.
+
+## The page
+
+- [ ] **A graph with no sidecar opens at zoom 1 with cards behind the side panel** @low @ui — only a host's panel
+  opens a graph's top level fitted (`fitOnOpen={embed}`, `frontend/src/App.tsx`). Done: the standalone page fits,
+  or lays out inside the visible canvas, on the first open of a graph with no saved positions.
+- [ ] **Right-click ▸ Add Group drops the box exactly where you clicked, even over cards** @low @ui — Graph ▸ Add
+  group searches for free canvas (`groups.placeBox`); the right-click item passes the click point and skips the
+  search (`addGroup`, `frontend/src/App.tsx`). Done: the same search, started from the click.
+- [ ] **The page's bundle crosses vite's 500 kB warning** @low @chore — `streamstudio/canvas/assets/index-*.js` is
+  one script past the limit. Done: React Flow and React in chunks of their own
+  (`build.rollupOptions.output.manualChunks` in `frontend/vite.config.ts`), never a raised
+  `chunkSizeWarningLimit`;
+  `tests/test_host.py::TestTheMount::test_the_checkouts_built_page_and_every_asset_it_names_answer_under_the_prefix`
+  then pins every chunk under a mount prefix.
+
+## Command line and build
+
+- [ ] **A closed terminal sometimes still ends the editor with exit code 120** @medium @bug —
+  `tests/test_recovery_process.py::test_a_closed_terminal_window_keeps_the_work_although_nothing_can_be_printed`
+  failed once with `assert 120 == 0` (Python's exit code when its final flush fails, the case `cli._terminal_gone`
+  exists to prevent) and did not come back in 92 runs. The test's child traces every write (`TRACED_EDITOR_CLI`)
+  and a failing exit prints the trace from the moment the terminal closed: when it fails again, read that output
+  for the write. The other lever — fds 1 and 2 to `/dev/null` at once on SIGHUP — changes behaviour; decide with
+  the user.
+- [ ] **Two editors started on the SAME port at the same moment: the loser dies with werkzeug's error** @low @bug
+  — both starts pass the port check and the second exits with `Address already in use` instead of the "already
+  running" line. Serving and the port probe are portail's (`cli.py` holds neither), so the fix — hold the port
+  from the first probe until the server binds — is portail's. Not measured since portail serves the editor.
+- [ ] **`npm run build` needs a `python3` command, which python.org's Windows installer does not provide** @low
+  @chore — `frontend/package.json`'s `build` calls `python3 ../streamstudio/page.py` twice; a server's start runs
+  `build:page` and is not affected. Done: the two steps run through a `node` script that picks `python3`, `python`
+  or `py`.
+- [ ] **Whether `npm ci` runs is decided by file times** @low @perf — `page.py` compares `package-lock.json` with
+  `node_modules/.package-lock.json` by time, so a lock rewritten with the same bytes costs one unneeded install.
+  Done: the lock's content hash is recorded at install time and compared; `docs/development.md` and the
+  architecture record state the new rule.
+
+## Tests
+
+- [ ] **A second Set source… after Escape did not open once in a full run under load** @low @test —
+  `tests/test_canvas.py::TestTheCatalogueIsAskedForOnFirstNeed::test_nothing_asks_while_the_page_opens_and_the_first_surface_asks_once[set-source]`
+  timed out waiting for `[data-dialog="set-slot"]` at its second show; it passes alone and the cause is not known.
+  Reproduce it under load (the test repeated beside a CPU hog) before changing anything.

@@ -140,6 +140,15 @@ object graph; a refused edit writes nothing; node names are the engine's names; 
 the YAML. Pins: `tests/test_document.py::TestSetParam::test_the_bluetooth_pane_keeps_its_259_comment_lines`,
 `tests/test_document.py::TestProblems`, `tests/test_layout.py`.
 
+**What `check()` holds beside the derive.** Two rules of the check, each from a document that looked clean:
+
+- `check()` also BUILDS the document once deriving found nothing. A document that derives but does not build — a
+  value the class's own constructor refuses — is ONE located problem, never a clean check followed by a run that
+  fails. Pin: `tests/test_document.py::TestProblems::test_a_document_that_derives_but_does_not_build_is_one_located_problem`.
+- A load problem is located where the error IS (`document._load_problem`), never by a pattern matched on the
+  message alone: a path may hold spaces, and a pattern that stops at the first space names another file or no line.
+  Pins: `tests/test_document.py::TestAFolderWithASpaceKeepsTheLine`, `::TestAMissingIncludedFile`.
+
 **Update, 2026-10-01 — the first layout stacks a column by each card's height (`layout.card_height`).**
 *Context.* The first layout (`layout.layered_layout`, and `layout.positions` for a node the sidecar does not name)
 spaced the cards of one column by a fixed `ROW_DY = 200`, so a card taller than about 180 px was drawn over the next
@@ -570,6 +579,13 @@ Pins: `tests/test_app_save.py::TestASaveTheDiskRefusesWritesNothing`, `::TestAnI
 `tests/test_document.py::TestEveryLoadHandsConfluidTheGraphsPath`, `::TestAMissingIncludedFile`,
 `::TestAGraphFileThatIsASymbolicLink`, `tests/test_app_clipboard.py::TestAGraphFileThatIsASymbolicLink`.
 
+**Which stream the trace runs (`app._fed_stream`).** The trace runs the in-memory document, and of several streams
+with a source it runs the one no other node reads as its `source`: a pipeline may hold a helper stream that only
+makes a source indexable for the split or the range the run stream then reads. Measured before the rule: such a graph
+was refused whole (`several streams draw records (['indexable', 'runnable.stream'])`). Several streams that are each
+an end of the graph are still refused by name — nothing says which one the person means. A graph with no fed stream
+runs the record a host supplies. Pin: `tests/test_trace_stream.py`.
+
 ## A subgraph is one node outside and a nested model inside, its steps named `prep/grey` (`Model.inside`, 2026-09-29)
 
 **Context.** The engine gained `recordstream.flow.subgraph.Subgraph` — a `flow:` mapping used as one op, written
@@ -603,6 +619,11 @@ and the file runs. The costs: `/` is reserved in step names (the engine refuses 
 its `!class:` tag, so a `_target_:`-spelled Subgraph is not scoped (a documented limit); a subgraph held in another
 op's slot (`maybe.op`) is drawn and edited like any other, but the engine does not descend there, so its inside has
 no trace rows. Deriving the 25-node Bluetooth pane costs what it did (27.9 ms before, 28.1 ms after, best of 7).
+Two more rules follow from the node being the engine's: a name the editor gives a new step matches
+`document._STEP_NAME` and is never `include` (the key a steps mapping reads as its include), and the palette, the
+Nodes sidebar and Add Node ▸ leave the `Subgraph` class out (`sidebar.SUBGRAPH_CLASS`) — an empty one is refused
+(`Subgraph: steps is empty`), and a subgraph is made from steps: Convert selection to subgraph, Insert template ▸,
+Insert steps file…. Every refusal of an inner edit starts with its `file:line:col`, and one defect is one message.
 
 **Example.**
 
@@ -773,6 +794,22 @@ option no command declares is refused, never ignored; the folders are resolved o
 checks its folder before it stops anything. Pins: `tests/test_cli_editor.py::TestTheCommands`,
 `::TestServingTheCanvas`, `::TestStopAndRestart`.
 
+**Update 2026-11-25 — four commands, and `open` takes a graph's file.** With portail serving the editor ("The
+standalone editor is served by portail") the commands are `open` (the default), `stop`, `restart` and `list`; `open`
+and `restart` are the editor's own because they carry `--templates-dir`, which rides `Folder.options` into a
+background start and a restart. `open` also takes a graph's FILE (an existing `*.yaml`): its folder is served — the
+workspace stays a folder, portail is handed nothing else — and one line names the page opened on that graph
+(`?graph=<stem>`), printed by `cli.create_app` for a server this process runs, else by `open_` from the running
+server's port (`cli._NAMED_GRAPH`). The browser opens on that graph (user request 2026-11-25): the `Folder` carries
+portail's optional `page`, and `--browser`, left out, is `always` for a file and `never` for a folder — decided in the
+command's body, so the signature's default is blank and an explicit value wins. `restart` opens none. The editor
+has no wait-and-open thread of its own: opening the browser is portail's. Command
+bodies coerce their string values themselves, and a default that depends on the home directory is computed in the
+body (`app.default_templates_dir()`), never in the signature. The start's line about kept unsaved work is printed
+by `cli.create_app`, and after a `--background` start it is asked of the new server. Pins:
+`tests/test_cli_editor.py::TestServingTheCanvas::test_a_graph_file_serves_its_folder_and_names_the_graphs_address`,
+`::TestWhatTheCliSaysAboutItself`.
+
 ## Unsaved work is kept in a hidden file of the served folder when the editor stops, and the PAGE asks what to do with it (`Studio.stash`, `GET /api/workspace`, 2026-09-29)
 
 **Context.** Explicit Save (above) made the editor hold edits in memory until Save. `streamstudio stop` and
@@ -871,6 +908,10 @@ add, remove, undo and redo re-keys the positions and group entries of the LATER 
 the sidecar's positions are merged under the ones the editor holds first, so a missing name means "lay it out
 afresh", never "use what the sidecar kept for that name". `POST …/undo` and `…/redo` answer the renames they made,
 `shifts: [{list, first, by}]`, and the page moves its own per-name state through them instead of guessing.
+Which slots are op lists is derived (`document.OP_LISTS`, from `_NAMED_SLOTS`), never typed. Members are added and
+removed only through `POST …/steps` and `…/steps/remove`, written in the list's own style (block or flow). A comment
+on its own line directly above a member belongs to that member: it moves and goes with it
+(`Document._member_start`).
 
 **Consequences.** A later member keeps its place and group across an insert (`stream.ops[3]` → `stream.ops[4]`),
 and an undo moves the names back. The cost is one more field in two answers and one rule every per-name map must
@@ -982,6 +1023,11 @@ app.register_blueprint(editor_blueprint(host=Host()), url_prefix="/studio")
 **Update 2026-10-05 — a fourth method, `shipped()`.** A host may ship graphs from outside its folder (a package's
 templates); the editor lists and opens them while the folder holds no file of their name, and writes the copy only on
 the first Save of a change to the graph itself. The record "A graph's settings live in a file of their own" has why.
+A shipped graph's relative `include:` entries are rebased from the shipped file's folder to the host's
+(`rebase_includes` in `Document.open_shipped`), so a shipped graph including a file shipped beside it loads there and
+its saved copy keeps reaching it — never a second include search path. Measured before 2026-10-27: such a graph
+opened with no node, and every `app:` entry was refused. The shipped file is never written; Revert reads it again.
+Pin: `tests/test_graph_settings.py::TestAShippedGraphThatIncludesAFileShippedBesideIt`.
 
 **Update 2026-10-14 — mounting costs an import and nothing else.** `import streamstudio.app` takes about 0.2 s and
 loads no torch (measured: 0.20–0.22 s in three fresh processes, `import streamstudio.cli` 0.10 s); the package root
@@ -1073,6 +1119,15 @@ and the person saw nothing else. `state` now carries `asking` — true while the
 is up (`recovery.waitsForAnswer`) — and a host uncovers the panel while it is. Rejected: a host uncovering whenever
 the page shows no graph (a normal first load would flash an empty editor for the seconds the catalogue takes), and a
 message of its own (`state` is already what a host follows, posted on every change).
+
+**Update 2026-10-28: `hints` and `style`.** Two more messages a host may send. `{graph, hints: {param: line}}` shows
+each line under the setting of that name (`[data-field-hint]`): never written, the last one sent standing.
+`{font_size_px?, font_family?}` sets the settings form's font (`--host-font-size` / `--host-font-family` on
+`.app.settings-only .settings`), so a host's panel reads at the host's size. An `open` of the graph already shown
+presents it again when its TEXT or its MODEL changed: a host that saved a setting through the editor leaves the text
+as it was, and only the model shows the change. Pins: `frontend/src/__tests__/host.test.ts`,
+`tests/test_canvas.py::TestTheSettingsOnlyPage::test_the_host_sets_the_font_and_a_line_under_a_setting`,
+`::TestTheHostHearsAndFollows::test_a_setting_the_host_saved_through_the_editor_is_shown_when_the_host_opens_it`.
 
 **Update 2026-10-01 (the review of the panel).** An `open` arrives while the person is doing something in the panel,
 with no click inside it — measured before: a value typed into `gain` and not left was committed into the NEXT graph's
@@ -1457,7 +1512,8 @@ input it leaves open (`_commit(allow=…)`). Everything with no spelling yet is 
 in the history — its sidecar position and groups follow, those of the cards under it too, a laid-out card keeps the
 place it was drawn at (`Document._pin`), and one undo puts it back in the slot. A root card grows one input per record
 entry and a source card one output per entry it declares, read off the BUILT source, since a source may answer
-`produces` from its settings. A `!ref:` written into a one-line card needs a space before `}` (`{thing: !ref:source }`)
+`produces` from its settings (an op's the same: `ReadImage` follows its `output`); the root card draws no parameter
+rows. A `!ref:` written into a one-line card needs a space before `}` (`{thing: !ref:source }`)
 — PyYAML reads `!ref:source}` as one tag.
 
 **Example.**
@@ -1662,6 +1718,26 @@ never goes into the graph; the composition stays confluid's `include:` rule; a k
 settings is refused, never ignored; a shipped file is never written. Pins: `tests/test_graph_settings.py`,
 `tests/test_canvas.py::TestTheSettingsOnlyPage`.
 
+**The form, the sheet and the reset.** Four rules of the settings beside the file's own:
+
+- **The form.** `requires` (`document.GATE_PARAM`) is never a field, but stays in the model: the gate wire and
+  `layout.card_height` read it. A problem of the `app:` block (`GET …/app`) is never added to `Document.check()`; a
+  problem of the SETTINGS FILE is — it stops a host loading the graph. The page narrows the form to the `app:`
+  fields until *all parameters* is ticked; a graph without an `app:` block shows none and says so. Pins:
+  `tests/test_app_form.py`, `frontend/src/__tests__/settings.test.ts`.
+- **The sheet.** `?only=settings` renders the settings form and nothing else — no bar, canvas, Nodes sidebar, tabs
+  or *all parameters* box; dialogs and toasts stay — and saves each change at once, the settings file ALONE
+  (`Document.save_settings`): a change of the graph itself held in another view stays held (two user picks,
+  2026-10-05). The update of 2026-11-21 in "A settings file the editor holds nothing unsaved of follows the disk"
+  made the change and its save one request.
+- **The reset.** `Document.reset_settings()` (2026-11-19) empties the settings file as ONE edit, undone like any, and
+  answers whether it held anything. A Save of a settings text holding nothing REMOVES the file (`Document._write`):
+  no file is "no setting changed" on disk, for a host reading the folder too. The page offers no button of its own; a
+  host calls it under `Studio.lock`. Pins: `tests/test_graph_settings.py::TestResettingTheSettings`,
+  `::TestAShippedGraph::test_a_reset_removes_the_folders_settings_file_and_tells_the_host`.
+- **Save As** takes the held settings along (`<new>.settings.yaml`, refused when one is there unasked); the old
+  settings file stays.
+
 **Update 2026-12-04 — the settings file's rules are recordstream's.** The module that read the file (the key
 spellings, the refusals, `load_graph`) and the YAML text patcher moved to recordstream (`recordstream.flow.settings`,
 `recordstream.flow.yamltext`), so a program runs a graph with its settings without the editor. `load_graph` no longer
@@ -1693,6 +1769,8 @@ of the document: no parameters, Rename and Delete refused (`document.HOST_NOT_A_
 it after the host it is mounted in (`from <host>`, `from the host` standalone; `host.hostCardTitle`) and draws the
 `host` wire dashed (`.wire-host`); a Delete on it is sent to the server like any wire, whose refusal is the toast — the
 page decides nothing.
+Rename and Delete of the card itself are greyed on the page while it is all that is selected, and Delete of a
+mixed selection leaves it (`CommandState.hostSelected`, `levels.withoutHost`); the server's refusal stays the rule.
 
 **Consequences.** Every rooted graph that declares `inputs` gains the card — the signal domain's panes too: the
 Bluetooth pane is 31 nodes, its 59 wires unchanged (no step reads `input` or `regions` by name). The chain check still
@@ -2135,3 +2213,127 @@ and a card is wired here`. A root's `delivered:` and a subgraph marker are read 
 **What you may change.** The label's wording. What must hold: the parameter stays a field and is never drawn as a
 wire; the editor never replaces the reference by a literal. Pins: `tests/test_value_references.py`,
 `tests/test_canvas.py::TestAValueReadFromATopLevelKey`.
+
+## A container of plain values has a field, decided from the parameter's schema (`frontend/src/pickers.ts`, `ParamWidget`, 2026-11-25)
+
+**Context.** A parameter holding a list or a map had no field of its own in a card or the settings form. A field
+chosen per class or per parameter name would be a table in the page that drifts from the classes.
+
+**Decision.** Four containers have a field, each decided from the parameter's SCHEMA in `pickers.ts`, never from a
+class or a name (user picks 2026-11-25):
+
+- **A list of names** (`List[str]`) is ONE text box, the names separated by commas (`TextListField`,
+  `pickers.parseTextList` / `textListEditable`). An emptied box is `[]`; a box left empty on a list the document
+  never set commits nothing; a list the box cannot spell back (a name with a comma or outer spaces, numbers, nested
+  lists, a value that is no list) stays read-only.
+- **A list of numbers** is one text box (`numberList` / `parseNumberList`); text that is no list of numbers goes
+  back, and nothing is sent.
+- **A fixed count of numbers** is that many boxes (`tupleEnds`; the `(min, max)` pair is the count of two, and
+  `PairWidget` draws any count).
+- **Names with a number or a text each** are one ROW per name (`scalarMap` / `parseMapRows`, `MapField`), sent only
+  while the rows ARE a map: a half-typed row waits (`data-map-waits`).
+
+No other container gets a field.
+
+**Consequences.** A map's rows need more than one line, so a card passes `oneRow` and shows the map read-only: no
+field on a card is taller than one row, because the first layout's `layout.card_height` counts one row per
+parameter. A map's names stay in the order typed. Two places could have sorted them: recordstream's
+`flow.yamltext.spell` does not, and the routes answer through the editor's own `jsonify` (`app.py`) — Flask's sorts
+names by a setting of the APP, which is the host's when the editor is mounted, so no route answers through it.
+
+**What you may change.** The separators, the wording of a read-only field. What must hold: the schema decides, never
+a class or a name; nothing is sent for text the field cannot read; a map keeps its order. Pins:
+`frontend/src/__tests__/pickers.test.ts`, `tests/test_canvas.py::TestContainersOfPlainValues`,
+`tests/test_host.py::TestTheMount::test_a_map_set_through_the_mounted_editor_keeps_the_order_it_was_sent_in`,
+`tests/test_add_node.py::TestTheWireDroppedOnEmptyCanvas::test_the_names_typed_into_the_new_card_are_written_as_a_list`.
+
+## A sidebar's width is the person's, never the graph's (`frontend/src/widths.ts`, `panels/SizeEdge.tsx`, 2026-11-26)
+
+**Context.** The Nodes sidebar and the side panel had fixed widths (user request 2026-11-26: make them sizable).
+
+**Decision.** Each sidebar's edge facing the canvas is dragged (`panels/SizeEdge.tsx`). The rule is `widths.ts`:
+`MIN_WIDTH`, `MIN_CANVAS`, and the dragged sidebar gives way to the other. The width is kept in the browser's
+`localStorage` and handed to the layout as `--nodes-width` / `--side-width` on `.app`. `--side-width` is set ONLY
+once its edge was dragged: until then the stylesheet's value stands (a host's panel has its own), so a page nobody
+dragged is laid out as before. A double click forgets the width. The width never goes into the layout sidecar or
+the graph's file: it is the person's, kept by the browser like the Nodes sidebar's open state.
+
+**What you may change.** The limits, where the width is remembered on the person's side. What must hold: nothing of
+it reaches the sidecar or a graph's file. Pins: `frontend/src/__tests__/widths.test.ts`,
+`tests/test_canvas.py::TestTheSidebarsAreSizable`.
+
+## A full run is one of portail's jobs over recordstream's own hooks (`Studio.plan`, `Studio.run_all`, 2026-11-26)
+
+**Context.** The run panel traces ONE record. A graph that holds a `runnable:` — a conversion, a dataset build — is
+also run whole, over every record, which `recordstream run` does from a terminal. The editor starts, counts and
+stops that run, and shows first what it would do (user approvals 2026-11-26).
+
+**Decision.** Four `Studio` methods and their routes: `plan` (`POST …/plan`), `run_all` (`POST …/run-all`),
+`job_list` (`GET api/jobs`) and `stop_job` (`POST api/jobs/<job>/stop`).
+
+- The graph's `runnable:` is built from the SAVED texts — `Document.unsaved_text` refuses, and positions do not
+  count — under the asked scopes (`Document.load(scopes)`, `declared_scopes()`; an undeclared scope is refused by
+  name). A run that is not the file's would be a run nobody can repeat from the command line.
+- `plan` answers `recordstream.workflow.plan_of`: the same plan `recordstream run --dry_run` prints.
+- `run_all` starts `runnable.run()` as `Studio.jobs.start("run:<graph>", …)` — portail's jobs. One per graph: a
+  second start answers the first. The count is the runnable's `set_progress_callback`; the stop is
+  `set_stop_request(lambda: job.stop)`, read between two records, so what was written is kept.
+- All four routes are in `TURN_FREE`; `Studio._runnable` takes the editor's lock itself to read and build the
+  document. `recordstream.workflow` is imported at the call, so `import streamstudio.app` stays light.
+
+On the page (`panels/RunAll.tsx` in the run tab, the strip `JobBar` under the bar — `.app.with-strip` adds its row)
+both buttons are greyed, with the reason, on a graph with no `runnable` node. The page asks `api/jobs` once at its
+start and then only while a job runs (`runall.POLL_MS`); a host's panel, `?embed` and the settings sheet never ask
+and show no button (`fullRuns`). The plan's `delete …` actions (`runall.deleteLines`, the plan's and its steps') are
+repeated in amber above Start run (`data-plan-deletes`): said, never a second confirm, and never computed by the
+editor — a sink says them (`planned_changes()`).
+
+Rejected: raising out of the progress callback to stop (recordstream swallows it), killing the thread, a subprocess
+or a second runner of the editor's own (a second way to run a graph beside the engine's).
+
+**What you may change.** The poll interval, where the buttons sit, what a job's line shows. What must hold: a full
+run reads the saved graph; one job per graph; the count and the stop are recordstream's hooks; the editor computes
+no part of the plan. Pins: `tests/test_run_all.py`, `tests/test_canvas.py::TestTheFullRun`,
+`frontend/src/__tests__/runall.test.ts`.
+
+## A traced entry's picture is recordstream's, shown in the run tab (`Studio.picture`, `GET /api/runs/<run>/picture`, 2026-11-25)
+
+**Context.** The run tab showed each traced entry as a summary line; an image, a mask or a 2-D array of numbers
+is better judged as a picture.
+
+**Decision.** The picture is the engine's (`Tracer.picture`; user pick A 2026-11-25): `Studio.picture` names the node
+as the document does and answers the PNG (`GET /api/runs/<run>/picture`, in `TURN_FREE`, `no-store`). The editor
+never renders one and imports neither numpy nor Pillow for it. The page shows it in the run tab only (`RunPanel`'s
+`SummaryTable`), never on a card: open for what the node MADE (`run.pictureOpen`), behind "show" for the rest. The
+toggle sits in the entry's empty value cell, so the table gains no column; the address carries the node's
+generation, so a rerun asks again (`run.pictureHref`); the enlarged one asks for no width.
+
+A ROW of the run table opens its step's entry (`RunPanel`'s `onInspect` → the app's `inspected` name) — never
+through the selection, which is where the next run pauses. A traced step with no card (`findNode` answers none: a
+subgraph whose `steps` are a `!ref:`) gets its entries and pictures and no `RerunForm`.
+
+**What you may change.** Which entries open by default, the sizes. What must hold: the editor draws nothing itself;
+inspecting a step never moves the selection. Pins: `tests/test_run_picture.py`,
+`tests/test_canvas.py::TestThePicturesOfATracedNode`, `::TestARowOfTheRunTableInspectsItsStep`,
+`frontend/src/__tests__/run.test.ts`.
+
+## The user documentation is a short README and topic pages, and names only this package (2026-10-14, 2026-10-15)
+
+**Context.** The README is the page the package index shows. It had grown with every feature to about 1,700 lines,
+with installation at line 1,627 (user correction 2026-10-15). And the package is published: its user documentation
+is read where the workspace it was developed in means nothing (user instructions 2026-10-14).
+
+**Decision.** The README is the short page: the pitch, installation, a quick start that runs, what it does, the
+editor at a glance, mounting, plugins, the command line, the documentation index, development. The depth is in the
+topic pages `docs/editor.md`, `docs/settings.md`, `docs/hosting.md`, `docs/api.md` and `docs/development.md`. A new
+feature adds its full description to its topic page and at most a line to the README. The user documentation — the
+README, the CHANGELOG (shipped in the sdist) and the topic pages — and the package description name neither the
+workspace the package is developed in nor its setup tool, nor a project that depends on this one, nor an editor
+removed before the first release. User pages carry no dated measurement, no test reference (`docs/development.md`
+excepted) and no history: the reasons and the numbers are this file's.
+
+**Consequences.** Every example in the user pages runs as written (`docs/hosting.md`'s smallest host was run on
+2026-10-15). Pin: `tests/test_packaging.py::test_the_published_text_names_no_workspace_no_dependent_and_no_removed_editor`.
+
+**What you may change.** The README's sections and their order. What must hold: installation stays near the top;
+the depth stays out of the README; the published text names only this package and its dependencies.
