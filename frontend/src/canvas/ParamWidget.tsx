@@ -74,6 +74,22 @@ const blurOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
   if (event.key === "Enter") event.currentTarget.blur();
 };
 
+/**
+ * A field's text: what is being typed, and the caller's value as soon as that value changes (an accepted edit, an
+ * undo, the other surface, a scope left). It follows in the SAME render — an effect would follow one render late,
+ * and the field would show the old value for a frame.
+ */
+function useDraft(truth: string): [string, (text: string) => void] {
+  const [draft, setDraft] = useState(truth);
+  const [followed, setFollowed] = useState(truth);
+  if (followed !== truth) {
+    setFollowed(truth);
+    setDraft(truth);
+    return [truth, setDraft];
+  }
+  return [draft, setDraft];
+}
+
 export interface ParamWidgetProps {
   param: Param;
   schema: Record<string, Json>;
@@ -92,10 +108,9 @@ export const valuesOf = (params: Record<string, Param>): Record<string, Json> =>
 const NO_VALUES: Record<string, Json | undefined> = {};
 
 export function ParamWidget({ param, schema, onCommit, values = NO_VALUES, oneRow = false }: ParamWidgetProps) {
-  const [draft, setDraft] = useState<string>(asText(param.value));
   const truth = asText(param.value);
   // The caller's value is the truth: when it changes (an accepted edit, an undo, the other surface), follow it.
-  useEffect(() => setDraft(truth), [truth]);
+  const [draft, setDraft] = useDraft(truth);
 
   /** Send a value the caller does not hold yet; answers whether it was taken (a refusal reverts the field). */
   const commit = async (value: Json): Promise<boolean> => {
@@ -257,8 +272,7 @@ const LIST_STR = "List[str]";
  */
 function TextListField({ param, commit }: { param: Param; commit: (value: Json) => Promise<boolean> }) {
   const truth = textListText(param.value);
-  const [draft, setDraft] = useState(truth);
-  useEffect(() => setDraft(truth), [truth]);
+  const [draft, setDraft] = useDraft(truth);
   return (
     <input
       type="text"
@@ -294,8 +308,7 @@ function NumberListField({
   commit: (value: Json) => Promise<boolean>;
 }) {
   const truth = numberListText(param.value);
-  const [draft, setDraft] = useState(truth);
-  useEffect(() => setDraft(truth), [truth]);
+  const [draft, setDraft] = useDraft(truth);
   return (
     <input
       type="text"
@@ -568,8 +581,7 @@ function MetadataField({
   commit: (value: Json) => Promise<boolean>;
 }) {
   const truth = metadataText(param.value);
-  const [draft, setDraft] = useState(truth);
-  useEffect(() => setDraft(truth), [truth]);
+  const [draft, setDraft] = useDraft(truth);
   return (
     <span className="picked" data-picked="hf_metadata">
       <input
