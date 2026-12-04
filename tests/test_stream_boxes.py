@@ -23,10 +23,11 @@ from pathlib import Path
 from typing import Any, List
 
 import pytest
+from recordstream.flow.document import RECORD, WIRE_IS_THE_STREAM, StreamBox
 
 from streamstudio import layout
 from streamstudio.app import create_app
-from streamstudio.document import RECORD, WIRE_IS_THE_STREAM, Document, StreamBox
+from streamstudio.document import Document
 
 PROCESSOR = "recordstream.processing.DatasetProcessor"
 STREAM = "recordstream.core.stream.Stream"

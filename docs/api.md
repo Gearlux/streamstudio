@@ -5,7 +5,9 @@ calls — for a script, a test or a tool that edits graphs without the page.
 
 ## The document model and node names
 
-`streamstudio.document.Document` opens a graph file and derives a model from it — nodes with typed sockets,
+`streamstudio.document.Document` is the editor's document. The model and every edit are
+`recordstream.flow.document.Graph`'s, which a script or a tool uses without the editor; `Document` adds the undo
+history, Save and the layout file. `Document` opens a graph file and derives a model from it — nodes with typed sockets,
 wires, located problems — by reading declarations that already exist (`recordstream.algorithm_spec`, an op's
 `consumes`/`produces`, `confluid.input_specs` / `output_specs` / `to_pydantic`, `GraphContract.inputs`/`outputs`)
 and the `recordstream.items` registry for socket types. Nothing is written per class. An edit patches the line the

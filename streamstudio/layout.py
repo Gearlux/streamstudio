@@ -57,6 +57,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Mapping, NotRequired, Optional, Protocol, Sequence, Tuple, TypedDict, cast
 
 import yaml
+from recordstream.flow.document import rename_key
 
 #: Horizontal distance between two layers, in canvas pixels — a node card plus a wire's breathing room.
 COLUMN_DX = 340
@@ -587,21 +588,6 @@ def write_sidecar(
         blocks["directions"] = dict(directions)
     body = yaml.safe_dump(blocks, sort_keys=False, default_flow_style=None) if blocks else ""
     path.write_text(f"{SIDECAR_HEADER}\n{body}")
-
-
-def rename_key(name: str, old: str, new: str) -> str:
-    """``name`` after the node ``old`` is renamed ``new``: ``old`` itself, and every name DERIVED from it — a
-    node inside the subgraph ``old`` (``old/…``: ``prep/grey``, ``prep/inner/x``), a nested marker in one of its
-    slots (``old.…``: ``stream.source``, ``maybe.op/grey``) and a member of a list it holds at the top level
-    (``old[…``: ``ops[1]``). A step name holds no ``/``, ``.`` or ``[`` (the engine refuses the first two, YAML
-    keys of the third are not steps), so each can only mean under ``old``; ``prepare`` is not under ``prep``,
-    and ``stream.ops[10]`` is not under ``stream.ops[1]`` (measured before: renaming ``stream`` re-laid
-    ``stream.ops[0]`` and ``stream.ops[1]/scaled`` out and left a group naming the old names)."""
-    if name == old:
-        return new
-    if name.startswith((f"{old}/", f"{old}.", f"{old}[")):
-        return new + name[len(old) :]
-    return name
 
 
 def rename_member(groups: Sequence[Group], old: str, new: str) -> List[Group]:

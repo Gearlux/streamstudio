@@ -138,16 +138,16 @@ out), which declaration a socket type is read from as long as it is a recordstre
 declaration, the first-layout algorithm. What must hold: the file is never re-emitted from the loaded
 object graph; a refused edit writes nothing; node names are the engine's names; positions stay out of
 the YAML. Pins: `tests/test_document.py::TestSetParam::test_the_bluetooth_pane_keeps_its_259_comment_lines`,
-`tests/test_document.py::TestProblems`, `tests/test_layout.py`.
+`recordstream/tests/test_flow_document_document.py::TestProblems`, `tests/test_layout.py`.
 
 **What `check()` holds beside the derive.** Two rules of the check, each from a document that looked clean:
 
 - `check()` also BUILDS the document once deriving found nothing. A document that derives but does not build — a
   value the class's own constructor refuses — is ONE located problem, never a clean check followed by a run that
-  fails. Pin: `tests/test_document.py::TestProblems::test_a_document_that_derives_but_does_not_build_is_one_located_problem`.
+  fails. Pin: `recordstream/tests/test_flow_document_document.py::TestProblems::test_a_document_that_derives_but_does_not_build_is_one_located_problem`.
 - A load problem is located where the error IS (`document._load_problem`), never by a pattern matched on the
   message alone: a path may hold spaces, and a pattern that stops at the first space names another file or no line.
-  Pins: `tests/test_document.py::TestAFolderWithASpaceKeepsTheLine`, `::TestAMissingIncludedFile`.
+  Pins: `recordstream/tests/test_flow_document_document.py::TestAFolderWithASpaceKeepsTheLine`, `::TestAMissingIncludedFile`.
 
 **Update, 2026-10-01 — the first layout stacks a column by each card's height (`layout.card_height`).**
 *Context.* The first layout (`layout.layered_layout`, and `layout.positions` for a node the sidecar does not name)
@@ -576,8 +576,8 @@ Three consequences, found by the review of that change and settled in the same r
   is a documented limit.
 
 Pins: `tests/test_app_save.py::TestASaveTheDiskRefusesWritesNothing`, `::TestAnIncludeSpelledInAnotherCase`,
-`tests/test_document.py::TestEveryLoadHandsConfluidTheGraphsPath`, `::TestAMissingIncludedFile`,
-`::TestAGraphFileThatIsASymbolicLink`, `tests/test_app_clipboard.py::TestAGraphFileThatIsASymbolicLink`.
+`tests/test_document.py::TestEveryLoadHandsConfluidTheGraphsPath`, `recordstream/tests/test_flow_document_document.py::TestAMissingIncludedFile`,
+`tests/test_document.py::TestAGraphFileThatIsASymbolicLink`, `tests/test_app_clipboard.py::TestAGraphFileThatIsASymbolicLink`.
 
 **Which stream the trace runs (`app._fed_stream`).** The trace runs the in-memory document, and of several streams
 with a source it runs the one no other node reads as its `source`: a pipeline may hold a helper stream that only
@@ -1556,7 +1556,7 @@ back into that slot through confluid once the person removes the wire (measured 
 card was handed to a second, source-less Stream — `second (no source written) got: FilesSource ['a.png']`). The
 user's saved graph now reads `hugging_face_source: !class:…HuggingFaceSource {path: ylecun/mnist}`, `source:
 !ref:hugging_face_source`, `classes: !ref:hugging_face_source`. Pins:
-`tests/test_wires.py::TestTheMovedOutCardIsNamedAfterItsClass`, `::TestTheUsersSourceGraph`.
+`recordstream/tests/test_flow_document_wires.py::TestTheMovedOutCardIsNamedAfterItsClass`, `tests/test_wires.py::TestTheUsersSourceGraph`.
 
 ```python
 document.add_wire("stream.source", "class_names", "contract", "classes")   # → "hugging_face_source"
@@ -1814,8 +1814,8 @@ document.remove_wires([("<host>", "files", "file_source", "files")])
 **What you may change.** The card's title and note, the dash, the refusal wording, and the chain the host wire follows
 — together with the host's own rule, which it mirrors. What must hold: the host card is drawn, never written; a `host`
 wire is never saved and its removal is refused; one card takes an input or none is drawn; the root has no outputs.
-Pins: `tests/test_wires.py::TestTheFilesGraph`, `::TestTheHostWire`, `::TestAnOptionalSlot`,
-`tests/test_document.py::TestDerive::test_a_rooted_flow_reads_an_item_typed_input_from_the_host_card`,
+Pins: `recordstream/tests/test_flow_document_wires.py::TestTheFilesGraph`, `tests/test_wires.py::TestTheHostWire`, `recordstream/tests/test_flow_document_wires.py::TestAnOptionalSlot`,
+`recordstream/tests/test_flow_document_document.py::TestDerive::test_a_rooted_flow_reads_an_item_typed_input_from_the_host_card`,
 `frontend/src/__tests__/{host,model,wires}.test.ts`, `tests/test_canvas.py::TestTheFilesGraphsHostCard`.
 
 ## A class that is not an op is a card of its own, named like a card moved out of a slot (`Document.add_node`, `POST /api/graphs/<name>/nodes`, 2026-10-05)
@@ -2002,7 +2002,7 @@ frame.contentWindow.postMessage({target: "streamstudio", type: "values", graph: 
 **What you may change.** The wording of the reason, how a grayed field looks. What must hold: grayed is never hidden
 and never refused; the host's value wins over the node's; a declaration the form cannot read grays nothing; `values`
 writes nothing. Pins: `frontend/src/__tests__/settings.test.ts` (`offReason`), `frontend/src/__tests__/host.test.ts`
-(`values`), `tests/test_document.py::TestDerive::test_a_params_schema_keeps_which_values_of_another_param_read_it`.
+(`values`), `recordstream/tests/test_flow_document_document.py::TestDerive::test_a_params_schema_keeps_which_values_of_another_param_read_it`.
 
 ## A value node that IS a number offers a number (`palette._built_socket`, `document._socket_of_built`, 2026-10-09)
 
@@ -2220,7 +2220,7 @@ graphs (`sets: [!ref:folder]`, `train_config: {lr: !ref:learning_rate}`, `checkp
 problems for with no scope ticked — confluid hands the value over wherever the reference stands. A plain value now
 fills a list member or map entry without a wire or problem (`read_as_value`: only where the socket is not one a class
 declares for a card), and a top-level key that is a reference to a plain value is that value (`chain_values`; a
-circle or a reference to a card is not). Pins: `tests/test_value_references.py::TestAReferenceInsideAListOrAMapOrAChain`.
+circle or a reference to a card is not). Pins: `recordstream/tests/test_flow_document_value_references.py::TestAReferenceInsideAListOrAMapOrAChain`.
 
 **What you may change.** The label's wording. What must hold: the parameter stays a field and is never drawn as a
 wire; the editor never replaces the reference by a literal. Pins: `tests/test_value_references.py`,
@@ -2257,7 +2257,7 @@ names by a setting of the APP, which is the host's when the editor is mounted, s
 a class or a name; nothing is sent for text the field cannot read; a map keeps its order. Pins:
 `frontend/src/__tests__/pickers.test.ts`, `tests/test_canvas.py::TestContainersOfPlainValues`,
 `tests/test_host.py::TestTheMount::test_a_map_set_through_the_mounted_editor_keeps_the_order_it_was_sent_in`,
-`tests/test_add_node.py::TestTheWireDroppedOnEmptyCanvas::test_the_names_typed_into_the_new_card_are_written_as_a_list`.
+`recordstream/tests/test_flow_document_add_node.py::TestTheWireDroppedOnEmptyCanvas::test_the_names_typed_into_the_new_card_are_written_as_a_list`.
 
 ## A sidebar's width is the person's, never the graph's (`frontend/src/widths.ts`, `panels/SizeEdge.tsx`, 2026-11-26)
 
@@ -2763,3 +2763,23 @@ strip's height under an overlaid strip: the strip's height changes with the page
 **What you may change.** The cap, the length from which the box appears (`ROW_SHOWS`), its looks. Ticking the first
 scope now shifts the drawing down by the strip's height. Pins: `tests/test_canvas.py::TestTheCanvasOfAConfigAStepOpened`,
 `frontend/src/__tests__/scopes.test.ts`.
+
+## The model and the edits are recordstream's; the editor's document adds history, Save and layout (`Document(Graph)`, 2026-12-04)
+
+**Context.** `Document` held three things in one class: the model derived from the YAML, the edits that patch it, and
+the editor's own state (undo, the saved baseline, the layout file). A script or a tool that changes a graph — add a
+step, move a wire — needed the editor installed to reach the first two.
+
+**Decision.** The model, its check and every edit moved to `recordstream.flow.document` (class `Graph`).
+`streamstudio.document.Document` is a subclass that keeps what only an editor has: `undo` / `redo`, `dirty`, `save` /
+`save_as` / `save_settings`, `changed_on_disk`, `follow_settings`, `open_shipped`, `moved`, `held` / `from_held`, and
+positions, groups, sides and directions. `Graph._commit` checks an edit and then calls hooks that do nothing there;
+`Document` overrides them: `_accepted` adds the history entry and the first-held baseline, `_renamed` re-keys and pins
+the layout, `_members_shifted` / `_members_reordered` move a list member's places, `_fresh_settings` follows the
+settings file on disk, `_derived` notes the included files, and `_one_edit` joins several edits into one history
+entry. `replace_text` clears the history after the base accepted the text.
+
+**What you may change.** What `Document` keeps around an edit. Not: a rule of the model or of an edit in this
+package — it is changed in recordstream, where its test is. The tests that need only a `Graph` live there
+(`recordstream/tests/test_flow_document_*.py`); the ones here use the history, Save, the layout or the routes. Pins:
+`tests/test_document.py::TestHistory`, `tests/test_layout.py`, `recordstream/tests/test_flow_graph.py::TestHooks`.

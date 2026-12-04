@@ -21,13 +21,14 @@ out of a socket and dropped on empty canvas is saved to the new card in the same
 """
 
 from pathlib import Path
-from typing import Any, List, Optional, Tuple
+from typing import Any, List, Tuple
 
 import pytest
 from confluid import configurable
 from recordstream import Record
+from recordstream.flow.document import Model
 
-from streamstudio.document import Document, Model
+from streamstudio.document import Document
 
 MOD = __name__
 
@@ -240,100 +241,15 @@ class TestTheUsersCase:
         assert document.dirty is True
         assert (tmp_path / "files.yaml").read_text() == FILES  # held until Save
 
-    def test_the_measured_request_with_the_host_card_selected_adds_the_card(self, tmp_path: Path) -> None:
-        """``POST …/steps {"after": "<host>", "class_path": …ClassNamesScan, "params": {}}`` answered ``a new flow step
-        needs a name — after '<host>', it has none``; the host card is no anchor, and the class is no op."""
-        document = _open(tmp_path, FILES)
-        assert document.add_step("", "<host>", SCAN, {}) == "class_names_scan"
-        assert document.text == SCANNED
-
-    def test_what_the_page_sent_with_nothing_selected_adds_the_card(self, tmp_path: Path) -> None:
-        """The page put the class after the last member, ``stream.ops[0]``, and the type check refused the member."""
-        document = _open(tmp_path, FILES)
-        assert document.add_step("classnamesscan", "stream.ops[0]", SCAN, {}) == "class_names_scan"
-        assert document.text == SCANNED
-        assert document.check() == []
-
-    def test_the_root_is_no_anchor_either(self, tmp_path: Path) -> None:
-        document = _open(tmp_path, FILES)
-        assert document.add_step("x", "contract", SCAN, {}) == "class_names_scan"
-        assert document.text == SCANNED
-
 
 # ------------------------------------------------------------------------------------------------
 # where the card goes
 # ------------------------------------------------------------------------------------------------
 
 
-class TestWhereTheCardGoes:
-    def test_above_every_comment_line_written_over_the_root_below_the_blank_line(self, tmp_path: Path) -> None:
-        document = _open(tmp_path, COMMENTED)
-        document.add_node(SCAN, {})
-        assert document.text == COMMENTED.replace(
-            "\n# the root", f"\nclass_names_scan: !class:{SCAN} {{}}\n# the root", 1
-        )
-        assert document.check() == []
-
-    def test_a_root_written_first_gets_the_card_above_it_under_the_files_own_comment(self, tmp_path: Path) -> None:
-        document = _open(tmp_path, ROOT_FIRST)
-        assert document.check() == []
-        document.add_node(SCAN, {})
-        assert document.text == ROOT_FIRST.replace("contract: ", f"class_names_scan: !class:{SCAN} {{}}\ncontract: ", 1)
-        assert document.text.startswith("# the file's own comment\nclass_names_scan: ")
-        assert document.check() == []
-
-    def test_without_a_root_the_card_goes_at_the_end(self, tmp_path: Path) -> None:
-        document = _open(tmp_path, PIPE)
-        assert document.add_node(SCAN, {}) == "class_names_scan"
-        assert document.text == PIPE + f"class_names_scan: !class:{SCAN} {{}}\n"
-        assert document.check() == []
-
-    def test_a_last_line_without_its_line_end_gets_one_first(self, tmp_path: Path) -> None:
-        document = _open(tmp_path, PIPE.rstrip("\n"))
-        document.add_node(SCAN, {})
-        assert document.text == PIPE + f"class_names_scan: !class:{SCAN} {{}}\n"
-
-
 # ------------------------------------------------------------------------------------------------
 # the name — the move-out rule
 # ------------------------------------------------------------------------------------------------
-
-
-class TestTheName:
-    def test_a_second_and_a_third_card_of_one_class_are_numbered(self, tmp_path: Path) -> None:
-        document = _open(tmp_path, FILES)
-        assert [document.add_node(SCAN, {}) for _ in range(3)] == [
-            "class_names_scan",
-            "class_names_scan_2",
-            "class_names_scan_3",
-        ]
-        assert document.text == _above_the_root(
-            FILES,
-            f"class_names_scan: !class:{SCAN} {{}}",
-            f"class_names_scan_2: !class:{SCAN} {{}}",
-            f"class_names_scan_3: !class:{SCAN} {{}}",
-        )
-        assert document.check() == []
-
-    def test_a_name_another_card_takes_as_a_parameter_is_skipped(self, tmp_path: Path) -> None:
-        """confluid hands a top-level key to every constructor taking a parameter of that name: a top-level ``thing``
-        would be pushed into ``holder``'s ``thing`` — a wire nobody drew."""
-        document = _open(tmp_path, HELD)
-        assert document.add_node(f"{MOD}.Thing", {}) == "thing_2"
-        assert document.text == HELD + f"thing_2: !class:{MOD}.Thing {{}}\n"
-        assert document.check() == []
-
-    def test_the_CON_case_a_free_name_is_the_class_name_itself(self, tmp_path: Path) -> None:
-        document = _open(tmp_path, PIPE)
-        assert document.add_node(f"{MOD}.Thing", {}) == "thing"
-
-
-class TestTheValues:
-    def test_they_are_spelled_on_the_cards_own_line(self, tmp_path: Path) -> None:
-        document = _open(tmp_path, FILES)
-        document.add_node(OUTPUT, {"names": ["cat", "dog"]})
-        assert document.text == _above_the_root(FILES, f"class_names_output: !class:{OUTPUT} {{names: [cat, dog]}}")
-        assert document.model.node("class_names_output").params["names"].value == ["cat", "dog"]
 
 
 class TestOneEditOneUndo:
@@ -442,36 +358,6 @@ class TestTheWireDroppedOnEmptyCanvas:
         assert document.redo() is True
         assert document.text == OUTPUT_WIRED
 
-    def test_the_names_typed_into_the_new_card_are_written_as_a_list(self, tmp_path: Path) -> None:
-        """What the page's list field sends for ``cat, dog`` typed into ``names`` — a LIST — lands in the card's
-        empty braces, is the card's value again, and an emptied field is an empty list."""
-        document = _open(tmp_path, FILES)
-        document.add_node(OUTPUT, {}, wire=INTO_CLASSES)
-        names = document.model.node("class_names_output").params["names"]
-        assert names.type == "List[str]" and not names.spelled
-
-        document.set_param("class_names_output", "names", ["cat", "dog"])
-        assert f"class_names_output: !class:{OUTPUT} {{names: [cat, dog]}}" in document.text
-        assert document.model.node("class_names_output").params["names"].value == ["cat", "dog"]
-        assert document.check() == []
-
-        document.set_param("class_names_output", "names", [])
-        assert document.model.node("class_names_output").params["names"].value == []
-
-    def test_out_of_an_output_it_goes_into_the_new_cards_first_input_that_takes_it(self, tmp_path: Path) -> None:
-        document = _open(tmp_path, FILES)
-        assert document.add_node(SCAN, {}, wire=("file_source", "stream", "", "")) == "class_names_scan"
-        assert document.text == _above_the_root(FILES, f"class_names_scan: !class:{SCAN} {{source: !ref:file_source }}")
-        assert ("file_source", "stream", "class_names_scan", "source") in _wires(document.model)
-        assert document.check() == []
-
-    def test_through_add_step_the_same(self, tmp_path: Path) -> None:
-        """What the page sends for the pick: ``POST …/steps`` with the dragged end and no place (nothing feeds the
-        root)."""
-        document = _open(tmp_path, FILES)
-        assert document.add_step("classnamesoutput", None, OUTPUT, {}, wire=INTO_CLASSES) == "class_names_output"
-        assert document.text == OUTPUT_WIRED
-
     def test_an_input_the_new_card_has_none_for_adds_nothing(self, tmp_path: Path) -> None:
         document = _open(tmp_path, FILES)
         assert _refused(document, lambda: document.add_node(SCAN, {}, wire=("stream.ops[0]", "image", "", ""))) == (
@@ -494,14 +380,6 @@ class TestTheWireDroppedOnEmptyCanvas:
             "{target, target_socket}; the new card is its other end"
         )
 
-    def test_an_ops_wire_is_its_place(self, tmp_path: Path) -> None:
-        """The CON case: an op picked from a dropped wire goes after the node the wire came from — that order IS the
-        wire, and nothing else is written."""
-        document = _open(tmp_path, FILES)
-        added = document.add_step("probe", "stream.ops[0]", PROBE, {}, wire=("stream.ops[0]", "record", "", ""))
-        assert added == "stream.ops[1]"
-        assert document.text == FILES.replace("output: image}\n", f"output: image}}\n    - !class:{PROBE} {{}}\n", 1)
-
 
 # ------------------------------------------------------------------------------------------------
 # the host card and the root are never an anchor — and the document's kind decides
@@ -509,13 +387,6 @@ class TestTheWireDroppedOnEmptyCanvas:
 
 
 class TestNeverAnAnchor:
-    @pytest.mark.parametrize("anchor", ["<host>", "contract"])
-    def test_an_op_after_the_host_card_or_the_root_goes_where_no_selection_puts_it(
-        self, tmp_path: Path, anchor: str
-    ) -> None:
-        document = _open(tmp_path, FILES)
-        assert document.add_step("probe", anchor, PROBE, {}, into="stream.ops") == "stream.ops[1]"
-        assert document.text == FILES.replace("output: image}\n", f"output: image}}\n    - !class:{PROBE} {{}}\n", 1)
 
     @pytest.mark.parametrize("anchor", ["<host>", "contract"])
     def test_with_no_list_named_it_asks_for_a_place(self, tmp_path: Path, anchor: str) -> None:
@@ -525,22 +396,3 @@ class TestNeverAnAnchor:
             "adding a class needs 'after' (the node to add it after) or 'list' (the op list to add it to the end of, "
             "e.g. stream.ops)"
         )
-
-
-class TestTheDocumentsKindDecides:
-    def test_a_class_the_catalogue_lists_as_a_value_but_the_document_derives_as_an_op_stays_an_op(
-        self, tmp_path: Path
-    ) -> None:
-        document = _open(tmp_path, FILES)
-        assert document.add_step("", "stream.ops[0]", f"{MOD}.Untagged", {}) == "stream.ops[1]"
-        assert document.model.node("stream.ops[1]").kind == "op"
-        assert "untagged" not in document.text
-
-
-def test_the_synthetic_classes_resolve_by_their_dotted_path() -> None:
-    """What every document above spells — a class that did not resolve would make each test above a refusal test."""
-    from streamstudio.document import _resolve
-
-    for name in ("CardHolder", "Thing", "Untagged"):
-        resolved: Optional[type] = _resolve(f"{MOD}.{name}")
-        assert resolved is not None and resolved.__name__ == name

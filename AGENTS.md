@@ -17,7 +17,7 @@ app, `streamstudio.app` (`mount_editor`, `editor_blueprint`, `page_blueprint`). 
 
 | where | what |
 | --- | --- |
-| `streamstudio/document.py` | `Document`: the YAML text, the derived `Model` (nodes, sockets, wires, problems), every edit as a text patch, the undo history, Save |
+| `streamstudio/document.py` | `Document`, a subclass of `recordstream.flow.document.Graph` (the YAML text, the derived `Model`, every edit as a text patch — recordstream's): it adds the undo history, the saved baseline and Save, changed-on-disk, the shipped graph, the moved folder and the layout file, through the hooks `Graph` calls after an accepted edit (`_accepted`, `_renamed`, `_members_shifted`, `_members_reordered`). A rule of the model or of an edit is changed in recordstream, with its test there |
 | `streamstudio/app.py` | `Studio` (the graph list, open documents, runs, jobs, recovery), the `/api` routes, `EditorHost`, the host's calls, `page_blueprint` |
 | `streamstudio/palette.py` | a class's node spec: kind, sockets, settings schema, pickers |
 | `streamstudio/catalogue.py` | the helper process that lists every installed class (`python -P -m streamstudio.catalogue`) |
@@ -83,7 +83,7 @@ Each is a record of `docs/architecture.md`; its heading starts with the words qu
   adds a problem to `check()`, is refused with the located message and changes nothing. (`tests/test_document.py`)
 - **`check()` also builds:** a document that derives but does not build is ONE located problem, and a load problem
   is located where the error is (`document._load_problem`), never by a pattern on the message.
-  (`tests/test_document.py::TestProblems`, `::TestAFolderWithASpaceKeepsTheLine`, `::TestAMissingIncludedFile`)
+  (`recordstream/tests/test_flow_document_document.py::TestProblems`, `::TestAFolderWithASpaceKeepsTheLine`, `::TestAMissingIncludedFile`)
 - **Node names are one scheme, `recordstream.flow.Tracer`'s:** a step by its key, a list member `stream.ops[1]`, a
   nested marker by its path, `contract`, `<host>`, inside a subgraph `prep/grey`. The sidecar, the routes, the
   engine and the tools use it; no ids go into the YAML. A rename re-keys the sidecar (positions, groups and sides) in the same operation, and its
@@ -94,7 +94,7 @@ Each is a record of `docs/architecture.md`; its heading starts with the words qu
   bounds from an `Interval` mark. (`tests/test_palette.py`)
 - **The class-vocabulary slot is `classes`** (§6): a typed list, or a wired producer that declares its class names;
   the contract refuses a slot named after a parameter of any class the graph uses. (recordstream's
-  `tests/test_graph_contract.py`; `tests/test_document.py::TestDerive`)
+  `tests/test_graph_contract.py`; `recordstream/tests/test_flow_document_document.py::TestDerive`)
 - **A value node's `object` output carries the scalar its class IS** (`bool`, `int`, `float`, `str`, in that
   order), else `object`; the output keeps the name `object`. One rule in two tables, `palette._built_socket` and
   `document._socket_of_built`: change both. (`tests/test_number_wires.py`)
@@ -203,7 +203,7 @@ Each is a record of `docs/architecture.md`; its heading starts with the words qu
   card of the delivered stream's source chain that takes the input is derived, never saved, its removal refused
   (`WIRE_FROM_THE_HOST`). A root's `optional` slots are inputs without the required mark; its
   `optional_records` entries are record-entry inputs without the mark, between the two (`OPTIONAL_RECORD_ENTRY`).
-  (`tests/test_optional_records.py`, `tests/test_wires.py::TestTheFilesGraph`, `::TestTheHostWire`, `::TestAnOptionalSlot`,
+  (`tests/test_optional_records.py`, `recordstream/tests/test_flow_document_wires.py::TestTheFilesGraph`, `tests/test_wires.py::TestTheHostWire`, `recordstream/tests/test_flow_document_wires.py::TestAnOptionalSlot`,
   `tests/test_canvas.py::TestTheFilesGraphsHostCard`)
 - **A class that is not an op is a CARD of its own:** `Document.add_node` writes `<key>: !class:<path> {…}` as ONE
   edit, the key by the move-out rule (`_free_key`), above the root, and saves a dropped wire in the SAME edit or

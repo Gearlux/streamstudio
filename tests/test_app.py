@@ -35,11 +35,11 @@ import pytest
 from confluid import configurable
 from flask import Flask
 from recordstream import Algorithm, Image, Input, Label, Output, Record, items
+from recordstream.flow import document as graph_module
 from recordstream.items import item_type_names
 from recordstream.ops.contract import ClassNamesOutput
 
 from streamstudio import app as app_module
-from streamstudio import document as document_module
 from streamstudio import layout
 from streamstudio.app import EXTENSION, GRAPH_KINDS, create_app, editor_blueprint, web_dist
 from streamstudio.document import Document
@@ -864,7 +864,7 @@ class TestTypes:
             ("Record", "Record"),
         ]
         for a, b in cases:
-            assert compatible(a, b) == document_module._meets(a, b), (a, b)
+            assert compatible(a, b) == graph_module._meets(a, b), (a, b)
 
 
 # ------------------------------------------------------------------------------------------------

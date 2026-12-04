@@ -11,6 +11,11 @@ All notable changes to this project are documented here. The format follows
   with its flow (recordstream's compute backends).
 
 ### Changed
+- **The graph model and its edits are recordstream's**: `streamstudio.document` keeps `Document` only, now a
+  subclass of `recordstream.flow.document.Graph`. `derive`, `check`, `Model`, `Node`, `Wire`, `Problem` and the other
+  model names are imported from `recordstream.flow.document`; `layout.rename_key` is `rename_key` there. `Document`
+  adds the undo history, Save, changed-on-disk, the shipped graph and the layout file. The editor's behaviour is
+  unchanged.
 - **A graph's settings file is read by recordstream**: `streamstudio.settings` is gone; `load_graph`,
   `settings_path`, `SettingsError` and the rest are imported from `recordstream.flow.settings`, so a program runs a
   graph with its settings without installing the editor. The editor's behaviour is unchanged. Needs

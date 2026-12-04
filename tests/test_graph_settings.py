@@ -248,9 +248,8 @@ def test_the_cards_the_editor_draws_are_the_nodes_the_settings_are_read_by(text:
     """``recordstream.flow.settings.setting_nodes`` walks the document itself, where the editor reads the same nodes
     off its model: the same names, classes and parameters, in the same order — or a setting the editor writes would be
     one a host refuses."""
+    from recordstream.flow.document import _setting_nodes, derive
     from recordstream.flow.settings import setting_nodes
-
-    from streamstudio.document import _setting_nodes, derive
 
     graph = _write(tmp_path, "graph.yaml", globals()[text])
     drawn = _setting_nodes(derive(graph, {}).model)

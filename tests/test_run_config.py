@@ -12,10 +12,11 @@ from typing import Any, Dict, Iterator, List
 
 import numpy as np
 from confluid import configurable
+from recordstream.flow.document import config_parameter
 from recordstream.items import Image, Record
 
 from streamstudio.app import create_app
-from streamstudio.document import Document, config_parameter
+from streamstudio.document import Document
 
 MOD = __name__
 

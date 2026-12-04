@@ -7043,7 +7043,9 @@ class TestBoxDirections:
         self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
     ) -> None:
         """A turned box keeps its corner and grows down: a card placed just under it moves down with the turn."""
-        (graph_dir / "turned.yaml").write_text(TURNED_SEQUENCE_TEXT + "user: !class:recordstream.workflow.EnvSet {name: USER}\n")
+        (graph_dir / "turned.yaml").write_text(
+            TURNED_SEQUENCE_TEXT + "user: !class:recordstream.workflow.EnvSet {name: USER}\n"
+        )
         layout.write_sidecar(graph_dir / "turned.layout.yaml", {"runnable": (40.0, 40.0), "user": (40.0, 3000.0)})
         opened = open_graph("turned")
         page = opened.page
@@ -7070,14 +7072,16 @@ class TestBoxDirections:
         page.keyboard.press("ControlOrMeta+z")
         page.wait_for_selector(f'{box}[data-direction="left-to-right"]')
         page.wait_for_function(
-            "([server, at]) => fetch(server + '/api/graphs/turned').then(r => r.json()).then(g => g.positions.user[1] === at)",
+            "([server, at]) => fetch(server + '/api/graphs/turned').then(r => r.json())"
+            ".then(g => g.positions.user[1] === at)",
             arg=[server, under],
         )
         assert api_get(server, "api/graphs/turned")["directions"] == {}
         page.keyboard.press("ControlOrMeta+Shift+z")
         page.wait_for_selector(f'{box}[data-direction="top-to-bottom"]')
         page.wait_for_function(
-            "([server, at]) => fetch(server + '/api/graphs/turned').then(r => r.json()).then(g => g.positions.user[1] === at)",
+            "([server, at]) => fetch(server + '/api/graphs/turned').then(r => r.json())"
+            ".then(g => g.positions.user[1] === at)",
             arg=[server, moved[1]],
         )
         assert opened.errors == []

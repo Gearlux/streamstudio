@@ -16,8 +16,9 @@ from typing import List, Tuple
 
 import pytest
 from confluid import configurable
+from recordstream.flow.document import BY_NAME_FIELD, WIRE_BY_NAME
 
-from streamstudio.document import BY_NAME_FIELD, WIRE_BY_NAME, Document
+from streamstudio.document import Document
 
 GRAPH_TEXT = """\
 # the selection's settings reach it by their names

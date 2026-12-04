@@ -10,7 +10,9 @@ shown as a problem.
 
 from pathlib import Path
 
-from streamstudio.document import OPTIONAL_RECORD_ENTRY, Document
+from recordstream.flow.document import OPTIONAL_RECORD_ENTRY
+
+from streamstudio.document import Document
 
 GRAPH = """\
 file_source: !class:recordstream.sources.files.FilesSource {}

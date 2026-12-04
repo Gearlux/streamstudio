@@ -10,10 +10,9 @@ documents with their undo history, the runs — lives on ``app.extensions["strea
 (:class:`Studio`), never on this module: two apps in one process are two editors, and a test never
 leaks a run into the next test.
 
-Why the routes hold no logic: the same operations become LLM tools in phase 5 (``run_graph``,
-``rerun_node``, ``set_param``, ``add_step``, …) and a canvas action in phase 3. A route parses its
-request and calls one :class:`Studio` method, so a tool calls the same method and cannot drift
-from what the page does.
+Why the routes hold no logic: a route parses its request and calls one :class:`Studio` method, which calls the
+document. The edits themselves (``set_param``, ``add_step``, …) are ``recordstream.flow.document.Graph``'s, so a
+tool that edits a graph without the editor applies the same rules the page does.
 
 Three rules of the document carry into the routes. **An edit changes the EDITOR's copy; Save writes
 it** (the user's decision 1, explicit Save): ``param`` / ``steps`` / ``rename`` / ``undo`` / ``redo`` /
@@ -98,29 +97,20 @@ from loggair import get_logger
 from portail.jobs import Job, Jobs
 from recordstream.core.stream import Stream
 from recordstream.flow import FlowGraph, Tracer
-from recordstream.flow.settings import is_settings_file
+from recordstream.flow import document as graph_module
+from recordstream.flow.document import SEPARATOR, STEPS_SUFFIX, Model, Node, WireEnds
+from recordstream.flow.settings import GATE_PARAM, is_settings_file
 from recordstream.flow.yamltext import YamlText
 from recordstream.items import Record
 from recordstream.ops.contract import ChainContractError
 
 import streamstudio
 from streamstudio import catalogue as catalogue_module
-from streamstudio import document as document_module
 from streamstudio import layout, lookups
 from streamstudio import page as page_module
 from streamstudio import palette, resolved, vscode
 from streamstudio.catalogue import CatalogueUnavailable
-from streamstudio.document import (
-    ALREADY_EXISTS,
-    GATE_PARAM,
-    SEPARATOR,
-    STEPS_SUFFIX,
-    Document,
-    Model,
-    Node,
-    WireEnds,
-    rebase_path,
-)
+from streamstudio.document import ALREADY_EXISTS, Document, rebase_path
 from streamstudio.page import BUILD_COMMAND, PageCheck, ensure_page_built, page_check_environment
 
 if sys.platform != "win32":  # the folder lock between editors (:func:`_folder_lock`) is POSIX's flock
@@ -2774,7 +2764,7 @@ def editor_blueprint(
     def types() -> Response:
         """``{socket type: [the types it may be wired into]}`` — the page's ``compatible(a, b)`` reads this so
         it applies the SAME meet rule the model does (:func:`streamstudio.document.supertypes`)."""
-        return jsonify(document_module.supertypes())
+        return jsonify(graph_module.supertypes())
 
     @blueprint.get("/api/palette")
     def palette_route() -> Response:

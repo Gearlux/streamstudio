@@ -24,6 +24,7 @@ import confluid
 import numpy as np
 import pytest
 from PIL import Image
+from recordstream.flow import document as graph_module
 
 from streamstudio import document as document_module
 from streamstudio import layout
@@ -653,14 +654,14 @@ class TestAHeldTextNeverTouchesTheDisk:
         self, inline: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         client = create_app(inline, templates_dir=tmp_path / "templates").test_client()
-        real_load = document_module.confluid.load
+        real_load = graph_module.confluid.load
         during: List[List[str]] = []
 
         def load(*args: Any, **kwargs: Any) -> Any:  # confluid.load's own arguments and answer
             during.append(_listing(inline))
             return real_load(*args, **kwargs)
 
-        monkeypatch.setattr(document_module.confluid, "load", load)
+        monkeypatch.setattr(graph_module.confluid, "load", load)
         before = _listing(inline)
         _ok(client.post("/api/graphs/run/subgraph/stream.ops[1]/extract", json={"path": "parts/prep.steps.yaml"}))
         _ok(
@@ -720,16 +721,16 @@ class TestAHeldTextNeverTouchesTheDisk:
         and each load still runs under ``_DISK_LOCK`` (it reads the includes the editor does NOT hold from disk,
         which a save of another graph may be writing at that moment)."""
         _ok(client.post("/api/graphs/inc/param", json={"node": "prep/grey", "param": "mode", "value": "RGB"}))
-        real_load = document_module.confluid.load
+        real_load = graph_module.confluid.load
         seen: List[Tuple[str, bool]] = []  # (the file's text on disk during the load, another thread got the lock)
 
         def load(*args: Any, **kwargs: Any) -> Any:  # confluid.load's own arguments and answer
             outside: List[bool] = []
 
             def take_the_lock() -> None:  # from another thread; given back at once, so a failure cannot hang the suite
-                got = document_module._DISK_LOCK.acquire(blocking=False)
+                got = graph_module.DISK_LOCK.acquire(blocking=False)
                 if got:
-                    document_module._DISK_LOCK.release()
+                    graph_module.DISK_LOCK.release()
                 outside.append(got)
 
             other = threading.Thread(target=take_the_lock)
@@ -738,7 +739,7 @@ class TestAHeldTextNeverTouchesTheDisk:
             seen.append(((including / "prep.steps.yaml").read_text(), outside[0]))
             return real_load(*args, **kwargs)
 
-        monkeypatch.setattr(document_module.confluid, "load", load)
+        monkeypatch.setattr(graph_module.confluid, "load", load)
         edited = _ok(client.post("/api/graphs/inc/param", json={"node": "mask", "param": "low_level", "value": 0.4}))
         assert _canvas(edited) == (0.4, "RGB")
         assert seen and [disk for disk, _outside in seen if disk != STEPS_TEXT] == []

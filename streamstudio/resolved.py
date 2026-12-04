@@ -19,8 +19,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence
 import confluid
 import yaml
 from confluid.fluid import Fluid
-
-from streamstudio import document as _document
+from recordstream.flow import document as graph_module
 
 if TYPE_CHECKING:
     from streamstudio.document import Document
@@ -51,12 +50,12 @@ def resolved(
 ) -> Resolved:
     """``nodes`` of ``document`` as confluid delivers them under ``scopes`` and with ``passed`` over the graph — the
     load a run of the graph makes, stopped before anything is built. Never raises for the document's problems."""
-    entry, texts = _document._entry(document.path, document._texts, document._settings_in(document._texts))
+    entry, texts = graph_module._entry(document.path, document._texts, document._settings_in(document._texts))
     if passed:
-        entry, texts = _document.passed_over(document.path, entry, texts, passed)
+        entry, texts = graph_module.passed_over(document.path, entry, texts, passed)
     try:
-        doc, _files = _document._load_document(entry, texts, scopes=list(scopes) or None, settled=True)
-        builder = _document._Builder(document.path, block_locs=_document._block_locs(document.path, texts))
+        doc, _files = graph_module._load_document(entry, texts, scopes=list(scopes) or None, settled=True)
+        builder = graph_module._Builder(document.path, block_locs=graph_module._block_locs(document.path, texts))
         builder.derive(doc)
     except Exception as exc:  # noqa: BLE001 — a document that does not settle is said, never raised
         return Resolved({name: None for name in nodes}, " ".join(str(exc).split()))

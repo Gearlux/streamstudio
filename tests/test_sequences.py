@@ -32,9 +32,10 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 import pytest
+from recordstream.flow.document import RUN, WIRE_IS_THE_ORDER, RunnableList
 
 from streamstudio.app import create_app
-from streamstudio.document import RUN, WIRE_IS_THE_ORDER, Document, RunnableList
+from streamstudio.document import Document
 
 SEQUENCE = "recordstream.workflow.Sequence"
 REQUIRE = "recordstream.workflow.Require"
