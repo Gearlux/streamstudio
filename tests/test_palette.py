@@ -170,7 +170,15 @@ class TestKindsAndSockets:
         spec = describe(GraphContract)
         assert spec.kind == "contract"
         assert spec.inputs == [] and spec.outputs == []
-        assert set(spec.params_schema) == {"name", "inputs", "outputs", "records", "delivered", "optional"}
+        assert set(spec.params_schema) == {
+            "name",
+            "inputs",
+            "outputs",
+            "records",
+            "delivered",
+            "optional",
+            "optional_records",  # recordstream 0a5d82f: a record entry a host can do without
+        }
 
     def test_dataset_processor_is_a_runnable_wired_from_a_stream(self) -> None:
         spec = describe(DatasetProcessor)
@@ -382,14 +390,28 @@ class TestPaletteAndLookup:
         assert "Threshold" in str(caught.value)
 
 
-def test_the_full_scan_lists_every_installed_class() -> None:
+def test_the_full_scan_lists_every_installed_class(monkeypatch: pytest.MonkeyPatch) -> None:
     """The full scan (every ``confluid.configurables`` entry point imported) describes every class the registry then
-    holds, once, and caches the list; a class whose introspection fails is listed with its reason, never dropped."""
+    holds, once, and caches the list; a class whose introspection fails is listed with its reason, never dropped.
+
+    The list is compared with the registry that ONE scan filled, never with a second scan: a scan reads the installed
+    metadata afresh, so a package reinstalled in between brings classes the first never saw (measured 2026-12-03: a
+    reinstall during this test added an entry point of two classes, 1330 listed against 1332)."""
+    scans: List[Dict[str, Any]] = []
+    scan = palette_module.load_configurables
+
+    def counted() -> Dict[str, Any]:
+        scans.append(scan())
+        return scans[-1]
+
+    monkeypatch.setattr(palette_module, "load_configurables", counted)
     started = time.perf_counter()
     specs = palette(refresh=True)
     elapsed = time.perf_counter() - started
     print(f"\nfull scan: {len(specs)} specs in {elapsed:.1f} s")
-    assert len(specs) == len(registered(scan=True))
+    assert len(scans) == 1 and scans[0]  # the palette ran the scan itself, and it found entry points
+    held = sorted(palette_module.class_path_of(target) for target in registered(scan=False))
+    assert [s.class_path for s in specs] == held
     assert palette() is specs
     by_path = {s.class_path: s for s in specs}
     threshold = by_path["recordstream.ops.numpy.Threshold"]

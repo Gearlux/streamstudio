@@ -21,7 +21,9 @@ app, `streamstudio.app` (`mount_editor`, `editor_blueprint`, `page_blueprint`). 
 | `streamstudio/app.py` | `Studio` (the graph list, open documents, runs, jobs, recovery), the `/api` routes, `EditorHost`, the host's calls, `page_blueprint` |
 | `streamstudio/palette.py` | a class's node spec: kind, sockets, settings schema, pickers |
 | `streamstudio/catalogue.py` | the helper process that lists every installed class (`python -P -m streamstudio.catalogue`) |
-| `streamstudio/layout.py` | the sidecar `<graph>.layout.yaml` (positions, groups) and the first layout |
+| `streamstudio/layout.py` | the sidecar `<graph>.layout.yaml` (positions, groups, directions, sides) and the first layout |
+| `streamstudio/resolved.py` | a node as confluid delivers it: the node tab's text |
+| `streamstudio/vscode.py` | a file of the graph opened in VS Code on the editor's machine |
 | `streamstudio/lookups.py` | plugin lists (`streamstudio.plugins` entry points) |
 | `streamstudio/page.py` | the page's fingerprint and its build at a server's start (standard library only) |
 | `streamstudio/cli.py` | the commands, on portail |
@@ -60,6 +62,14 @@ Each is a record of `docs/architecture.md`; its heading starts with the words qu
   the package" · "Undo is two histories" · "A group lives in the layout sidecar only" · "A card's sockets follow
   the drawing" · "A sidebar's width is the person's" · "The catalogue is built by a helper process".
 - **Runs:** "A full run is one of portail's jobs" · "A traced entry's picture is recordstream's".
+- **Scopes and opened configs:** "A top-level mapping of plain values is one card" · "A step that runs a config
+  opens it, and the bar holds the scope" · "The canvas shows the graph under the ticked scope" · "A config a step
+  opened is drawn with the step's settings" · "The strip takes a row of its own".
+- **Boxes, sides and cards:** "A sequence is a box of runnables chained in list order" · "A stream is a box from
+  source to sink" · "A box runs left to right or top to bottom" · "A node's connectors can be put on any side" ·
+  "What a top-level key hands a parameter by its name is drawn" · "An empty `steps` list is a sequence with no
+  member" · "Several members dragged together move as one group" · "Delete removes a card" · "VS Code shows the
+  files, the editor reads them back".
 - **Command line and docs:** "The standalone editor is served by portail" · "The CLI serves one editor and refuses
   an option that reaches nothing" · "The user documentation is a short README and topic pages".
 
@@ -76,7 +86,7 @@ Each is a record of `docs/architecture.md`; its heading starts with the words qu
   (`tests/test_document.py::TestProblems`, `::TestAFolderWithASpaceKeepsTheLine`, `::TestAMissingIncludedFile`)
 - **Node names are one scheme, `recordstream.flow.Tracer`'s:** a step by its key, a list member `stream.ops[1]`, a
   nested marker by its path, `contract`, `<host>`, inside a subgraph `prep/grey`. The sidecar, the routes, the
-  engine and the tools use it; no ids go into the YAML. A rename re-keys the sidecar in the same operation, and its
+  engine and the tools use it; no ids go into the YAML. A rename re-keys the sidecar (positions, groups and sides) in the same operation, and its
   undo/redo re-keys the CURRENT positions back. (`tests/test_document.py::TestHistory`)
 - **Sockets, help, choices and bounds come from the declarations, never from the editor:** `algorithm_spec`, an
   op's `consumes`/`produces`/`flags`/`reports`, `confluid.input_specs`/`output_specs`/`to_pydantic`,
@@ -90,8 +100,12 @@ Each is a record of `docs/architecture.md`; its heading starts with the words qu
   `document._socket_of_built`: change both. (`tests/test_number_wires.py`)
 - **A `!ref:` to a top-level PLAIN value is that value:** the parameter is a field carrying `Param.ref`, never a
   socket, a wire or a card; `set_param` of it is refused naming the key, because the key may feed several
-  parameters. A root's and a subgraph marker's parameters, and a reference inside a list or a map, are not read
-  this way. (`tests/test_value_references.py`, `tests/test_canvas.py::TestAValueReadFromATopLevelKey`)
+  parameters. A root's and a subgraph marker's parameters are not read this way. **Other places a plain value is a
+  value, never a problem** (measured 2026-12-03 on four shipped graphs `recordstream run` accepts): a reference
+  inside a list or a map (`sets: [!ref:folder]`, `train_config: {lr: !ref:learning_rate}` —
+  `_Builder.read_as_value`: no wire, the parameter as before) and a top-level key that is itself a `!ref:` to a plain
+  value (`label_names: !ref:standards_names`, `_Builder.chain_values`); a slot a class declares for a card still says
+  `a card is wired here`. A key that is not there stays a located problem. (`tests/test_value_references.py`, `tests/test_canvas.py::TestAValueReadFromATopLevelKey`)
 - **A short class name resolves one entry point at a time** (`document._resolve` is recordstream's
   `flow.classes.resolve_target`). Never call `load_configurables()` from a document path, and never
   `palette(scan=True)` in the server: only the catalogue's helper process imports everything. (recordstream's
@@ -152,6 +166,27 @@ Each is a record of `docs/architecture.md`; its heading starts with the words qu
   member belongs to it. Every add, remove, undo and redo re-keys the LATER members' positions and groups, and
   undo/redo answer `shifts`: a new per-name map on the page follows `shifts`. (`tests/test_op_lists.py`,
   `tests/test_canvas.py::TestOpListsAreEditable`, `::TestAnUndoInsideASubgraphMember`)
+- **Sequences** (`document.RunnableList`, `Model.sequences`, derived — a list kwarg of a runnable whose every item is
+  a runnable written in place, or a `document.RUNNABLE_LISTS` parameter (`steps`) that is empty or not written): drawn
+  as a box, members joined by `then` wires that are never saved — removing or drawing one is refused
+  (`WIRE_IS_THE_ORDER`). Members are added and removed as op-list members are, and MOVED only through `POST
+  …/steps/move` (`Document.move_member`, several together `move_members`); the canvas places everything in a box
+  itself, and the sidecar keeps only the outer holder's position. What the sidecar holds of a moved member (its box's
+  direction, connector sides, groups, a place) moves with it, and back on undo (`Document._reorder_members`,
+  `_Entry.orders`): a member's name is its place. (`tests/test_sequences.py`, `tests/test_box_directions.py`,
+  `frontend/src/__tests__/sequences.test.ts`) arch: "A sequence is a box".
+- **Stream boxes** (`document.StreamBox`, `Model.streams`, derived — a Stream that spells an `ops` list, all written in
+  place, and holds an op or a source in place; its holder is the runnable holding it — written in place or read by `!ref:<card>` — with at most
+  one sink beside it, unless two runnables read it; else the Stream): drawn as a box source → ops → sink, joined by the ops' `record` wires and derived `feed` wires (source
+  → first op, last op → sink; a `record` output on the source and input on the sink) that are never saved —
+  removing one is refused (`WIRE_IS_THE_STREAM`). The page leaves out the wires that only say what holds what and the
+  sockets only they use (`sequences.boxShape`) — but the Stream's `source` row, for its set… button; the document
+  keeps them. Ops move through `POST …/steps/move` as a
+  sequence's members do. (`tests/test_stream_boxes.py`, `frontend/src/__tests__/streamboxes.test.ts`,
+  `tests/test_canvas.py::TestLoading::test_every_wire_of_the_model_is_an_edge_but_what_a_stream_box_holds`) arch: "A
+  stream is a box from source to sink". A Stream whose `ops` is empty or not written is a box with no op once a
+  runnable holds it, never on its own (`stream_candidate`, `stream_boxes`); its first op opens its braces as a
+  sequence's first step does (`_op_list`). (`tests/test_stream_boxes.py::TestAStreamWrittenIntoItsRunnable`)
 
 ### Wires and cards
 
@@ -166,15 +201,23 @@ Each is a record of `docs/architecture.md`; its heading starts with the words qu
   output per declared input, and a root with no outputs; a root without `inputs` draws no card. The card is never a
   document node (`HOST_NOT_A_NODE`), a wire from it is not saved (`WIRE_NOT_YET`), and a `host` wire into the one
   card of the delivered stream's source chain that takes the input is derived, never saved, its removal refused
-  (`WIRE_FROM_THE_HOST`). A root's `optional` slots are inputs without the required mark.
-  (`tests/test_wires.py::TestTheFilesGraph`, `::TestTheHostWire`, `::TestAnOptionalSlot`,
+  (`WIRE_FROM_THE_HOST`). A root's `optional` slots are inputs without the required mark; its
+  `optional_records` entries are record-entry inputs without the mark, between the two (`OPTIONAL_RECORD_ENTRY`).
+  (`tests/test_optional_records.py`, `tests/test_wires.py::TestTheFilesGraph`, `::TestTheHostWire`, `::TestAnOptionalSlot`,
   `tests/test_canvas.py::TestTheFilesGraphsHostCard`)
 - **A class that is not an op is a CARD of its own:** `Document.add_node` writes `<key>: !class:<path> {…}` as ONE
   edit, the key by the move-out rule (`_free_key`), above the root, and saves a dropped wire in the SAME edit or
-  adds nothing. The DOCUMENT's kind decides (`_kind_of` not in `_STEP_KINDS`), never the catalogue's; the page sends
+  adds nothing. **A wire dragged out of a RUNNABLE's single slot writes the card INSIDE the runnable**
+  (`_runnable_slot`, `_add_in_slot`: a one-line holder opened first, the slot's old value replaced, `verify` refuses
+  a card that does not fit) — the one exception to a card of its own. The DOCUMENT's kind decides (`_kind_of` not in `_STEP_KINDS`), never the catalogue's; the page sends
   every add to `POST …/steps` and only places the card (`cards.addPlan`). The host card and the root are never an
   anchor; a flow graph and a subgraph's inside refuse a card (`CARD_IN_A_FLOW`, `CARD_INSIDE_A_SUBGRAPH`).
   (`tests/test_add_node.py`, `tests/test_app.py::TestAddingACard`, `tests/test_canvas.py::TestACardOfItsOwn`)
+- **Delete removes a CARD** (`Document._remove_card`, via `remove_step` for whatever `_is_card` names: a top-level key
+  or a card in a slot of the main level): its lines and every `!ref:` reading it WHOLE (pair or list item) in one
+  edit, the inputs it fed left open (`allow`). Refused unwritten: the root, another file's card, a card read inside a
+  text (`${ref:…}`) or by `_ref_:`. (`tests/test_removing_a_card.py`) arch: "Delete removes a card, and a runnable's
+  slot takes the card picked for it".
 
 ### The app and its routes
 
@@ -201,6 +244,15 @@ Each is a record of `docs/architecture.md`; its heading starts with the words qu
   reads none of its graphs is in `app.TURN_FREE`; a run takes the lock only to read the document and to keep the
   run. A new route that reads the graph list or a document never joins `TURN_FREE`; `page_blueprint` never takes
   the lock. (`tests/test_studio_threads.py`)
+- **VS Code is started on the editor's machine, never named by the page** (user request 2026-12-03): `POST …/vscode
+  {node}` → `Studio.open_in_vscode` → `vscode.open_file` (`code --goto`, else a macOS installation's command line) on
+  a file of the graph only — the node's `loc`, else the graph's own. It changes nothing; a body without `node` starts
+  nothing (what another site can post unasked). The page asks before opening unsaved work (`vscode.saveFirstQuestion`)
+  and reads the graph again when it gets the focus back (`App.followDisk`): drawn when it differs, and under unsaved
+  work only SAID (`disk_changed`), never taken. `Document.changed_on_disk` covers every file the drawing read — an
+  included file the editor does not hold (`_note_spanned`) and a shipped graph's own: measured before, a saved
+  include was never read again. No test starts VS Code. (`tests/test_vscode.py`, `tests/test_canvas.py::TestOpenInVsCode`,
+  `frontend/src/__tests__/vscode.test.ts`) arch: "VS Code shows the files, the editor reads them back".
 
 ### A graph's settings file
 
@@ -285,6 +337,21 @@ there. The editor's part (`tests/test_graph_settings.py`):
   (`tests/test_canvas.py::TestUndoRedo`)
 - **Groups live in the sidecar's `groups:` block only,** stored as the page spelled them; the server reads inside
   one only to follow a rename. (`tests/test_layout.py::TestGroups`)
+- **A box's direction lives in the sidecar's `directions:` block** (user request 2026-12-03): `{holder:
+  top-to-bottom}` for a sequence's or a stream's box; left to right is no entry. Which cards a box places never depends
+  on it; the page draws a turned box (`sequences.placeDown`, `boxFaces`) and the server's first layout stacks its rows
+  (`layout._rows_down`). Whatever re-keys positions re-keys the directions. A turn keeps the box's corner and moves
+  what the box would newly cover — and what lies beyond it — out of its way in the SAME timeline entry
+  (`clearance.clearTurned`, the entry's `moved`); under a scope it moves nothing. (`tests/test_box_directions.py`,
+  `tests/test_canvas.py::TestBoxDirections`, `frontend/src/__tests__/{boxdirections,clearance}.test.ts`) arch: "A box
+  runs left to right or top to bottom".
+- **A node's connector sides live in the sidecar's `sides:` block** (user request 2026-12-03): `{node: {inputs?,
+  outputs?}}`, one of `layout.SIDES`; a node without an entry follows the drawing (`sides.drawnSides`). Whatever
+  re-keys positions re-keys the sides (a rename, a list's member shifts and reorders, and their undo). A subgraph's
+  `<in>` / `<out>` takes a side though no command acts on it: its menu offers the connectors it has, and a selected
+  pill's move with the selection (`App`'s `wired` — never `selectedNow`, which leaves pills out).
+  (`tests/test_connector_sides.py`, `tests/test_canvas.py::TestConnectorSides`, `frontend/src/__tests__/sides.test.ts`,
+  `menus.test.ts`) arch: "A node's connectors can be put on any side".
 - **The first layout:** `layout.card_height` stays an UPPER bound of the drawn card, `ROW_DY` the minimum pitch,
   `CARD_GAP` derived from the tallest shape that fits it. A change to a card's rows or CSS re-runs the calibration
   and updates the constants in the same change; no field on a card is taller than one row. `layout.py` imports no
@@ -306,6 +373,44 @@ there. The editor's part (`tests/test_graph_settings.py`):
   read it. Dialogs take the keyboard and give it back (`Modal`).
 - **The standalone page's ↻ and ⏻ are portail's shell** (`frontend/src/shell.ts`, `wantsServerButtons`), never
   buttons or routes of the editor's own. (`frontend/src/__tests__/shell.test.ts`, `tests/test_built_on_portail.py`)
+- **The side panel collapses** (View ▸ Side panel, `P`): remembered the same way, hidden and never unmounted, and
+  whatever shows the person a tab goes through `App.showTab`, which opens it; `?only=settings` is the panel and never
+  collapses. (`tests/test_canvas.py::TestTheSidePanelCollapses`)
+
+### Scopes and opened configs
+
+- **The scope is the bar's; a step that runs a config opens it** (user request 2026-12-02): ONE chooser in the bar
+  (`panels/ScopeChooser.tsx`) holds a graph's scopes for the tab's life — and the chain of opened configs with them, in
+  `sessionStorage` (`scopes.REMEMBERED_KEY`), so a reload keeps both, never another tab or a file; Run, the plan and Run all send them (Run all's
+  tick boxes are the same choice), and the graph answer carries `scopes` (`declared_scopes`). A card whose class an
+  installed package registers under `liquifai.config_refs` has `opens` (`document.config_parameter`) — never a class
+  named here — and opens its config through `POST …/config-of` (`Studio.config_of`: the step BUILT under the bar's
+  scopes and the graph's own `passed`). The page keeps the chain (`scopes.ts`, `Origin`), starts the config's chooser at
+  the scopes the step passes on that it declares, and sends the step's settings as `passed` with every run of it;
+  showing any other graph forgets the chain. `Document.load(scopes, passed)` lays `passed` over the graph and its
+  settings as a HELD text included last (`passed_over`) — the precedence of `recordstream run <config> key=value`: a
+  passed value wins over the config's own and its scope's. Never a subprocess for it. (`tests/test_run_config.py`,
+  `frontend/src/__tests__/scopes.test.ts`) arch: "A step that runs a config opens it, and the bar holds the scope".
+- **A ticked scope is DRAWN** (user request 2026-12-03): `GET …/scoped` (`Document.under`) is the graph as confluid
+  reads it under the scopes — the `document` stage's drawing, with every plain value the `settled` stage delivers
+  differently laid on its card (`_deliver`: a top-level key a scope sets) — never a merge of the editor's own. The page
+  draws that model in place of the graph's (`scopes.drawnGraph`) and keeps the graph's answer for every write. **An edit
+  under a scope is the graph's own line or nothing:** a value the scope sets and a card it writes are read-only
+  (`paramLock`), every gesture that adds, removes, renames or rewires is refused in words (`structureRefused` — a new
+  such gesture calls it), and a move of a card only the scope draws is the page's alone. (`tests/test_scoped.py`,
+  `tests/test_canvas.py::TestTheCanvasUnderAScope`, `frontend/src/__tests__/scopes.test.ts`) arch: "The canvas shows
+  the graph under the ticked scope".
+- **A step's settings are drawn too** (user request 2026-12-03): `under(scopes, passed)` lays them as a run does
+  (`passed_over`) and marks every parameter they REACH — found by loading once with each value replaced by a mark
+  (`_under_step`), never by comparing values alone: a step that hands the file's own value still sets it. Those values
+  are read-only; structural gestures stay open without a scope while the settings write or leave out no card
+  (`scopes.structureLocked`), and a new gesture that overwrites a value asks `valueRefused`. (`tests/test_scoped.py`,
+  `tests/test_canvas.py::TestTheCanvasOfAConfigAStepOpened`, `frontend/src/__tests__/scopes.test.ts`)
+- **The strip above the drawing is a row of its own and covers no card** (`.canvas-stage` holds React Flow and the
+  breadcrumb under it). A read-only value its row cuts off is shown in a hover box (`scopes.fullValue`,
+  `.full-value`), so the card keeps its size and `layout.card_height` stands.
+  (`tests/test_canvas.py::TestTheCanvasOfAConfigAStepOpened`, `frontend/src/__tests__/scopes.test.ts`) arch: "The
+  strip takes a row of its own, and a cut-off value is shown on hover".
 
 ### Runs
 

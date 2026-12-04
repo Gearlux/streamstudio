@@ -7,9 +7,9 @@
  * The scope (the approved "menu scope", ComfyUI style — only entries that do something):
  *
  *     New       Flow graph… | Pipeline… | Source graph (with its contract)…
- *     File      Open… Ctrl+O · Save Ctrl+S · Save As… Ctrl+Shift+S · Revert
+ *     File      Open… Ctrl+O · Save Ctrl+S · Save As… Ctrl+Shift+S · Revert · Open in VS Code
  *     Edit      Undo Ctrl+Z · Redo Ctrl+Shift+Z · Cut / Copy / Paste · Delete · Select all · Rename… F2
- *     View      Nodes sidebar N · Fit to view · Arrange left to right / diagonally / top to bottom · Arrange in columns · Minimap
+ *     View      Nodes sidebar N · Side panel P · Fit to view · Arrange left to right / diagonally / top to bottom · Arrange in columns · Minimap
  *     Graph     Add group · Group selection G · Convert selection to subgraph · templates · Check graph
  *     Run       Run Ctrl+Enter · Step · Rerun selected node
  *
@@ -28,6 +28,7 @@ export const COMMAND_IDS = [
   "save",
   "save-as",
   "revert",
+  "open-vscode",
   "undo",
   "redo",
   "cut",
@@ -37,6 +38,7 @@ export const COMMAND_IDS = [
   "select-all",
   "rename",
   "toggle-nodes",
+  "toggle-side",
   "fit",
   "arrange",
   "arrange-diagonal",
@@ -95,6 +97,9 @@ export const COMMANDS: Record<CommandId, Command> = {
     hint: "write this graph to another file; the old one is left as it is",
   }),
   revert: command("revert", "Revert", [], { hint: "drop the unsaved changes and read the file again" }),
+  "open-vscode": command("open-vscode", "Open in VS Code", [], {
+    hint: "view or edit the graph's YAML in VS Code on the editor's machine",
+  }),
   undo: command("undo", "Undo", [{ key: "z", mod: true }], { action: "undo" }),
   redo: command(
     "redo",
@@ -112,6 +117,7 @@ export const COMMANDS: Record<CommandId, Command> = {
   "select-all": command("select-all", "Select all", [{ key: "a", mod: true }]),
   rename: command("rename", "Rename…", [{ key: "F2" }]),
   "toggle-nodes": command("toggle-nodes", "Nodes sidebar", [{ key: "n" }], { hint: "every class, by package, kind and group" }),
+  "toggle-side": command("toggle-side", "Side panel", [{ key: "p" }], { hint: "the text, settings and run tabs on the right" }),
   fit: command("fit", "Fit to view"),
   arrange: command("arrange", "Arrange left to right", [], { action: "arrange", hint: "along the wires, by the cards' sizes" }),
   "arrange-diagonal": command("arrange-diagonal", "Arrange diagonally", [], {
@@ -157,13 +163,13 @@ export interface MenuSpec {
 
 export const MENUS: MenuSpec[] = [
   { id: "new", label: "New", items: ["new-flow", "new-pipeline", "new-source"] },
-  { id: "file", label: "File", items: ["open", "-", "save", "save-as", "-", "revert"] },
+  { id: "file", label: "File", items: ["open", "-", "save", "save-as", "-", "revert", "-", "open-vscode"] },
   {
     id: "edit",
     label: "Edit",
     items: ["undo", "redo", "-", "cut", "copy", "paste", "delete", "-", "select-all", "rename"],
   },
-  { id: "view", label: "View", items: ["toggle-nodes", "-", "fit", "-", "arrange", "arrange-diagonal", "arrange-down", "arrange-server", "-", "minimap"] },
+  { id: "view", label: "View", items: ["toggle-nodes", "toggle-side", "-", "fit", "-", "arrange", "arrange-diagonal", "arrange-down", "arrange-server", "-", "minimap"] },
   {
     id: "graph",
     label: "Graph",
@@ -259,11 +265,13 @@ export interface CommandState {
   traced: boolean;
   /** The Nodes sidebar is open. */
   sidebar: boolean;
+  /** The side panel (text / settings / run) is shown, not collapsed. */
+  side: boolean;
   /** The minimap is shown. */
   minimap: boolean;
 }
 
-const ALWAYS: CommandId[] = ["new-flow", "new-pipeline", "new-source", "open", "toggle-nodes"];
+const ALWAYS: CommandId[] = ["new-flow", "new-pipeline", "new-source", "open", "toggle-nodes", "toggle-side"];
 
 export function enabled(id: CommandId, state: CommandState): boolean {
   if (ALWAYS.includes(id)) return true;
@@ -298,6 +306,7 @@ export function enabled(id: CommandId, state: CommandState): boolean {
 /** A toggle's tick: `undefined` for a command that is not a toggle. */
 export function checked(id: CommandId, state: CommandState): boolean | undefined {
   if (id === "toggle-nodes") return state.sidebar;
+  if (id === "toggle-side") return state.side;
   if (id === "minimap") return state.minimap;
   return undefined;
 }

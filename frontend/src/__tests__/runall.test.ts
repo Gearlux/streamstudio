@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from "vitest";
 import type { Job, RunPlan } from "../api";
-import { countLine, deleteLines, elapsedLine, endingLine, firstRunning, fraction, jobTitle, latestFor, runningFor, tickedScopes } from "../runall";
+import { countLine, deleteLines, elapsedLine, endingLine, firstRunning, fraction, jobTitle, latestFor, runningFor } from "../runall";
 
 const job = (over: Partial<Job> = {}): Job => ({
   id: "j1",
@@ -91,11 +91,6 @@ describe("which job is a graph's", () => {
 });
 
 describe("the scopes", () => {
-  it("are sent in the order the graph declares them", () => {
-    expect(tickedScopes(["smoke", "val"], new Set(["val", "smoke"]))).toEqual(["smoke", "val"]);
-    expect(tickedScopes(["smoke", "val"], new Set())).toEqual([]);
-  });
-
   it("are named beside the graph in a job's title", () => {
     expect(jobTitle(job())).toBe("g");
     expect(jobTitle(job({ detail: { graph: "g", scopes: ["smoke", "val"] } }))).toBe("g, smoke + val");

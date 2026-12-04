@@ -12,7 +12,11 @@ sidecar deleted. The known cost, measured on the prototypes, is that RENAMING a 
 entry — the editor's rename re-keys the sidecar in the same operation, and :func:`stale_positions`
 reports what is left so the caller can say so.
 
-The sidecar holds two blocks. ``positions:`` is the mapping above. ``groups:`` is the list of boxes
+The sidecar holds four blocks. ``positions:`` is the mapping above. ``sides:`` says on which side of a node's
+card its connectors sit (``{node name: {inputs: top, outputs: bottom}}``, :data:`SIDES`) for the nodes a person
+chose them for; every other card places them by the drawing. ``directions:`` says which way a sequence's or a
+stream's box runs (``{holder node: top-to-bottom}``, :data:`DIRECTIONS`); a box without an entry runs left to
+right. ``groups:`` is the list of boxes
 the canvas draws around nodes — a title, a colour and member names (:class:`Group`). A group lives
 HERE and nowhere else because the document has no spelling for one: a group is how a person arranged
 the drawing, not something the pipeline does, so writing it into the YAML would make a cosmetic
@@ -92,12 +96,27 @@ Position = Tuple[float, float]
 #: who finds this file beside a graph must be able to tell what it is without opening the code.
 SIDECAR_HEADER = (
     "# streamstudio layout sidecar — where the canvas draws each node ({node name: [x, y]} in canvas pixels) and the "
-    "boxes it draws around them; written by streamstudio.layout.write_sidecar. Delete a position line to lay that "
-    "node out again, the file to lay out everything."
+    "boxes it draws around them, the sides chosen for a node's connectors and the direction of a sequence's box; "
+    "written by streamstudio.layout.write_sidecar. Delete a position line to lay that node out again, the file to "
+    "lay out everything."
 )
 
 #: The blocks a sidecar may hold, in the order they are written.
-BLOCKS: Tuple[str, ...] = ("positions", "groups")
+BLOCKS: Tuple[str, ...] = ("positions", "groups", "sides", "directions")
+
+#: The sides of a card its connectors can be put on.
+SIDES: Tuple[str, ...] = ("left", "right", "top", "bottom")
+#: What a ``sides:`` entry may name: the card's input connectors and its output connectors.
+CONNECTORS: Tuple[str, ...] = ("inputs", "outputs")
+#: Which way a sequence's or a stream's box runs; the first is how a box without an entry is drawn.
+DIRECTIONS: Tuple[str, ...] = ("left-to-right", "top-to-bottom")
+
+
+class Sides(TypedDict):
+    """Where one node's connectors sit; a key left out is placed by the drawing."""
+
+    inputs: NotRequired[str]
+    outputs: NotRequired[str]
 
 
 class Group(TypedDict):
@@ -154,8 +173,62 @@ def sidecar_path(document: Path) -> Path:
 # ----------------------------------------------------------------------------------------------
 # layering
 # ----------------------------------------------------------------------------------------------
-def _layers(model: GraphLike) -> Dict[str, int]:
+#: What the page leaves round a box's columns (``frontend/src/sequences.ts``: ``SEQ_HEAD`` + 2 × ``SEQ_PAD``) and
+#: between a box's holder card and the Stream card under it (``SEQ_STACK``).
+BOX_FRAME = 82
+BOX_STACK = 24
+#: How far right of a box's column the next one starts, for a card of the page's usual width (242 px, its min-width
+#: and a typical op's) and the page's gap between columns (``SEQ_GAP``, 90 px).
+BOX_COLUMN_DX = 332
+#: The room between two steps of a box that runs top to bottom (``SEQ_DOWN_GAP``).
+BOX_DOWN_GAP = 60
+
+
+def _under(name: str, owner: str) -> bool:
+    """Is ``name`` written under ``owner`` — a slot (``owner.source``) or a list item (``owner[2]``), at any depth?"""
+    return name.startswith(f"{owner}.") or name.startswith(f"{owner}[")
+
+
+def _box_spans(model: GraphLike, directions: Mapping[str, str] = {}) -> Dict[str, int]:
+    """The OUTER boxes the page draws (a sequence's, ``Model.sequences``; a stream's, ``Model.streams`` — read by
+    attribute, so this module still needs only names and wires): per holder, how many columns its box draws. A box
+    whose holder is written under another box's holder is that box's."""
+    spans: Dict[str, int] = {}
+    for box in getattr(model, "sequences", ()) or ():
+        spans[box.holder] = 1 + len(box.members)
+    for box in getattr(model, "streams", ()) or ():
+        ends = (getattr(box, "source", None) is not None) + (getattr(box, "sink", None) is not None)
+        spans.setdefault(box.holder, 1 + ends + len(box.members))
+    outer = {holder: span for holder, span in spans.items() if not any(_under(holder, other) for other in spans)}
+    for holder in outer:
+        if _runs_down(directions, holder):
+            places = _box_places(model, holder, (0.0, 0.0), directions)
+            outer[holder] = 1 + int(max((x for x, _ in places.values()), default=0.0) // BOX_COLUMN_DX)
+    return outer
+
+
+def _runs_down(directions: Mapping[str, str], holder: str) -> bool:
+    """Was the box of ``holder`` turned to run top to bottom?"""
+    return directions.get(holder) == DIRECTIONS[1]
+
+
+def _boxed(model: GraphLike, spans: Mapping[str, int]) -> Dict[str, str]:
+    """Per node a box places, its outer box's holder (a holder maps to itself)."""
+    owners: Dict[str, str] = {}
+    for node in model.nodes:
+        holder = next((h for h in spans if node.name == h or _under(node.name, h)), None)
+        if holder is not None:
+            owners[node.name] = holder
+    return owners
+
+
+def _layers(model: GraphLike, directions: Mapping[str, str] = {}) -> Dict[str, int]:
     """Longest-path layer per node name.
+
+    A box the page draws (:func:`_box_spans`) is ONE block at its holder: every card written under the holder takes
+    the holder's layer, a wire into or out of one is the holder's, and a node the box feeds sits past every column
+    the box draws (measured 2026-12-03: with the holding wires counted, a Stream's box opened at x = 1400 on a
+    1020-px canvas — every op wired into the Stream put it in the last layer).
 
     Nodes are placed in rounds: a node whose feeders are all placed takes the layer one past the
     deepest of them (layer 0 when nothing feeds it). When no node is free the wires hold a cycle, and
@@ -163,12 +236,19 @@ def _layers(model: GraphLike) -> Dict[str, int]:
     order the document lists its nodes, and the walk always ends. A wire naming a node the model does
     not list is ignored: it cannot be drawn. Nothing here depends on hashing, so two calls agree.
     """
-    order = [node.name for node in model.nodes]
+    spans = _box_spans(model, directions)
+    owner = _boxed(model, spans)
+
+    def block(name: str) -> str:  # one name per drawn block
+        return owner.get(name, name)
+
+    order = list(dict.fromkeys(block(node.name) for node in model.nodes))
     known = set(order)
     feeds: Dict[str, List[str]] = {name: [] for name in order}
     for wire in model.wires:
-        if wire.source in known and wire.target in known and wire.source != wire.target:
-            feeds[wire.target].append(wire.source)
+        source, target = block(wire.source), block(wire.target)
+        if source in known and target in known and source != target:
+            feeds[target].append(source)
 
     layer: Dict[str, int] = {}
     waiting = list(order)
@@ -177,9 +257,11 @@ def _layers(model: GraphLike) -> Dict[str, int]:
         if not ready:
             ready = [waiting[0]]
         for name in ready:
-            layer[name] = 1 + max((layer[parent] for parent in feeds[name] if parent in layer), default=-1)
+            layer[name] = max(
+                (layer[parent] + spans.get(parent, 1) for parent in feeds[name] if parent in layer), default=0
+            )
         waiting = [name for name in waiting if name not in layer]
-    return layer
+    return {node.name: layer[block(node.name)] for node in model.nodes}
 
 
 def card_height(node: Named) -> int:
@@ -206,18 +288,115 @@ def _pitch(node: Named) -> float:
     return float(max(ROW_DY, math.ceil((card_height(node) + CARD_GAP) / GRID) * GRID))
 
 
-def _stack(model: GraphLike, names: List[str], top: float) -> Dict[str, Position]:
+def _box_pitch(model: GraphLike, holder: str, directions: Mapping[str, str] = {}) -> float:
+    """How far below a box's holder the next card of its column starts: the box's estimated height — its tallest
+    column (the holder's: the holder's card and the Stream's under it) and its frame — plus ``CARD_GAP``, on the
+    grid."""
+    nodes = {node.name: node for node in model.nodes}
+    if _runs_down(directions, holder):
+        places = _box_places(model, holder, (0.0, 0.0), directions)
+        height = max(y + card_height(nodes[name]) for name, (_, y) in places.items() if name in nodes) + BOX_FRAME
+        return float(max(ROW_DY, math.ceil((height + CARD_GAP) / GRID) * GRID))
+    stream = next((box.stream for box in getattr(model, "streams", ()) or () if box.holder == holder), holder)
+    column = card_height(nodes[holder]) + (
+        card_height(nodes[stream]) + BOX_STACK if stream in nodes and stream != holder else 0
+    )
+    parts = [card_height(node) for node in model.nodes if _under(node.name, holder) and node.name != stream]
+    height = max([column, *parts]) + BOX_FRAME
+    return float(max(ROW_DY, math.ceil((height + CARD_GAP) / GRID) * GRID))
+
+
+def _box_places(model: GraphLike, holder: str, at: Position, directions: Mapping[str, str] = {}) -> Dict[str, Position]:
+    """Where the page draws what the box of ``holder`` holds, estimated from its holder's place ``at``: its columns
+    left to right (``frontend/src/sequences.ts``'s ``placeBox`` — the holder's, a stream's source, the members, a
+    stream's sink) :data:`BOX_COLUMN_DX` apart with their heads on the holder's row, and each card written under a
+    head stacked below it (a stream box's Stream card under its runnable). Only an estimate: the page places a box's
+    cards from their measured sizes — this is where a card that LEAVES the box (moved out to a key of its own) is
+    put, near where it was drawn, never on top of the holder. A box turned to run top to bottom (``directions``) is
+    :func:`_rows_down`'s."""
+    stream = next((box for box in getattr(model, "streams", ()) or () if box.holder == holder), None)
+    sequence = next((box for box in getattr(model, "sequences", ()) or () if box.holder == holder), None)
+    if sequence is not None:
+        columns: List[List[str]] = [[holder], *[[member] for member in sequence.members]]
+    elif stream is not None:
+        first = [holder] + ([stream.stream] if stream.stream != holder else [])
+        ends = lambda name: [[name]] if name is not None else []  # noqa: E731
+        columns = [first, *ends(stream.source), *[[member] for member in stream.members], *ends(stream.sink)]
+    else:
+        return {}
+    heads = sorted((name for column in columns for name in column), key=len, reverse=True)
+    column_of = {name: index for index, column in enumerate(columns) for name in column}
+    for node in model.nodes:
+        if node.name in column_of or not _under(node.name, holder):
+            continue
+        head = next((each for each in heads if _under(node.name, each)), holder)
+        column_of[node.name] = column_of[head]
+        columns[column_of[head]].append(node.name)
+    nodes = {node.name: node for node in model.nodes}
+    if _runs_down(directions, holder):
+        return _rows_down(nodes, columns, at)
+    places: Dict[str, Position] = {}
+    for index, column in enumerate(columns):
+        y = at[1]
+        for name in column:
+            places[name] = (at[0] + index * BOX_COLUMN_DX, y)
+            y += card_height(nodes[name]) + BOX_STACK if name in nodes else 0
+    return places
+
+
+def _rows_down(nodes: Mapping[str, Named], columns: List[List[str]], at: Position) -> Dict[str, Position]:
+    """A box that runs top to bottom (``placeBox``'s other way): the holder's column as it is, then every further
+    column as a ROW under the one before it — its head one column right of the holder, the cards written under that
+    head beside it, one column further right per level of nesting."""
+    places: Dict[str, Position] = {}
+
+    def below(name: str, y: float) -> float:
+        return y + (card_height(nodes[name]) if name in nodes else 0)
+
+    y = at[1]
+    for name in columns[0]:
+        places[name] = (at[0], y)
+        y = below(name, y) + BOX_STACK
+    top = at[1]
+    for head, *cards in columns[1:]:
+        above = {card: max((c for c in cards if _under(card, c)), key=len, default=head) for card in cards}
+
+        def place(name: str, depth: int, y: float) -> float:
+            places[name] = (at[0] + (1 + depth) * BOX_COLUMN_DX, y)
+            inner = y
+            for card in (card for card in cards if above[card] == name):
+                inner = place(card, depth + 1, inner) + BOX_STACK
+            return max(below(name, y), inner - BOX_STACK)
+
+        top = place(head, 0, top) + BOX_DOWN_GAP
+    return places
+
+
+def _stack(model: GraphLike, names: List[str], top: float, directions: Mapping[str, str] = {}) -> Dict[str, Position]:
     """``names`` laid out from ``top`` down: each in its layer's column, taking the column's rows in the ONE row
-    order (:func:`_row_order`), each card below the one above it by that card's pitch (:func:`_pitch`)."""
-    layers = _layers(model)
+    order (:func:`_row_order`), each card below the one above it by that card's pitch (:func:`_pitch`). A box's
+    holder takes one row as tall as its box (:func:`_box_pitch`); what the box places takes none — it is given where
+    the page draws it (:func:`_box_places`; the page places it in the box, never from the sidecar)."""
+    layers = _layers(model, directions)
+    spans = _box_spans(model, directions)
+    owner = _boxed(model, spans)
     nodes = {node.name: node for node in model.nodes}
     tops: Dict[int, float] = {}
     placed: Dict[str, Position] = {}
+    inside: List[str] = []
     for name in _row_order(model, names):
+        if owner.get(name, name) != name:
+            inside.append(name)
+            continue
         depth = layers[name]
         y = tops.get(depth, top)
         placed[name] = (float(MARGIN + depth * COLUMN_DX), y)
-        tops[depth] = y + _pitch(nodes[name])
+        tops[depth] = y + (_box_pitch(model, name, directions) if name in spans else _pitch(nodes[name]))
+    if inside:
+        boxes = {holder: _box_places(model, holder, placed[holder], directions) for holder in spans if holder in placed}
+        for name in inside:
+            places = boxes.get(owner[name], {})
+            placed[name] = places.get(name, placed.get(owner[name], (float(MARGIN + layers[name] * COLUMN_DX), top)))
     return placed
 
 
@@ -229,7 +408,7 @@ def _row_order(model: GraphLike, names: List[str]) -> List[str]:
     return [n for n in names if n in touched] + [n for n in names if n not in touched]
 
 
-def layered_layout(model: GraphLike) -> Dict[str, Position]:
+def layered_layout(model: GraphLike, directions: Mapping[str, str] = {}) -> Dict[str, Position]:
     """A position per node: one column per layer, the layer's nodes stacked down it.
 
     Within a column the nodes that carry a wire take the top rows and the unwired ones follow, each
@@ -243,7 +422,7 @@ def layered_layout(model: GraphLike) -> Dict[str, Position]:
     Bluetooth pane, 2026-10-01: the fixed pitch put the root at (40, 240), under the 373-px ``known`` card (40..413)
     but for its last 8 px; it now sits at (40, 430), 17 px below it.
     """
-    return _stack(model, [node.name for node in model.nodes], float(MARGIN))
+    return _stack(model, [node.name for node in model.nodes], float(MARGIN), directions)
 
 
 # ----------------------------------------------------------------------------------------------
@@ -338,8 +517,58 @@ def read_groups(path: Path) -> List[Group]:
     return [cast(Group, dict(group)) for group in loaded["groups"]]
 
 
-def write_sidecar(path: Path, positions: Mapping[str, Position], groups: Optional[Sequence[Group]] = None) -> None:
-    """Write the sidecar: the provenance line, a ``positions:`` block, then a ``groups:`` block.
+def read_sides(path: Path) -> Dict[str, Sides]:
+    """The ``sides:`` block of a sidecar, in file order — ``{}`` when there is no file, block or entry. An entry that
+    is not a mapping of ``inputs`` / ``outputs`` to one of :data:`SIDES` is refused by line."""
+    block = _block(path, _root(path), "sides")
+    if block is None:
+        return {}
+    if not isinstance(block, yaml.MappingNode):
+        raise _located(path, block.start_mark, "the 'sides:' block is not a mapping of node name to its sides")
+    found: Dict[str, Sides] = {}
+    for key_node, value_node in block.value:
+        name = str(key_node.value)
+        if not isinstance(value_node, yaml.MappingNode):
+            raise _located(path, value_node.start_mark, f"the sides of {name!r} are not a mapping (inputs, outputs)")
+        entry: Dict[str, str] = {}
+        for which, side in value_node.value:
+            if str(which.value) not in CONNECTORS:
+                raise _located(path, which.start_mark, f"{name!r} has no connectors {which.value!r} (inputs, outputs)")
+            if not isinstance(side, yaml.ScalarNode) or side.value not in SIDES:
+                raise _located(path, side.start_mark, f"a side of {name!r} is not one of {', '.join(SIDES)}")
+            entry[str(which.value)] = str(side.value)
+        found[name] = cast(Sides, entry)
+    return found
+
+
+def read_directions(path: Path) -> Dict[str, str]:
+    """The ``directions:`` block of a sidecar, in file order — ``{}`` when there is no file, block or entry. A value
+    that is not one of :data:`DIRECTIONS` is refused by line."""
+    block = _block(path, _root(path), "directions")
+    if block is None:
+        return {}
+    if not isinstance(block, yaml.MappingNode):
+        raise _located(path, block.start_mark, "the 'directions:' block is not a mapping of node name to a direction")
+    found: Dict[str, str] = {}
+    for key_node, value_node in block.value:
+        name = str(key_node.value)
+        if not isinstance(value_node, yaml.ScalarNode) or value_node.value not in DIRECTIONS:
+            raise _located(
+                path, value_node.start_mark, f"the direction of {name!r} is not one of {', '.join(DIRECTIONS)}"
+            )
+        found[name] = str(value_node.value)
+    return found
+
+
+def write_sidecar(
+    path: Path,
+    positions: Mapping[str, Position],
+    groups: Optional[Sequence[Group]] = None,
+    sides: Optional[Mapping[str, Sides]] = None,
+    directions: Optional[Mapping[str, str]] = None,
+) -> None:
+    """Write the sidecar: the provenance line, then the ``positions:``, ``groups:``, ``sides:`` and ``directions:``
+    blocks.
 
     A block with nothing in it is left out, so a graph nobody grouped keeps a file of positions alone.
     Coordinates are written as floats so that reading and writing again reproduces the bytes — a ``40``
@@ -352,6 +581,10 @@ def write_sidecar(path: Path, positions: Mapping[str, Position], groups: Optiona
         blocks["positions"] = {name: [float(x), float(y)] for name, (x, y) in positions.items()}
     if groups:
         blocks["groups"] = [dict(group) for group in groups]
+    if sides:
+        blocks["sides"] = {name: dict(entry) for name, entry in sides.items()}
+    if directions:
+        blocks["directions"] = dict(directions)
     body = yaml.safe_dump(blocks, sort_keys=False, default_flow_style=None) if blocks else ""
     path.write_text(f"{SIDECAR_HEADER}\n{body}")
 
@@ -416,7 +649,13 @@ def map_members(groups: Sequence[Group], moved: Callable[[str], Optional[str]]) 
 # ----------------------------------------------------------------------------------------------
 # the merge
 # ----------------------------------------------------------------------------------------------
-def positions(model: GraphLike, sidecar: Path, *, kept: Optional[Mapping[str, Position]] = None) -> Dict[str, Position]:
+def positions(
+    model: GraphLike,
+    sidecar: Path,
+    *,
+    kept: Optional[Mapping[str, Position]] = None,
+    directions: Optional[Mapping[str, str]] = None,
+) -> Dict[str, Position]:
     """Every node's position, in the model's order: the sidecar's where it names the node, laid out otherwise.
 
     Fresh nodes keep their layer's column and stack among THEMSELVES (:func:`layered_layout`'s rule), starting
@@ -424,15 +663,28 @@ def positions(model: GraphLike, sidecar: Path, *, kept: Optional[Mapping[str, Po
     down than a short one below it — never on top of an arranged one. A sidecar name the model no longer has is
     left out; :func:`stale_positions` names it. ``kept`` replaces the sidecar's positions when the caller
     holds a whole set of its own (the editor's, after a list's members were re-keyed — the sidecar then
-    places a member under a name another member had).
+    places a member under a name another member had). ``directions`` are the boxes turned to run top to bottom —
+    the sidecar's when not given — which take their room downwards.
     """
     kept = read_sidecar(sidecar) if kept is None else dict(kept)
+    directions = read_directions(sidecar) if directions is None else directions
     names = [node.name for node in model.nodes]
     fresh = [name for name in names if name not in kept]
     placed: Dict[str, Position] = {}
     if fresh:
-        bottoms = (kept[node.name][1] + _pitch(node) for node in model.nodes if node.name in kept)
-        placed = _stack(model, fresh, max(bottoms, default=float(MARGIN)))
+        spans = _box_spans(model, directions)
+        bottoms = (
+            kept[node.name][1] + (_box_pitch(model, node.name, directions) if node.name in spans else _pitch(node))
+            for node in model.nodes
+            if node.name in kept
+        )
+        placed = _stack(model, fresh, max(bottoms, default=float(MARGIN)), directions)
+        # a fresh card in the box of a KEPT holder: where the page draws it in that box
+        owner = _boxed(model, spans)
+        for holder in {owner[name] for name in fresh if name in owner and owner[name] in kept}:
+            for name, at in _box_places(model, holder, kept[holder], directions).items():
+                if name in placed:
+                    placed[name] = at
     return {name: kept[name] if name in kept else placed[name] for name in names}
 
 

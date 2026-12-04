@@ -17,9 +17,9 @@ from what the page does.
 
 Three rules of the document carry into the routes. **An edit changes the EDITOR's copy; Save writes
 it** (the user's decision 1, explicit Save): ``param`` / ``steps`` / ``rename`` / ``undo`` / ``redo`` /
-``positions`` / ``layout`` / ``groups`` / ``paste`` / ``PUT`` change what the :class:`Studio` holds and
-answer the graph with ``dirty: true``; ``POST …/save`` writes the files and the sidecar, ``…/save-as``
-writes them elsewhere, ``…/revert`` drops what is held. **A refusal changes nothing**:
+``positions`` / ``layout`` / ``groups`` / ``sides`` / ``directions`` / ``paste`` / ``PUT`` change what the
+:class:`Studio` holds and answer the graph with ``dirty: true``; ``POST …/save`` writes the files and the sidecar,
+``…/save-as`` writes them elsewhere, ``…/revert`` drops what is held. **A refusal changes nothing**:
 :class:`~streamstudio.document.Document` refuses an edit that makes the document stop loading or gain a
 problem, a ``PUT`` of a whole text is held to the same test, and a Save that would overwrite a file
 someone else changed on disk — or write a file the disk will not take — writes nothing and names the file.
@@ -91,6 +91,7 @@ from typing import (
 )
 from urllib.parse import urlencode
 
+import confluid
 import yaml
 from flask import Blueprint, Flask, Response, abort, current_app, g, request, send_from_directory
 from loggair import get_logger
@@ -107,7 +108,7 @@ from streamstudio import catalogue as catalogue_module
 from streamstudio import document as document_module
 from streamstudio import layout, lookups
 from streamstudio import page as page_module
-from streamstudio import palette
+from streamstudio import palette, resolved, vscode
 from streamstudio.catalogue import CatalogueUnavailable
 from streamstudio.document import (
     ALREADY_EXISTS,
@@ -375,6 +376,18 @@ def _is_xy(value: Any) -> bool:  # any JSON value
     )
 
 
+def _is_sides(value: Any) -> bool:  # any JSON value
+    """Whether ``value`` is one node's connector sides: ``{inputs?, outputs?}``, each one of ``layout.SIDES``."""
+    return isinstance(value, dict) and all(
+        which in layout.CONNECTORS and side in layout.SIDES for which, side in value.items()
+    )
+
+
+def _is_directions(value: Any) -> bool:  # any JSON value
+    """Whether ``value`` is box directions: ``{holder node: one of layout.DIRECTIONS}``."""
+    return isinstance(value, dict) and all(way in layout.DIRECTIONS for way in value.values())
+
+
 def _aside_name(number: int) -> str:
     """The name the ``number``-th unreadable recovery file is moved aside to: :data:`BROKEN_RECOVERY_FILE`, then
     ``.streamstudio-workspace.broken-2.json`` … — every one matched by the ``.streamstudio-workspace*.json`` line of a
@@ -433,6 +446,12 @@ def _check_recovery(data: Any) -> None:  # the recovery file's JSON, of any shap
         groups = entry.get("groups")
         if groups is not None and not (isinstance(groups, list) and all(isinstance(g, dict) for g in groups)):
             raise ValueError(f"graph {number}'s 'groups' must be a list of groups")
+        sides = entry.get("sides")
+        if sides is not None and not (isinstance(sides, dict) and all(map(_is_sides, sides.values()))):
+            raise ValueError(f"graph {number}'s 'sides' must map each node to its inputs / outputs side")
+        directions = entry.get("directions")
+        if directions is not None and not _is_directions(directions):
+            raise ValueError(f"graph {number}'s 'directions' must map each box's holder to its direction")
         if "saved_at" in entry and not isinstance(entry["saved_at"], str):
             raise ValueError(f"graph {number}'s 'saved_at' must be the time it was kept")
 
@@ -487,15 +506,44 @@ def _plain(value: Any) -> Any:  # any Python value the model holds → what JSON
 
 
 def _model_dict(model: Model) -> Dict[str, Any]:
-    """The model as plain dicts — nodes (with their params and sockets), wires, problems, outputs, and
-    ``inside``: per subgraph node of the level, the same shape for its inside (recursive)."""
+    """The model as plain dicts — nodes (with their params and sockets), wires, problems, outputs,
+    ``inside``: per subgraph node of the level, the same shape for its inside (recursive), and ``sequences``: the
+    level's runnable lists, ``{holder, slot, members}`` each (:class:`~streamstudio.document.RunnableList`), and
+    ``streams``: its stream boxes, ``{holder, stream, slot, members, source, sink}`` each
+    (:class:`~streamstudio.document.StreamBox`)."""
     return {
         "nodes": [_plain(asdict(node)) for node in model.nodes],
         "wires": [asdict(wire) for wire in model.wires],
         "problems": [asdict(problem) for problem in model.problems],
         "outputs": list(model.outputs),
         "inside": {name: _model_dict(inner) for name, inner in model.inside.items()},
+        "sequences": [
+            {"holder": each.holder, "slot": each.slot, "members": list(each.members)} for each in model.sequences
+        ],
+        "streams": [
+            {
+                "holder": each.holder,
+                "stream": each.stream,
+                "slot": each.slot,
+                "members": list(each.members),
+                "source": each.source,
+                "sink": each.sink,
+            }
+            for each in model.streams
+        ],
     }
+
+
+def _form_of(model: Model) -> Dict[str, Dict[str, Any]]:
+    """:meth:`Studio.form` of the nodes of ``model``."""
+    form: Dict[str, Dict[str, Any]] = {}
+    for node in (node for level in model.levels() for node in level.nodes):
+        try:
+            schema = palette.spec_for(node.class_path).params_schema if node.class_path else {}
+        except KeyError:
+            schema = {}
+        form[node.name] = {param: fragment for param, fragment in schema.items() if param != GATE_PARAM}
+    return form
 
 
 def _positions_dict(positions: Mapping[str, Tuple[float, float]]) -> Dict[str, PositionList]:
@@ -867,10 +915,16 @@ class Studio:
         ]
 
     def graph(self, name: str) -> Dict[str, Any]:
-        """``{name, path, kind, text, model, positions, groups, history_depth, dirty, shipped}`` of one graph —
-        ``path`` is where its Save writes (for a shipped graph: where its copy would go)."""
+        """``{name, path, kind, text, model, positions, groups, sides, directions, history_depth, dirty, shipped,
+        scopes}`` of one
+        graph —
+        ``path`` is where its Save writes (for a shipped graph: where its copy would go), ``scopes`` the scopes it
+        declares (what the bar's scope chooser offers; none while the document does not load).
+
+        ``disk_changed: true`` is there only while the editor holds unsaved work of the graph AND a file of it says
+        something else on disk now: what it holds is not read again (:meth:`document`), and its Save is refused."""
         document = self.document(name)
-        return {
+        answer = {
             "name": name,
             "shipped": document.is_shipped,
             "path": str(document.path),
@@ -879,9 +933,15 @@ class Studio:
             "model": _model_dict(document.model),
             "positions": _positions_dict(document.positions),
             "groups": document.groups,
+            "sides": document.sides,
+            "directions": document.directions,
             "history_depth": document.history_depth,
             "dirty": document.dirty,
+            "scopes": _declared_or_none(document),
         }
+        if document.dirty and document.changed_on_disk():
+            answer["disk_changed"] = True
+        return answer
 
     # -- new, open, the file browser ---------------------------------------------------------
 
@@ -1111,6 +1171,31 @@ class Studio:
     def check(self, name: str) -> Dict[str, List[Dict[str, str]]]:
         """``{problems: [{message, loc}]}`` of what the editor holds — the Check graph item."""
         return {"problems": [asdict(problem) for problem in self.document(name).check()]}
+
+    # -- VS Code --------------------------------------------------------------------------------
+
+    def open_in_vscode(self, name: str, node: str = "") -> Dict[str, Any]:
+        """Open the graph ``name`` in VS Code on the editor's machine (:func:`streamstudio.vscode.open_file`) and answer
+        ``{file, line, column, shipped}``. With ``node``: the file that spells it (an included file for a node an
+        ``include:`` brought) at the node's line, counted in the text the editor holds; a node with no line of its own
+        (the ``<host>`` card, a subgraph's ``<in>``) opens the graph's file. Nothing of the document changes: VS Code
+        shows what is on disk, and :meth:`document` reads a file saved there again while nothing is unsaved.
+
+        A shipped graph the folder holds no copy of opens the file its host ships it in (``shipped: true``)."""
+        document = self.document(name)
+        file, line, column = document.path.resolve(), 0, 0
+        if node:
+            loc = document.model.node(node).loc
+            if loc:
+                file, line, column = vscode.split_loc(loc)
+        shipped = document.is_shipped and file == document.path.resolve()
+        if shipped:
+            assert document.shipped is not None  # is_shipped says so
+            file = document.shipped
+        if not file.is_file():
+            raise ValueError(f"{file} is not on disk — Save writes it")
+        vscode.open_file(file, line, column)
+        return {"file": str(file), "line": line, "column": column, "shipped": shipped}
 
     # -- unsaved work of an earlier session: the recovery file ---------------------------------
 
@@ -1375,6 +1460,16 @@ class Studio:
         self.document(name).remove_wires(wires)
         return self.graph(name)
 
+    def map_entries(self, name: str, node: str, param: str) -> List[Dict[str, Any]]:
+        """The entries of the map ``node.param`` as the graph's text spells them (:meth:`Document.map_entries`) — what
+        the map editor opens with."""
+        return self.document(name).map_entries(node, param)
+
+    def set_map(self, name: str, node: str, param: str, entries: Sequence[Tuple[str, str]]) -> Dict[str, Any]:
+        """Make the map ``node.param`` hold ``entries`` as ONE edit (:meth:`Document.set_map`) — the map editor's OK."""
+        self.document(name).set_map(node, param, entries)
+        return self.graph(name)
+
     def add_step(
         self,
         name: str,
@@ -1404,6 +1499,18 @@ class Studio:
     def remove_step(self, name: str, step: str) -> Dict[str, Any]:
         self.document(name).remove_step(step)
         return self.graph(name)
+
+    def move_member(self, name: str, node: str, index: int) -> Dict[str, Any]:
+        """Move the list member ``node`` to place ``index`` of its list (:meth:`Document.move_member`); one edit.
+        Answers the graph plus ``moved``: the member's new name (``runnable.steps[1]``)."""
+        moved = self.document(name).move_member(node, index)
+        return {**self.graph(name), "moved": moved}
+
+    def move_members(self, name: str, nodes: Sequence[str], index: int) -> Dict[str, Any]:
+        """Move several members of one list together, the first of them to place ``index``
+        (:meth:`Document.move_members`); one edit. Answers the graph plus ``moved``: their new names, in list order."""
+        moved = self.document(name).move_members(nodes, index)
+        return {**self.graph(name), "moved": moved}
 
     def remove_steps(self, name: str, steps: Sequence[str]) -> Dict[str, Any]:
         """Remove several steps as ONE edit — all or none, one undo entry (Cut, Delete of a selection)."""
@@ -1519,6 +1626,43 @@ class Studio:
         document.set_groups(groups)
         return {"groups": document.groups, "dirty": document.dirty}
 
+    # -- connector sides ---------------------------------------------------------------------
+
+    def set_sides(self, name: str, sides: Any) -> Dict[str, Any]:  # sides: the request's JSON
+        """Replace the sides of their cards the graph's connectors were put on (the sidecar's ``sides:`` block,
+        written by Save): ``{node: {inputs?, outputs?}}``, each one of :data:`streamstudio.layout.SIDES`; a node
+        with neither is left out. Answers ``{sides, dirty}``. The document is never touched."""
+        document = self.document(name)
+        if not isinstance(sides, dict) or not all(map(_is_sides, sides.values())):
+            raise ValueError(
+                f"{name}.yaml: 'sides' must map a node to {{inputs?, outputs?}}, each one of "
+                f"{', '.join(layout.SIDES)}, got {sides!r}"
+            )
+        document.set_sides({str(node): cast(layout.Sides, dict(entry)) for node, entry in sides.items() if entry})
+        return {"sides": document.sides, "dirty": document.dirty}
+
+    # -- box directions ----------------------------------------------------------------------
+
+    def set_directions(self, name: str, directions: Any) -> Dict[str, Any]:  # directions: the request's JSON
+        """Replace which way the graph's sequence and stream boxes run (the sidecar's ``directions:`` block, written
+        by Save): ``{holder node: one of streamstudio.layout.DIRECTIONS}``; a box running left to right, as every box
+        without an entry does, is left out. Answers ``{directions, positions, dirty}`` — a turned box takes its room
+        downwards, so a node nobody placed may be laid out elsewhere. The document is never touched."""
+        document = self.document(name)
+        if not _is_directions(directions):
+            raise ValueError(
+                f"{name}.yaml: 'directions' must map a box's holder to one of {', '.join(layout.DIRECTIONS)}, "
+                f"got {directions!r}"
+            )
+        document.set_directions(
+            {str(node): str(way) for node, way in directions.items() if way != layout.DIRECTIONS[0]}
+        )
+        return {
+            "directions": document.directions,
+            "positions": _positions_dict(document.positions),
+            "dirty": document.dirty,
+        }
+
     # -- templates ---------------------------------------------------------------------------
 
     def _template_entry(self, path: Path) -> Dict[str, Any]:
@@ -1585,14 +1729,45 @@ class Studio:
         (:func:`streamstudio.palette.picker_of`); a synthetic node (the host's side, a subgraph's boundary) and a
         class the palette cannot describe get ``{}`` (the model reports why). The gate a branch sets
         (``requires``) is never a field: it is drawn as the gate wire, not typed."""
-        form: Dict[str, Dict[str, Any]] = {}
-        for node in (node for level in self.document(name).model.levels() for node in level.nodes):
-            try:
-                schema = palette.spec_for(node.class_path).params_schema if node.class_path else {}
-            except KeyError:
-                schema = {}
-            form[node.name] = {param: fragment for param, fragment in schema.items() if param != GATE_PARAM}
-        return form
+        return _form_of(self.document(name).model)
+
+    def scoped(
+        self, name: str, scopes: Sequence[str], passed: Optional[Mapping[str, Any]] = None
+    ) -> Dict[str, Any]:  # passed: settings of any YAML type
+        """The graph as it reads UNDER ``scopes``, which the canvas draws while the bar's chooser holds them, and with
+        ``passed`` over it (the settings the workflow step it was opened from hands it):
+        ``{name, scopes, passed, model, positions, form, problems, changes, removed, values}`` — ``model``,
+        ``positions`` and
+        ``form`` in :meth:`graph`'s and :meth:`form`'s shapes; ``problems``, ``changes``, ``removed`` and ``values``
+        as :class:`~streamstudio.document.Scoped` has them. Read-only: every edit stays an edit of the graph without a
+        scope. A scope the graph does not declare is refused by name."""
+        document = self.document(name)
+        _refuse_undeclared(document, scopes)
+        read = document.under(scopes, passed)
+        return {
+            "name": name,
+            "scopes": list(scopes),
+            "passed": dict(passed or {}),
+            "model": _model_dict(read.model),
+            "positions": _positions_dict(document.positions_of(read.model)),
+            "form": _form_of(read.model),
+            "problems": [asdict(problem) for problem in read.problems],
+            "changes": _plain(read.changes),
+            "removed": read.removed,
+            "values": _plain(read.values),
+        }
+
+    def resolved(
+        self, name: str, nodes: Sequence[str], scopes: Sequence[str], passed: Optional[Mapping[str, Any]] = None
+    ) -> Dict[str, Any]:  # passed: settings of any YAML type
+        """``nodes`` as confluid DELIVERS them under ``scopes`` and with ``passed`` over the graph — every reference
+        inlined, every placeholder filled, every default written (:func:`streamstudio.resolved.resolved`):
+        ``{name, texts: {node: text | null}, problem}``. Read-only. A scope the graph does not declare is refused by
+        name."""
+        document = self.document(name)
+        _refuse_undeclared(document, scopes)
+        read = resolved.resolved(document, nodes, scopes, passed)
+        return {"name": name, "texts": read.texts, "problem": read.problem}
 
     def app_form(self, name: str) -> Dict[str, Any]:
         """The graph's SETTINGS: the fields its ``app:`` block lists — ``{declared, graph, fields, form, problems}``.
@@ -1658,10 +1833,19 @@ class Studio:
                 raise KeyError(f"no run {run_id!r} (the runs are: {sorted(self._runs)})")
             return self._runs[run_id]
 
-    def trace(self, name: str, record: int = 0, until: Optional[str] = None) -> Dict[str, Any]:
+    def trace(
+        self,
+        name: str,
+        record: int = 0,
+        until: Optional[str] = None,
+        scopes: Sequence[str] = (),
+        passed: Optional[Mapping[str, Any]] = None,
+    ) -> Dict[str, Any]:  # passed: settings of any YAML type
         """Run record ``#record`` of the graph's own source through its stream, pausing before ``until`` — or, for a
         graph with no source of its own, the record its host supplies (:meth:`_host_trace`; ``record`` does not
-        apply). Without a host such a graph is refused in words."""
+        apply). Without a host such a graph is refused in words. The graph is built under ``scopes`` (the bar's
+        choice) with ``passed`` over it (the settings the workflow step it was opened from hands it,
+        :meth:`config_of`), as a full run builds it."""
         if record < 0:
             raise ValueError(f"{name}.yaml: record must be 0 or more, got {record}")
         # The document is read and built in the editor's turn; drawing the record and the run happen outside it (they
@@ -1672,14 +1856,15 @@ class Studio:
             if not model.nodes and model.problems:
                 raise ValueError(model.problems[0].message)
             stream_node = _fed_stream(model, f"{name}.yaml")
+            _refuse_undeclared(document, scopes)
             if stream_node is None:
                 if self.host is None:
                     raise ValueError(_no_source(f"{name}.yaml"))
-                graph, prefix = _host_graph(_built(document), document.model, f"{name}.yaml")
+                graph, prefix = _host_graph(_built(document, scopes, passed), document.model, f"{name}.yaml")
                 where = str(document.path) if not prefix else f"{document.path}:{prefix[:-1]}"
                 spelled = self._spelled(document.path)
             else:
-                built = _built(document)
+                built = _built(document, scopes, passed)
                 stream = _object_at(built, stream_node.name)
                 if not isinstance(stream, Stream) or stream.source is None:
                     raise ValueError(_no_source(f"{name}.yaml"))
@@ -1766,10 +1951,13 @@ class Studio:
 
     # -- the full run ------------------------------------------------------------------------
 
-    def _runnable(self, name: str, scopes: Sequence[str]) -> Tuple[Any, List[str]]:  # the built ``runnable:``
-        """The graph's ``runnable:`` built from its SAVED file under ``scopes``, and the scopes the graph declares.
-        Refused in words: unsaved text (the run would not be the file's), a scope the graph does not declare, no
-        ``runnable:``. The document is read and built in the editor's turn, like a trace's."""
+    def _runnable(
+        self, name: str, scopes: Sequence[str], passed: Optional[Mapping[str, Any]] = None
+    ) -> Tuple[Any, List[str]]:  # the built ``runnable:``, and the declared scopes
+        """The graph's ``runnable:`` built from its SAVED file under ``scopes`` with ``passed`` over it (the settings
+        the workflow step it was opened from hands it), and the scopes the graph declares. Refused in words: unsaved
+        text (the run would not be the file's), a scope the graph does not declare, no ``runnable:``. The document is
+        read and built in the editor's turn, like a trace's."""
         with self.lock:
             document = self.document(name)
             where = document.path.name
@@ -1777,13 +1965,9 @@ class Studio:
                 raise ValueError(
                     f"{where} holds unsaved changes — save the graph first: a full run reads the saved file"
                 )
-            declared = document.declared_scopes()
-            for scope in scopes:
-                if scope not in declared:
-                    known = ", ".join(declared) or "none"
-                    raise ValueError(f"{where} declares no scope {scope!r} — its scopes are: {known}")
+            declared = _refuse_undeclared(document, scopes)
             try:
-                built = document.load(list(scopes))
+                built = document.load(list(scopes), passed)
             except Exception as exc:  # noqa: BLE001 — confluid's located refusal to build, answered in its words
                 raise ValueError(f"{document.path}: does not build: {type(exc).__name__}: {exc}") from exc
         runnable = built.get("runnable") if isinstance(built, dict) else None
@@ -1793,13 +1977,15 @@ class Studio:
             )
         return runnable, declared
 
-    def plan(self, name: str, scopes: Sequence[str] = ()) -> Dict[str, Any]:
-        """What a full run of the graph would do under ``scopes``, nothing changed — recordstream's plan of its
-        ``runnable:`` (``recordstream run --dry_run``'s) as data and as the lines that command prints, whether a run
-        would stop at a check, and the scopes the graph declares."""
+    def plan(
+        self, name: str, scopes: Sequence[str] = (), passed: Optional[Mapping[str, Any]] = None
+    ) -> Dict[str, Any]:  # passed: settings of any YAML type
+        """What a full run of the graph would do under ``scopes`` with ``passed`` over it, nothing changed —
+        recordstream's plan of its ``runnable:`` (``recordstream run --dry_run``'s) as data and as the lines that
+        command prints, whether a run would stop at a check, and the scopes the graph declares."""
         from recordstream.workflow import plan_lines, plan_of  # at the call: the app's import stays light
 
-        runnable, declared = self._runnable(name, scopes)
+        runnable, declared = self._runnable(name, scopes, passed)
         plan = plan_of(runnable)
         return {
             "graph": name,
@@ -1810,7 +1996,9 @@ class Studio:
             "would_stop": plan.would_stop,
         }
 
-    def run_all(self, name: str, scopes: Sequence[str] = ()) -> Dict[str, Any]:
+    def run_all(
+        self, name: str, scopes: Sequence[str] = (), passed: Optional[Mapping[str, Any]] = None
+    ) -> Dict[str, Any]:  # passed: settings of any YAML type
         """Start the graph's ``runnable:`` over every record as ONE job, and answer the job — or the one already
         running for this graph, starting nothing. The job counts the records through the runnable's own progress hook
         and reads the stop between two records: what was written is kept."""
@@ -1818,7 +2006,7 @@ class Studio:
             held = self.jobs.running(f"run:{name}")
         if held is not None:
             return held.state()
-        runnable, _declared = self._runnable(name, scopes)
+        runnable, _declared = self._runnable(name, scopes, passed)
         if not callable(getattr(runnable, "run", None)):
             raise ValueError(f"{name}.yaml: its runnable ({type(runnable).__name__}) has no run()")
 
@@ -1839,7 +2027,56 @@ class Studio:
             return {"message": f"{name}: {job.done} records run" if job.total else f"{name}: run to its end"}
 
         title = name if not scopes else f"{name} ({', '.join(scopes)})"
-        return self.jobs.start(f"run:{name}", title, work, detail={"graph": name, "scopes": list(scopes)}).state()
+        detail: Dict[str, Any] = {"graph": name, "scopes": list(scopes)}
+        if passed:
+            detail["passed"] = dict(passed)
+        return self.jobs.start(f"run:{name}", title, work, detail=detail).state()
+
+    def config_of(
+        self, name: str, node: str, scopes: Sequence[str] = (), passed: Optional[Mapping[str, Any]] = None
+    ) -> Dict[str, Any]:  # passed: settings of any YAML type
+        """Open the config the workflow step ``node`` of the graph ``name`` starts (a card whose class registers a
+        parameter naming a config, :func:`~streamstudio.document.config_parameter`) and answer it with what the step
+        hands it: ``{graph, from, node, title, scopes, settings}`` — ``graph`` the config's graph answer (added to the
+        list like File ▸ Open does), ``scopes`` and ``settings`` the step's own, read off the step BUILT from what the
+        editor holds under the bar's ``scopes`` and the ``passed`` settings the graph itself was opened with — so a
+        scope of the graph (``quick`` setting ``standardize.scopes: [quick]``) reaches the config as the workflow hands
+        it on. A ``pkg://`` config is the file its distribution ships; a relative one is read from the graph's folder.
+        Refused in words: a node whose class starts no config, no config set, a file that is not there."""
+        with self.lock:
+            document = self.document(name)
+            where = f"{document.path.name}: {node}"
+            model_node = next((each for each in document.model.nodes if each.name == node), None)
+            if model_node is None:
+                raise KeyError(f"{document.path.name}: no node {node!r} at the top of the graph")
+            parameter = model_node.opens
+            if not parameter:
+                raise ValueError(f"{where} ({model_node.class_path or model_node.kind}) starts no config")
+            _refuse_undeclared(document, scopes)
+            step = _object_at(_built(document, scopes, passed), node)
+            folder = document.path.resolve().parent
+        config = str(getattr(step, parameter, "") or "").strip()
+        if not config:
+            raise ValueError(f"{where}: no {parameter} set — name the config it runs")
+        try:
+            path = Path(confluid.resolve_config_path(config, base_dir=folder))
+        except Exception as exc:  # noqa: BLE001 — a distribution that is not installed: confluid's words
+            raise ValueError(f"{where}: {parameter} {config!r} cannot be found: {exc}") from exc
+        if not path.is_absolute():
+            path = folder / path
+        if not path.is_file():
+            raise KeyError(f"{where}: {parameter} {config!r} names no file ({path})")
+        settings = getattr(step, "settings", None)
+        step_scopes = getattr(step, "scopes", None)
+        title = str(getattr(step, "label", "") or getattr(step, "name", "") or path.stem)
+        return {
+            "graph": self.open_graph(str(path)),
+            "from": name,
+            "node": node,
+            "title": title,
+            "scopes": [str(scope) for scope in (step_scopes or [])],
+            "settings": {str(key): _passable(value) for key, value in dict(settings or {}).items()},
+        }
 
     def job_list(self) -> List[Dict[str, Any]]:
         """Every full run's state: the running ones first, then the ended ones newest first."""
@@ -1918,13 +2155,47 @@ def _fed_stream(model: Model, where: str) -> Optional[Node]:
     return streams[0] if streams else None
 
 
-def _built(document: Document) -> Any:  # the built document: a mapping of top-level objects, or the root object
-    """The document BUILT from the texts the editor holds (:meth:`Document.load`) — an unsaved value is the value
-    that runs; confluid's refusal to build is answered in its words."""
+def _built(
+    document: Document, scopes: Sequence[str] = (), passed: Optional[Mapping[str, Any]] = None
+) -> Any:  # the built document: a mapping of top-level objects, or the root object
+    """The document BUILT from the texts the editor holds (:meth:`Document.load`) under ``scopes`` with ``passed``
+    over it — an unsaved value is the value that runs; confluid's refusal to build is answered in its words."""
     try:
-        return document.load()
+        return document.load(list(scopes) or None, passed)
     except Exception as exc:  # noqa: BLE001 — confluid's located refusal to build, answered in its words
         raise ValueError(f"{document.path}: does not build: {type(exc).__name__}: {exc}") from exc
+
+
+def _refuse_undeclared(document: Document, scopes: Sequence[str]) -> List[str]:
+    """The scopes ``document`` declares; a scope of ``scopes`` it does not declare is refused by name."""
+    if not scopes:
+        return document.declared_scopes()
+    declared = document.declared_scopes()
+    for scope in scopes:
+        if scope not in declared:
+            known = ", ".join(declared) or "none"
+            raise ValueError(f"{document.path.name} declares no scope {scope!r} — its scopes are: {known}")
+    return declared
+
+
+def _declared_or_none(document: Document) -> List[str]:
+    """The scopes ``document`` declares, or none while its texts do not load (its problems say why)."""
+    try:
+        return document.declared_scopes()
+    except Exception:  # noqa: BLE001 — a document that does not load declares nothing the bar can offer
+        return []
+
+
+def _passable(value: Any) -> Any:  # a step's setting of any type → JSON the page sends back as it is
+    """A setting a workflow step hands its config, as JSON: a plain value as it is, a list or a mapping member by
+    member, anything else (a path) as its text."""
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_passable(item) for item in value]
+    if isinstance(value, Mapping):
+        return {str(key): _passable(item) for key, item in value.items()}
+    return str(value)
 
 
 def _host_graph(built: Any, model: Model, where: str) -> Tuple[Union[Stream, FlowGraph], str]:  # built: as _built
@@ -2061,6 +2332,11 @@ def _mapping(body: Mapping[str, Any], key: str) -> Dict[str, Any]:  # one JSON-o
     return value
 
 
+def _query_mapping(key: str) -> Dict[str, Any]:  # one query argument spelled as a JSON object, absent: {}
+    raw = request.args.get(key, "")
+    return _mapping({key: json.loads(raw)}, key) if raw else {}
+
+
 def jsonify(data: Any) -> Response:
     """One answer of the editor's API as JSON, every mapping's names in the order the editor holds them — a map
     setting's rows are the order a person typed. Flask's own ``jsonify`` sorts names unless the APP says otherwise,
@@ -2079,6 +2355,17 @@ def _text_list(body: Mapping[str, Any], key: str) -> List[str]:  # one required 
     if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
         raise ValueError(f"{key!r} must be a list of names, got {value!r}")
     return value
+
+
+def _entry_list(body: Mapping[str, Any]) -> List[Tuple[str, str]]:
+    """The body's ``entries``: a list of ``{key, text}`` — a map's entries, each value as YAML text."""
+    entries = _field(body, "entries")
+    if not isinstance(entries, list) or not all(
+        isinstance(entry, dict) and isinstance(entry.get("key"), str) and isinstance(entry.get("text"), str)
+        for entry in entries
+    ):
+        raise ValueError("entries must be a list of {key, text}")
+    return [(str(entry["key"]), str(entry["text"])) for entry in entries]
 
 
 def _text(body: Mapping[str, Any], key: str) -> Optional[str]:  # one optional field, as text; None when absent
@@ -2306,6 +2593,11 @@ def editor_blueprint(
     def revert(name: str) -> Response:
         return jsonify(_studio().revert(name))
 
+    @blueprint.post("/api/graphs/<name>/vscode")
+    def open_in_vscode(name: str) -> Response:
+        # `node` is required, "" for the graph's file: a request without a JSON body starts nothing
+        return jsonify(_studio().open_in_vscode(name, str(_field(_body(), "node"))))
+
     @blueprint.get("/api/graphs/<name>/check")
     def check(name: str) -> Response:
         return jsonify(_studio().check(name))
@@ -2374,6 +2666,17 @@ def editor_blueprint(
     def remove_wires(name: str) -> Response:
         return jsonify(_studio().remove_wires(name, _wire_list(_body())))
 
+    @blueprint.get("/api/graphs/<name>/map")
+    def map_entries(name: str) -> Response:
+        return jsonify(_studio().map_entries(name, request.args.get("node", ""), request.args.get("param", "")))
+
+    @blueprint.post("/api/graphs/<name>/map")
+    def set_map(name: str) -> Response:
+        body = _body()
+        return jsonify(
+            _studio().set_map(name, str(_field(body, "node")), str(_field(body, "param")), _entry_list(body))
+        )
+
     @blueprint.post("/api/graphs/<name>/steps")
     def add_step(name: str) -> Response:
         body = _body()
@@ -2399,6 +2702,16 @@ def editor_blueprint(
     @blueprint.delete("/api/graphs/<name>/steps/<path:node>")
     def remove_step(name: str, node: str) -> Response:
         return jsonify(_studio().remove_step(name, node))
+
+    @blueprint.post("/api/graphs/<name>/steps/move")
+    def move_member(name: str) -> Response:
+        body = _body()
+        index = _field(body, "index")
+        if not isinstance(index, int) or isinstance(index, bool):
+            raise ValueError(f"index must be a whole number, got {index!r}")
+        if "nodes" in body:  # several members dragged together
+            return jsonify(_studio().move_members(name, _text_list(body, "nodes"), index))
+        return jsonify(_studio().move_member(name, str(_field(body, "node")), index))
 
     @blueprint.post("/api/graphs/<name>/steps/remove")
     def remove_steps(name: str) -> Response:
@@ -2428,6 +2741,14 @@ def editor_blueprint(
     @blueprint.put("/api/graphs/<name>/groups")
     def set_groups(name: str) -> Response:
         return jsonify(_studio().set_groups(name, _field(_body(), "groups")))
+
+    @blueprint.put("/api/graphs/<name>/sides")
+    def set_sides(name: str) -> Response:
+        return jsonify(_studio().set_sides(name, _field(_body(), "sides")))
+
+    @blueprint.put("/api/graphs/<name>/directions")
+    def set_directions(name: str) -> Response:
+        return jsonify(_studio().set_directions(name, _field(_body(), "directions")))
 
     @blueprint.get("/api/templates")
     def templates() -> Response:
@@ -2464,6 +2785,17 @@ def editor_blueprint(
     def class_route(class_path: str) -> Response:
         return jsonify(_studio().class_spec(class_path))
 
+    @blueprint.post("/api/graphs/<name>/resolved")
+    def resolved_nodes(name: str) -> Response:
+        body = _body()
+        return jsonify(
+            _studio().resolved(name, _names(body, "nodes"), _names(body, "scopes"), _mapping(body, "passed"))
+        )
+
+    @blueprint.get("/api/graphs/<name>/scoped")
+    def scoped(name: str) -> Response:
+        return jsonify(_studio().scoped(name, request.args.getlist("scope"), _query_mapping("passed")))
+
     @blueprint.get("/api/graphs/<name>/form")
     def form(name: str) -> Response:
         return jsonify(_studio().form(name))
@@ -2479,15 +2811,24 @@ def editor_blueprint(
         if not isinstance(record, int) or isinstance(record, bool):
             raise ValueError(f"'record' must be an integer, got {record!r}")
         until = body.get("until")
-        return jsonify(_studio().trace(name, record, None if until is None else str(until)))
+        scopes, passed = _names(body, "scopes"), _mapping(body, "passed")
+        return jsonify(_studio().trace(name, record, None if until is None else str(until), scopes, passed))
 
     @blueprint.post("/api/graphs/<name>/plan")
     def plan(name: str) -> Response:
-        return jsonify(_studio().plan(name, _names(_body(), "scopes")))
+        body = _body()
+        return jsonify(_studio().plan(name, _names(body, "scopes"), _mapping(body, "passed")))
+
+    @blueprint.post("/api/graphs/<name>/config-of")
+    def config_of(name: str) -> Response:
+        body = _body()
+        node = str(_field(body, "node"))
+        return jsonify(_studio().config_of(name, node, _names(body, "scopes"), _mapping(body, "passed")))
 
     @blueprint.post("/api/graphs/<name>/run-all")
     def run_all(name: str) -> Response:
-        return jsonify(_studio().run_all(name, _names(_body(), "scopes")))
+        body = _body()
+        return jsonify(_studio().run_all(name, _names(body, "scopes"), _mapping(body, "passed")))
 
     @blueprint.get("/api/jobs")
     def jobs() -> Response:
@@ -2674,7 +3015,7 @@ def studio_of(app: Flask) -> Studio:
 STUDIO_PREFIX = "/studio"
 
 #: The side tabs of the editor's page a link may open (``?tab=``; ``text`` is the page's default).
-EditorTab = Literal["text", "settings", "run"]
+EditorTab = Literal["text", "node", "settings", "run"]
 EDITOR_TABS = get_args(EditorTab)
 #: What a link may ask the page to show and nothing else — ``?only=settings``: the graph's settings form, each change
 #: saved at once.

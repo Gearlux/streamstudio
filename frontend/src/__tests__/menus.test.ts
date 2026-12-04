@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { CommandState } from "../commands";
 import { GROUP_COLORS } from "../groups";
 import type { Entry, ItemEntry, SubmenuEntry } from "../menu/entries";
-import { barMenus, groupMenu, nodeMenu, paneMenu, type MenuContext } from "../menus";
+import { barMenus, groupMenu, nodeMenu, paneMenu, wireMenu, type MenuContext } from "../menus";
 import type { ModelNode } from "../model";
 
 const state: CommandState = {
@@ -22,6 +22,7 @@ const state: CommandState = {
   busy: false,
   traced: false,
   sidebar: false,
+  side: true,
   minimap: true,
 };
 
@@ -72,6 +73,8 @@ describe("barMenus", () => {
       "Save As…",
       "-",
       "Revert",
+      "-",
+      "Open in VS Code",
     ]);
   });
 
@@ -95,6 +98,7 @@ describe("barMenus", () => {
     const view = barMenus(context()).find((menu) => menu.id === "view")!.entries;
     expect(item(view, "Minimap").checked).toBe(true);
     expect(item(view, "Nodes sidebar").checked).toBe(false);
+    expect(item(view, "Side panel").checked).toBe(true);
   });
 
   it("fills the template slots from GET api/templates: insert one, delete one", () => {
@@ -139,7 +143,7 @@ describe("paneMenu — right-click on empty canvas", () => {
 });
 
 describe("nodeMenu — right-click on a node", () => {
-  const actions = { runTo: vi.fn(), extract: vi.fn() };
+  const actions = { runTo: vi.fn(), extract: vi.fn(), openInVsCode: vi.fn() };
 
   it("acts on the node: rename, delete, copy, group, convert, template, run to it", () => {
     const entries = nodeMenu({ ...context(), node: node("op"), ...actions });
@@ -151,6 +155,7 @@ describe("nodeMenu — right-click on a node", () => {
       "Convert to subgraph",
       "Save as template…",
       "Run to here",
+      "Open in VS Code",
     ]);
   });
 
@@ -171,6 +176,23 @@ describe("nodeMenu — right-click on a node", () => {
     expect((entries[0] as { label: string }).label).toBe("<in> — where the record enters prep; not a step");
     const out = nodeMenu({ ...context(), node: { ...boundary, name: "prep/inner/<out>" }, ...actions });
     expect((out[0] as { label: string }).label).toBe("<out> — where the record leaves prep/inner; not a step");
+  });
+
+  it("on a subgraph's <in> or <out> offers the side of the connectors the pill has", () => {
+    const record = { name: "record", type: "Record", required: false, doc: "", entry: "" };
+    const choose = vi.fn();
+    const connectors = { chosen: () => undefined, choose };
+    const enters = { ...node("boundary"), name: "prep/<in>", class_path: "", outputs: [record] };
+    const entries = nodeMenu({ ...context(), node: enters, ...actions, connectors });
+    expect(entries.map((entry) => entry.type)).toEqual(["header", "separator", "submenu"]);
+    expect(labels(entries)).toEqual(["Outputs on"]);
+    expect(submenu(entries, "Outputs on").attrs).toEqual({ "data-submenu": "outputs-side" });
+    item(submenu(entries, "Outputs on").items!, "Top").onSelect();
+    expect(choose).toHaveBeenCalledWith("outputs", "top");
+    const leaves = { ...node("boundary"), name: "prep/<out>", class_path: "", inputs: [record] };
+    expect(labels(nodeMenu({ ...context(), node: leaves, ...actions, connectors }))).toEqual(["Inputs on"]);
+    // a pill with no connector at all keeps the heading alone
+    expect(nodeMenu({ ...context(), node: { ...enters, outputs: [] }, ...actions, connectors })).toHaveLength(1);
   });
 
   it("greys Open, and says why, when the server sent no inside for the subgraph", () => {
@@ -223,5 +245,25 @@ describe("groupMenu — right-click on a group's title", () => {
     expect(colours[0].checked).toBe(true);
     colours[2].onSelect();
     expect(setColor).toHaveBeenCalledWith(GROUP_COLORS[2]);
+  });
+});
+
+describe("the menu of a wire", () => {
+  const labels = (entries: { type: string; label?: string }[]) => entries.map((entry) => entry.label);
+
+  it("deletes it", () => {
+    let removed = false;
+    const entries = wireMenu({ ends: "knobs.level → mask.low_level", remove: () => (removed = true), editMap: () => undefined });
+    expect(labels(entries)).toEqual(["knobs.level → mask.low_level", "Delete wire"]);
+    (entries[1] as { onSelect: () => void }).onSelect();
+    expect(removed).toBe(true);
+  });
+
+  it("edits the map it runs into", () => {
+    let edited = false;
+    const entries = wireMenu({ ends: "a.b → c.settings", remove: () => undefined, map: "settings", editMap: () => (edited = true) });
+    expect(labels(entries)).toEqual(["a.b → c.settings", "Delete wire", "Edit settings…"]);
+    (entries[2] as { onSelect: () => void }).onSelect();
+    expect(edited).toBe(true);
   });
 });

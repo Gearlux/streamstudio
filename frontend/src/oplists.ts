@@ -55,16 +55,23 @@ function listItem(socket: string): { slot: string; index: number } | undefined {
   return match ? { slot: match[1], index: Number(match[2]) } : undefined;
 }
 
-/** Every op list on the level, holders in the model's order. */
+/**
+ * Every op list on the level, holders in the model's order — and every SEQUENCE (a runnable's list of runnables, the
+ * server's `Model.sequences`), whose members are added, removed and named the same way: a runnable added with a member
+ * selected goes after it, with its holder selected at its end.
+ */
 export function opLists(view: Model): OpList[] {
   const names = new Set(view.nodes.map((node) => node.name));
   const lists: OpList[] = [];
+  const sequences = new Map((view.sequences ?? []).map((list) => [list.holder, list]));
   for (const holder of view.nodes) {
     const slots: string[] = [];
     for (const socket of holder.inputs) {
       const item = listItem(socket.name);
       if (item && socket.type === OP_TYPE && !slots.includes(item.slot)) slots.push(item.slot);
     }
+    const sequence = sequences.get(holder.name);
+    if (sequence !== undefined && !slots.includes(sequence.slot)) slots.push(sequence.slot);
     for (const slot of slots) {
       const name = `${holder.name}.${slot}`;
       const wired = view.wires

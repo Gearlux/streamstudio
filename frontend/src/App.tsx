@@ -11,6 +11,10 @@
  * document edit is undone by the SERVER's text history, a layout change (a move, an arrange, a group) by the page,
  * which wrote it; one Ctrl/Cmd+Z reverses whichever came last.
  *
+ * The side panel collapses (View ▸ Side panel, P, the bar's Panel button, the » beside its tabs) and the canvas takes
+ * its room; the browser remembers it. Whatever shows the person a tab (Run, Step, Run to here, Run all…, the host's
+ * `open` with a `tab`) opens it again; a click on a card does not.
+ *
  * One command table (`commands.ts`) drives the menu bar, the right-click menus and the keyboard, so a shortcut and a
  * menu item always do the same thing and are greyed together; keys are ignored while typing in a field.
  *
@@ -60,6 +64,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ReactFlowProvider, useReactFlow } from "@xyflow/react";
 import {
+  getScoped,
+  getResolved,
   ApiError,
   addStep,
   addWire,
@@ -72,6 +78,7 @@ import {
   extractSubgraph,
   getForm,
   getGraph,
+  openGraphInVsCode,
   getPalette,
   getTypes,
   getWorkspace,
@@ -86,11 +93,17 @@ import {
   pasteText,
   putGroups,
   putPositions,
+  putDirections,
+  putSides,
   redo as postRedo,
   relayout,
   removeSteps,
+  moveMember,
+  moveMembers,
   removeWires,
   renameNode,
+  getMap,
+  setMap,
   rerun as postRerun,
   restoreRecovery,
   revertGraph,
@@ -101,6 +114,7 @@ import {
   setParamAndSaveSettings,
   setSlot,
   trace,
+  configOf,
   undo as postUndo,
   type Copied,
   type DraggedEnd,
@@ -111,6 +125,8 @@ import {
   runAll as postRunAll,
   stopJob as postStopJob,
   type Job,
+  type Passed,
+  type ScopedGraph,
 } from "./api";
 import { addPlan, draggedWire } from "./cards";
 import { Canvas, type CanvasMenuRequest, type LayoutChange, type PaletteGesture } from "./canvas/Canvas";
@@ -124,6 +140,8 @@ import { FileDialog, type FileAnswer, type FileRequest } from "./dialogs/FileDia
 import { NewDialog, type NewAnswer } from "./dialogs/NewDialog";
 import { RecoveryDialog } from "./dialogs/RecoveryDialog";
 import { SetSlotDialog } from "./dialogs/SetSlotDialog";
+import { MapDialog, type MapAsk } from "./dialogs/MapDialog";
+import { editsAsMap, entryNames } from "./maps";
 import { anyDirty, fileTitle, markDirty, pageTitle, pickerLabel } from "./dirty";
 import { baseName, dirName, stepsFileName } from "./files";
 import {
@@ -139,7 +157,8 @@ import {
   type Rect,
   type XY,
 } from "./groups";
-import { Timeline, type TimelineEntry } from "./history";
+import { clearTurned } from "./clearance";
+import { Timeline, type Layout, type TimelineEntry } from "./history";
 import {
   hasOwnSource,
   hostOf,
@@ -175,6 +194,7 @@ import {
   withoutHost,
   type NameShift,
 } from "./levels";
+import { nodeTabText, type Delivered } from "./nodetext";
 import {
   SIDE_TABS,
   embedFromSearch,
@@ -183,6 +203,7 @@ import {
   onlyFromSearch,
   pageHref,
   pickGraph,
+  TAB_PARAM,
   tabFromSearch,
   type SideTab,
 } from "./link";
@@ -190,15 +211,43 @@ import { AddNodeMenu } from "./menu/AddNodeMenu";
 import { ContextMenu } from "./menu/ContextMenu";
 import type { Entry } from "./menu/entries";
 import { MenuBar } from "./menu/MenuBar";
-import { barMenus, groupMenu, nodeMenu, paneMenu, type MenuContext } from "./menus";
+import { barMenus, groupMenu, nodeMenu, paneMenu, wireMenu, type MenuContext } from "./menus";
+import { commonDirection, directionPatch, patchDirections, type DirectionsMap, type DirectionsPatch } from "./directions";
+import { commonSide, patchSides, sidePatch, type SidesPatch } from "./sides";
 import type { CanvasNode, Form, Graph, GraphSummary, Json, Model, NewGraphKind, Positions, Problem, Supertypes } from "./model";
 import { NodesSidebar } from "./panels/NodesSidebar";
 import { RunPanel } from "./panels/RunPanel";
 import { SettingsForm } from "./panels/SettingsForm";
 import { SizeEdge } from "./panels/SizeEdge";
 import { JobBar, RunAll } from "./panels/RunAll";
+import { ScopeChooser } from "./panels/ScopeChooser";
+import { ScopeLine } from "./panels/ScopeLine";
+import {
+  chainFor,
+  escapeGoesTo,
+  drawnGraph,
+  isDrawn,
+  marksOf,
+  originOf,
+  readRemembered,
+  rememberedText,
+  REMEMBERED_KEY,
+  paramLock,
+  passedFor,
+  scopeLabel,
+  settingLine,
+  splitMoves,
+  startingScopes,
+  stillReading,
+  structureLocked,
+  structureRefusal,
+  undeclaredPassed,
+  viewFor,
+  type Origin,
+} from "./scopes";
 import { POLL_MS, firstRunning, latestFor } from "./runall";
 import { addedMember, beside, inputTarget, insertTarget, shiftsMembers, wireTarget, type InsertTarget } from "./oplists";
+import { HOLDER_OFFSET, outerHolders, sequenceNodeId, sequencesOf } from "./sequences";
 import {
   answered as recoveryAnswered,
   discardQuestion,
@@ -213,7 +262,8 @@ import { addableSpecs } from "./sidebar";
 import { sourceSlots, type Slot } from "./slots";
 import { selectedAnchor, spotBeside, stepName, uniqueName } from "./steps";
 import { useToasts } from "./toast";
-import { clampWidth, initialWidth, MIN_WIDTH, readWidth, writeWidth, type Sidebar } from "./widths";
+import { changedUnderUnsavedMessage, differs, openedMessage, readAgainMessage, saveFirstQuestion } from "./vscode";
+import { clampWidth, initialWidth, MIN_WIDTH, readSideOpen, readWidth, writeSideOpen, writeWidth, type Sidebar } from "./widths";
 import { Toasts } from "./Toasts";
 import { connectionEnds, deleteWires, drawWire, selectedWires, type Connected, type WireEnds } from "./wires";
 import "./styles.css";
@@ -230,6 +280,23 @@ export default function App() {
 const CARD = { width: 240, height: 120 };
 
 const SIDEBAR_KEY = "streamstudio.nodes.open";
+
+/** The tab's kept scopes and chain (`scopes.ts`), or `null` — a storage the browser refuses keeps nothing. */
+function storedScopes(): string | null {
+  try {
+    return window.sessionStorage.getItem(REMEMBERED_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function storeScopes(text: string): void {
+  try {
+    window.sessionStorage.setItem(REMEMBERED_KEY, text);
+  } catch {
+    // a storage the browser refuses (full, or off): the choice lasts the page's life only
+  }
+}
 
 type Dialog =
   | { kind: "file"; request: FileRequest; resolve: (answer: FileAnswer | null) => void }
@@ -305,6 +372,22 @@ function Editor() {
   const [running, setRunning] = useState(false);
   const [inspected, setInspected] = useState<string | undefined>(undefined);
   const [sidebar, setSidebar] = useState(readSidebar);
+  // the side panel, shown or collapsed; a host linking its panel to a tab gets that tab shown
+  const [sideOpen, setSideOpen] = useState(
+    () => readSideOpen() || (embedFromSearch(window.location.search) && new URLSearchParams(window.location.search).has(TAB_PARAM)),
+  );
+  const openSide = useCallback((open: boolean) => {
+    writeSideOpen(open);
+    setSideOpen(open);
+  }, []);
+  /** Show the person a tab: pick it, and open the panel when it is collapsed. */
+  const showTab = useCallback(
+    (name: SideTab) => {
+      setTab(name);
+      if (!settingsOnly) openSide(true); // a settings sheet has no panel to open, and says nothing about the editor's
+    },
+    [openSide, settingsOnly],
+  );
   // a sidebar's width once the person dragged its edge (`null`: where it starts), and the page's width they fit in
   const [widths, setWidths] = useState<Record<Sidebar, number | null>>(() => ({
     nodes: readWidth("nodes"),
@@ -331,6 +414,16 @@ function Editor() {
   const [editing, setEditing] = useState<Editing>(null);
   /** The subgraph level asked for (`""` = the top); what is DRAWN is the deepest part of it the document holds. */
   const [level, setLevel] = useState("");
+  /** What the tab kept across a reload (`scopes.ts`'s `Remembered`): read once, as the page starts. */
+  const [remembered] = useState(() => readRemembered(storedScopes()));
+  /** The bar's scope choice per graph, for the tab's life: what Run and Run all run it under (`scopes.ts`). */
+  const [scopesOf, setScopesOf] = useState<Record<string, string[]>>(remembered.scopesOf);
+  /** The workflow steps the shown config was opened through, the outermost first (`scopes.ts`). */
+  const [origins, setOrigins] = useState<Origin[]>(remembered.origins);
+  // kept for a reload of this tab, never for another
+  useEffect(() => storeScopes(rememberedText({ scopesOf, origins })), [scopesOf, origins]);
+  /** The scopes each graph declares, as its last answer carrying them said. */
+  const declaredOf = useRef<Record<string, string[]>>({});
   /**
    * The unsaved work the last session kept (`recovery.ts`): no graph is loaded until the question is answered — a
    * graph loaded first would be read from the disk the recovered texts are meant to replace.
@@ -353,6 +446,8 @@ function Editor() {
   const [missing, setMissing] = useState<string | null>(null);
   /** Set source…: the slot whose class picker and form are up (`slots.ts`). */
   const [slotAsked, setSlotAsked] = useState<Slot | null>(null);
+  /** The map editor's parameter while it is open (`dialogs/MapDialog.tsx`). */
+  const [mapAsked, setMapAsked] = useState<MapAsk | null>(null);
   /** A Restore or a discard the server refused, in its words — shown in the dialog, which stays up. */
   const [recoveryRefused, setRecoveryRefused] = useState<string | null>(null);
   const [recoveryBusy, setRecoveryBusy] = useState(false);
@@ -379,8 +474,98 @@ function Editor() {
   // The latest graph for handlers that run after an await — a closure's copy would be one answer behind.
   const graphRef = useRef(graph);
   graphRef.current = graph;
+  if (graph !== null && graph.scopes !== undefined) declaredOf.current[graph.name] = graph.scopes;
+  const graphName = graph?.name;
+  const declared = graphName === undefined ? [] : (declaredOf.current[graphName] ?? []);
+  /** The scopes the graph runs under: the bar's choice, of the scopes it declares. */
+  const chosenScopes = useMemo(
+    () => (graphName === undefined ? [] : (scopesOf[graphName] ?? []).filter((scope) => declared.includes(scope))),
+    [graphName, scopesOf, declared],
+  );
+  const origin = originOf(origins, graphName);
+  const passed = useMemo(() => passedFor(origins, graphName), [origins, graphName]);
+  // read by handlers after an await, like `graphRef`
+  const openedAs = origin === undefined ? "" : `${origin.title} of ${origin.from}`;
+  const runUnder = useRef({ scopes: chosenScopes, passed, openedAs });
+  runUnder.current = { scopes: chosenScopes, passed, openedAs };
+  const originsRef = useRef(origins);
+  originsRef.current = origins;
+  // any graph but the end of the chain shown: the chain is forgotten — no graph shown yet (a reload) forgets nothing
+  useEffect(() => {
+    if (graphName === undefined) return;
+    setOrigins((chain) => {
+      const kept = chainFor(chain, graphName);
+      return kept.length === chain.length ? chain : kept;
+    });
+  }, [graphName]);
+  const chooseScopes = useCallback(
+    (scopes: string[]) => {
+      if (graphName !== undefined) setScopesOf((held) => ({ ...held, [graphName]: scopes }));
+    },
+    [graphName],
+  );
+  /** The latest `GET …/scoped` answer: the graph as it reads under the scopes ticked, with a step's settings
+   * (`scopes.ts`). */
+  const [scopedAnswer, setScopedAnswer] = useState<ScopedGraph | null>(null);
+  /** Per graph, where the person moved a card only a scope draws — for the page's life, no file holds it. */
+  const [movedOf, setMovedOf] = useState<Record<string, Positions>>({});
+  const scopeKey = chosenScopes.join(",");
+  const passedKey = JSON.stringify(passed);
+  // read again for every drawing the server answers: an edit, an undo or a Revert changes what the scope reads
+  useEffect(() => {
+    const scopes = scopeKey === "" ? [] : scopeKey.split(",");
+    const handed = JSON.parse(passedKey) as Passed;
+    if (graphName === undefined || !isDrawn(scopes, handed)) {
+      setScopedAnswer(null);
+      return;
+    }
+    let live = true;
+    getScoped(graphName, scopes, handed).then(
+      (answer) => live && setScopedAnswer(answer),
+      (exc) => {
+        if (!live) return;
+        setScopedAnswer(null);
+        push("error", errorMessage(exc));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [graphName, scopeKey, passedKey, graph?.model, push]);
+  const scopedView = viewFor(scopedAnswer, graphName, chosenScopes, passed);
+  const moved = graphName === undefined ? undefined : movedOf[graphName];
+  /** The graph the canvas and the panels draw: itself, or its reading under the ticked scopes and the step's settings. */
+  const drawn = useMemo(() => (graph === null ? null : drawnGraph(graph, scopedView, moved)), [graph, scopedView, moved]);
+  const scopedRef = useRef({ view: scopedView, drawn });
+  scopedRef.current = { view: scopedView, drawn };
+  /** The drawn graph, read at the gesture: without a scope the latest answer itself (`graphRef`). */
+  const drawnNow = useCallback(
+    (): Graph | null =>
+      isDrawn(runUnder.current.scopes, runUnder.current.passed) ? scopedRef.current.drawn : graphRef.current,
+    [],
+  );
+  /** A gesture that adds, removes, renames or rewires, where the drawing forbids it: refused in words (`scopes.ts`). */
+  const structureRefused = useCallback((): boolean => {
+    const { scopes } = runUnder.current;
+    if (!structureLocked(scopes, scopedRef.current.view) || graphRef.current === null) return false;
+    push("warning", structureRefusal(fileOf(graphRef.current), scopes));
+    return true;
+  }, [push]);
+  /** An edit of one value in such a drawing: refused when the scope or the step sets it (or that is not read yet). */
+  const valueRefused = useCallback(
+    (node: string, param: string): boolean => {
+      const { scopes, passed: handed, openedAs: step } = runUnder.current;
+      if (!isDrawn(scopes, handed) || graphRef.current === null) return false;
+      const view = scopedRef.current.view;
+      const why = view === null ? stillReading(fileOf(graphRef.current), scopes) : paramLock(marksOf(view, step), node, param);
+      if (why !== "") push("warning", why);
+      return why !== "";
+    },
+    [push],
+  );
+
   // The level drawn: an undo, a delete or a rename elsewhere may have taken the asked-for one away.
-  const shown = graph === null ? "" : existingLevel(graph.model, level);
+  const shown = drawn === null ? "" : existingLevel(drawn.model, level);
   const levelRef = useRef(shown);
   levelRef.current = shown;
   useEffect(() => {
@@ -389,9 +574,9 @@ function Editor() {
 
   /** The model of the level drawn, read at the gesture (after an await the closure's copy is one answer behind). */
   const viewNow = useCallback((): Model => {
-    const current = graphRef.current;
+    const current = drawnNow();
     return current === null ? EMPTY_MODEL : (levelModel(current.model, levelRef.current) ?? EMPTY_MODEL);
-  }, []);
+  }, [drawnNow]);
 
   useEffect(() => {
     listGraphs().then(
@@ -793,7 +978,7 @@ function Editor() {
   /** Show the inside of the subgraph node `name` — the server must have sent it (`model.inside`). */
   const openSubgraph = useCallback(
     (name: string) => {
-      const current = graphRef.current;
+      const current = drawnNow();
       if (current === null) return;
       if (levelModel(current.model, name) === undefined) {
         push("error", `${fileOf(current)}: the editor sent no inside for ${name}, so it cannot be shown`);
@@ -801,8 +986,51 @@ function Editor() {
       }
       goTo(name);
     },
-    [goTo, push],
+    [drawnNow, goTo, push],
   );
+
+  /**
+   * Open the config the workflow step `node` starts (`scopes.ts`): the server reads the step built under the shown
+   * graph's scopes and passed settings and answers the config's graph with what the step hands it; the config is shown
+   * under the scopes it passes on, and the chain remembers where it came from.
+   */
+  const openConfig = useCallback(
+    async (node: string) => {
+      const current = graphRef.current;
+      if (current === null) return;
+      try {
+        const { scopes, passed: handed } = runUnder.current;
+        const opened = await configOf(current.name, node, scopes, handed);
+        const [schema, list] = await Promise.all([getForm(opened.graph.name), listGraphs()]);
+        const step: Origin = {
+          from: current.name,
+          fromLevel: levelRef.current,
+          node,
+          title: opened.title,
+          graph: opened.graph.name,
+          scopes: opened.scopes,
+          settings: opened.settings,
+        };
+        setOrigins((chain) => [...chainFor(chain, current.name), step]);
+        setScopesOf((held) => ({ ...held, [opened.graph.name]: startingScopes(opened.scopes, opened.graph.scopes ?? []) }));
+        setGraphs(list);
+        present(opened.graph, schema);
+      } catch (exc) {
+        push("error", errorMessage(exc));
+      }
+    },
+    [present, push],
+  );
+
+  /** Back to the graph the shown config was opened from, at the level it was shown at. */
+  const backToOrigin = useCallback(async () => {
+    const chain = originsRef.current;
+    const last = chain[chain.length - 1];
+    if (last === undefined) return;
+    setOrigins(chain.slice(0, -1));
+    linkedLevel.current = last.fromLevel;
+    await load(last.from);
+  }, [load]);
 
   // ---- the host's panel (`?embed=1`, `host.ts`): what the page tells it, and the one command it takes ---------------
 
@@ -818,7 +1046,7 @@ function Editor() {
       // same name in the next graph kept the typed value and committed it THERE when the field was left.
       const typing = document.activeElement;
       if (typing instanceof HTMLElement && typing !== document.body) typing.blur();
-      if (command.tab !== undefined) setTab(command.tab);
+      if (command.tab !== undefined) showTab(command.tab);
       // the link names what is asked for at once: a reload, or the load after the recovery question, opens it
       window.history.replaceState(null, "", pageHref(window.location.href, command.graph, command.level ?? "", command.tab ?? tab));
       if (!recoveryAnswered(recoveryPhase)) return;
@@ -861,7 +1089,7 @@ function Editor() {
       linkedLevel.current = command.level ?? "";
       await load(command.graph);
     },
-    [goTo, graphs, load, present, push, recoveryPhase, refreshFolder, tab],
+    [goTo, graphs, load, present, push, recoveryPhase, refreshFolder, showTab, tab],
   );
   const openAskedRef = useRef(openAsked);
   openAskedRef.current = openAsked;
@@ -936,7 +1164,7 @@ function Editor() {
   const rename = useCallback(
     async (node: string, name: string): Promise<boolean> => {
       const current = graphRef.current;
-      if (current === null) return false;
+      if (current === null || structureRefused()) return false;
       try {
         const next = await renameNode(current.name, node, name);
         timeline.current.rekey(node, name);
@@ -1050,7 +1278,7 @@ function Editor() {
   const addClass = useCallback(
     async (spec: { class_path: string; kind?: string }, at?: XY, given?: InsertTarget, wire?: DraggedEnd): Promise<void> => {
       const current = graphRef.current;
-      if (current === null) return;
+      if (current === null || structureRefused()) return;
       const target = given ?? targetNow();
       const view = viewNow();
       // named on the level drawn: `threshold` at the top, `prep/threshold` inside prep (a list member is named by
@@ -1092,17 +1320,30 @@ function Editor() {
       const current = graphRef.current;
       if (current === null) return false;
       const hasPositions = positions !== undefined && Object.keys(positions).length > 0;
+      const places = (drawnNow() ?? current).positions;
       const before = Object.fromEntries(
         Object.keys(positions ?? {})
-          .map((name) => [name, current.positions[name]] as const)
+          .map((name) => [name, places[name]] as const)
           .filter(([, xy]) => xy !== undefined),
       ) as Positions;
+      // a card only a scope draws is moved on the page alone: the graph has no such card to keep a place for
+      let saved = positions ?? {};
+      if (hasPositions && isDrawn(runUnder.current.scopes, runUnder.current.passed)) {
+        const split = splitMoves(saved, current);
+        saved = split.saved;
+        if (Object.keys(split.own).length > 0)
+          setMovedOf((held) => ({ ...held, [current.name]: { ...held[current.name], ...split.own } }));
+        if (Object.keys(saved).length === 0 && groups === undefined) {
+          if (record) timeline.current.record({ kind: "positions", before, after: positions! });
+          return true;
+        }
+      }
       try {
         let next: Graph = current;
         let dirty = true; // positions set since the last Save make the graph dirty (the answer is the bare map)
         // the WHOLE map the page draws; the server merges it over what it holds until Save (a partial map is safe too)
         if (hasPositions)
-          next = { ...(graphRef.current ?? next), positions: await putPositions(current.name, { ...current.positions, ...positions! }) };
+          next = { ...(graphRef.current ?? next), positions: await putPositions(current.name, { ...current.positions, ...saved }) };
         if (groups !== undefined) {
           const answer = await putGroups(current.name, groups);
           next = { ...next, groups: answer.groups };
@@ -1128,6 +1369,78 @@ function Editor() {
   );
 
   const writeGroups = useCallback((groups: Group[], record = true) => writeLayout(undefined, groups, record), [writeLayout]);
+
+  /** Put connectors on other sides of their cards (`sides.ts`): the sidecar's third block, one timeline entry. */
+  const writeSides = useCallback(
+    async (patch: SidesPatch, record: boolean): Promise<boolean> => {
+      const current = graphRef.current;
+      if (current === null) return false;
+      const held = current.sides ?? {};
+      const before: SidesPatch = Object.fromEntries(Object.keys(patch).map((name) => [name, held[name] ?? null]));
+      try {
+        const answer = await putSides(current.name, patchSides(held, patch));
+        accept(
+          { ...(graphRef.current ?? current), sides: answer.sides, dirty: answer.dirty ?? true },
+          record ? { kind: "sides", before, after: patch } : undefined,
+        );
+        return true;
+      } catch (exc) {
+        push("error", errorMessage(exc));
+        return false;
+      }
+    },
+    [accept, push],
+  );
+
+  /**
+   * Turn boxes to run another way (`directions.ts`): the sidecar's fourth block — with `moved`, the places and groups
+   * the turn moves out of the boxes' way (`clearance.ts`), and `movedBefore` what they were. One gesture, one entry.
+   */
+  const writeDirections = useCallback(
+    async (patch: DirectionsPatch, record: boolean, moved?: Layout, movedBefore?: Layout): Promise<boolean> => {
+      const current = graphRef.current;
+      if (current === null) return false;
+      const held = current.directions ?? {};
+      const before: DirectionsPatch = Object.fromEntries(Object.keys(patch).map((name) => [name, held[name] ?? null]));
+      try {
+        const answer = await putDirections(current.name, patchDirections(held, patch));
+        let next: Graph = { ...(graphRef.current ?? current), directions: answer.directions, positions: answer.positions, dirty: answer.dirty ?? true };
+        if (moved !== undefined && Object.keys(moved.positions).length > 0)
+          next = { ...next, positions: await putPositions(current.name, { ...next.positions, ...moved.positions }), dirty: true };
+        if (moved !== undefined && JSON.stringify(moved.groups) !== JSON.stringify(current.groups))
+          next = { ...next, groups: (await putGroups(current.name, moved.groups)).groups };
+        const took = moved !== undefined && movedBefore !== undefined ? { moved: { before: movedBefore, after: moved } } : {};
+        accept(next, record ? { kind: "directions", before, after: patch, ...took } : undefined);
+        return true;
+      } catch (exc) {
+        push("error", errorMessage(exc));
+        return false;
+      }
+    },
+    [accept, push],
+  );
+
+  /**
+   * What turning boxes by `patch` moves out of their way (`clearance.ts`): the layout before and after, read from the
+   * drawing at the gesture; `undefined` when it moves nothing — and under a scope, whose drawing is not the graph's.
+   */
+  const makeRoom = useCallback(
+    (held: DirectionsMap, patch: DirectionsPatch): { before: Layout; after: Layout } | undefined => {
+      const current = graphRef.current;
+      if (current === null || isDrawn(runUnder.current.scopes, runUnder.current.passed)) return undefined;
+      const nodes = flow.getNodes();
+      const room = clearTurned(nodes, viewNow(), held, patchDirections(held, patch));
+      const names = Object.keys(room.positions);
+      if (names.length === 0 && Object.keys(room.groups).length === 0) return undefined;
+      const drawnAt = absolutePositions(nodes);
+      const was: Positions = Object.fromEntries(
+        names.filter((name) => drawnAt[name] !== undefined).map((name) => [name, [drawnAt[name].x, drawnAt[name].y]]),
+      );
+      const groups = current.groups.map((group) => (room.groups[group.id] ? { ...group, bounds: room.groups[group.id] } : group));
+      return { before: { positions: was, groups: current.groups }, after: { positions: room.positions, groups } };
+    },
+    [flow, viewNow],
+  );
 
   const onLayout = useCallback((change: LayoutChange) => void writeLayout(change.positions, change.groups, true), [writeLayout]);
 
@@ -1211,17 +1524,34 @@ function Editor() {
     if (fitRequests > 0) void flow.fitView({ padding: 0.1, maxZoom: 1, duration: 200 });
   }, [fitRequests, flow]);
 
-  /** dagre over the MEASURED cards along the wires, in `direction` — then saved like a drag, and shown whole. */
+  /**
+   * dagre over the MEASURED cards along the wires, in `direction` — then saved like a drag, and shown whole. A sequence's
+   * box is ONE block, at its holder's place: the canvas places what is in it (`sequences.ts`).
+   */
   const arrangeHere = useCallback((direction: Direction) => {
     const current = graphRef.current;
     if (current === null) return;
-    const drawn = flow.getNodes().filter((node) => node.type === "generic");
-    const boxes = drawn.map((node) => ({
-      id: node.id,
-      width: node.measured?.width ?? CARD.width,
-      height: node.measured?.height ?? CARD.height,
-    }));
-    const placed = arrange(boxes, viewNow().wires, direction);
+    const view = viewNow();
+    const outerOf = outerHolders(view);
+    const drawn = flow.getNodes().filter((node) => node.type === "generic" && (outerOf.get(node.id) ?? node.id) === node.id);
+    const boxes = drawn.map((node) => {
+      const box = outerOf.has(node.id) ? flow.getNode(sequenceNodeId(node.id)) : undefined;
+      const sized = box ?? node;
+      return {
+        id: node.id,
+        width: sized.measured?.width ?? sized.width ?? CARD.width,
+        height: sized.measured?.height ?? sized.height ?? CARD.height,
+      };
+    });
+    const wires = view.wires
+      .map((wire) => ({ ...wire, source: outerOf.get(wire.source) ?? wire.source, target: outerOf.get(wire.target) ?? wire.target }))
+      .filter((wire) => wire.source !== wire.target);
+    const corners = arrange(boxes, wires, direction);
+    const placed = Object.fromEntries(
+      Object.entries(corners).map(([name, at]) =>
+        outerOf.has(name) ? [name, { x: at.x + HOLDER_OFFSET.x, y: at.y + HOLDER_OFFSET.y }] : [name, at],
+      ),
+    );
     void writeLayout(Object.fromEntries(Object.entries(placed).map(([name, { x, y }]) => [name, [x, y]])), undefined, true).then(
       (written) => {
         if (written) showWhole();
@@ -1254,6 +1584,14 @@ function Editor() {
       const entry = direction === "undo" ? timeline.current.nextUndo() : timeline.current.nextRedo();
       const done = () => (direction === "undo" ? timeline.current.undone() : timeline.current.redone());
       const side = direction === "undo" ? "before" : "after";
+      if (entry.kind === "sides") {
+        if (await writeSides(entry[side], false)) done();
+        return;
+      }
+      if (entry.kind === "directions") {
+        if (await writeDirections(entry[side], false, entry.moved?.[side])) done();
+        return;
+      }
       if (entry.kind === "positions" || entry.kind === "groups" || entry.kind === "layout") {
         const ok =
           entry.kind === "positions"
@@ -1302,7 +1640,7 @@ function Editor() {
         push("error", errorMessage(exc));
       }
     },
-    [accept, push, writeLayout],
+    [accept, push, writeDirections, writeLayout, writeSides],
   );
 
   // ---- copy / cut / paste as TEXT (§2.4), delete, select all, rename ---------------------------------------------
@@ -1342,7 +1680,7 @@ function Editor() {
   const removeNodes = useCallback(
     async (nodes: string[]) => {
       const current = graphRef.current;
-      if (current === null || nodes.length === 0) return;
+      if (current === null || nodes.length === 0 || structureRefused()) return;
       const shifting = shiftsMembers(viewNow(), nodes);
       if (shifting) {
         selectOnly([]);
@@ -1358,7 +1696,33 @@ function Editor() {
     [accept, push, selectOnly, viewNow],
   );
 
+  /**
+   * A sequence's members dropped at another place in their box — one card, or several dragged together: moved there in
+   * the list (`POST …/steps/move`), ONE edit. A member is named by its POSITION, so the members between take each
+   * other's names — nothing stays selected.
+   */
+  const moveNodes = useCallback(
+    async (nodes: string[], index: number) => {
+      const current = graphRef.current;
+      if (current === null) return;
+      selectOnly([]);
+      setInspected(undefined);
+      try {
+        accept(
+          nodes.length === 1
+            ? await moveMember(current.name, nodes[0], index)
+            : await moveMembers(current.name, nodes, index),
+          { kind: "document" },
+        );
+      } catch (exc) {
+        push("error", errorMessage(exc));
+      }
+    },
+    [accept, push, selectOnly],
+  );
+
   const cut = useCallback(async () => {
+    if (structureRefused()) return;
     const nodes = selectedNow();
     if (await copy()) await removeNodes(nodes);
   }, [copy, removeNodes, selectedNow]);
@@ -1366,7 +1730,7 @@ function Editor() {
   const paste = useCallback(
     async (at?: XY) => {
       const current = graphRef.current;
-      if (current === null) return;
+      if (current === null || structureRefused()) return;
       const after = anchorNow(); // where it goes is decided at the key press, before any wait
       // a copy still on its way is waited for — the paste is never dropped; a failed copy said why in its own toast
       const copied = copying.current !== null ? await copying.current : clipboard.current;
@@ -1390,16 +1754,35 @@ function Editor() {
    * or its one plain line is a warning and nothing is drawn (`wires.ts`).
    */
   const onWire = useCallback(
-    (connection: Connected) => {
+    async (connection: Connected, map?: string) => {
       const current = graphRef.current;
-      if (current === null) return;
-      void drawWire(connectionEnds(connection), {
+      if (current === null || structureRefused()) return;
+      let ends = connectionEnds(connection);
+      if (ends !== undefined && map !== undefined) {
+        // a values card's key dropped on a map: the person names the entry it goes into
+        const taker = viewNow().nodes.find((node) => node.name === connection.target);
+        const held = entryNames(taker?.params[map]);
+        const answer = await ask({
+          title: `Wire ${ends.source}.${ends.source_socket} into ${map}`,
+          message:
+            `The entry of ${ends.target}.${map} that reads ${ends.source}.${ends.source_socket}.` +
+            (held.length > 0 ? ` It holds ${held.join(", ")}; naming one of them replaces it.` : ""),
+          label: "Entry",
+          value: ends.source_socket,
+          confirm: "Wire",
+        });
+        if (answer === null) return;
+        ends = { ...ends, target_socket: `${map}.${answer.value}` };
+      }
+      // a value a step sets is not wired over either: the run from here would still be handed the step's
+      if (ends !== undefined && valueRefused(ends.target, ends.target_socket.split(".")[0])) return;
+      void drawWire(ends, {
         add: (wire) => addWire(current.name, wire),
         accept: (next) => accept(next, { kind: "document" }),
         refuse: (message) => push("warning", message),
       });
     },
-    [accept, push],
+    [accept, ask, push, structureRefused, valueRefused, viewNow],
   );
 
   /**
@@ -1410,6 +1793,8 @@ function Editor() {
     const current = graphRef.current;
     if (current === null) return;
     const nodes = withoutHost(viewNow(), selectedNow());
+    // a box is the page's own and may go under a scope too; cards and wires are the graph's
+    if ((nodes.length > 0 || selectedGroupsNow().length === 0) && structureRefused()) return;
     if (nodes.length > 0) {
       void removeNodes(nodes);
       return;
@@ -1486,13 +1871,14 @@ function Editor() {
    */
   const commitParam = useCallback(
     (node: string, param: string, value: Json): Promise<boolean> => {
+      if (valueRefused(node, param)) return Promise.resolve(false);
       const writing = settingsOnly ? setSettingAndSave(node, param, value) : setParam(node, param, value);
       // a host's `commit` waits for every write on its way (`commitAsked`)
       writes.current.add(writing);
       void writing.finally(() => writes.current.delete(writing));
       return writing;
     },
-    [setParam, setSettingAndSave, settingsOnly],
+    [setParam, setSettingAndSave, settingsOnly, valueRefused],
   );
 
   const saveAs = useCallback(async () => {
@@ -1537,6 +1923,89 @@ function Editor() {
       push("error", errorMessage(exc));
     }
   }, [accept, ask, push]);
+
+  /**
+   * View or edit the graph's YAML in VS Code on the editor's machine — with `node`, at its line in the file that spells
+   * it. VS Code shows the disk, so unsaved changes are asked about first: save them, or open the file as it is.
+   */
+  const openInVsCode = useCallback(
+    async (node = "") => {
+      while (writes.current.size > 0) await Promise.allSettled([...writes.current]);
+      const current = graphRef.current;
+      if (current === null) return;
+      if (current.dirty) {
+        const answer = await ask(saveFirstQuestion(fileOf(current)));
+        if (answer === null) return;
+        if (!answer.other) {
+          await save();
+          if (graphRef.current?.dirty) return; // the Save was refused, and said why
+        }
+      }
+      const shown = graphRef.current;
+      if (shown === null || shown.name !== current.name) return;
+      // a card only a scope draws is none of the graph's: its file opens without a line
+      const known = node !== "" && findNode(shown.model, node) !== undefined;
+      try {
+        push("info", openedMessage(await openGraphInVsCode(shown.name, known ? node : "")));
+      } catch (exc) {
+        push("error", errorMessage(exc));
+      }
+    },
+    [ask, push, save],
+  );
+
+  /**
+   * Back at the page (from VS Code, say): the graph shown is read again, and drawn when it reads differently. While
+   * anything is unsaved the editor keeps its own copy — a file changed under it is said once, never taken.
+   */
+  const reading = useRef(false);
+  const diskWarned = useRef("");
+  const followDisk = useCallback(async () => {
+    if (reading.current) return;
+    reading.current = true;
+    try {
+      while (writes.current.size > 0) await Promise.allSettled([...writes.current]);
+      const shown = graphRef.current;
+      if (shown === null) return;
+      const fresh = await getGraph(shown.name);
+      if (graphRef.current !== shown) return; // an edit or another graph came first: its answer is the newer one
+      if (fresh.disk_changed) {
+        if (diskWarned.current !== fresh.name) push("warning", changedUnderUnsavedMessage(fileOf(fresh)));
+        diskWarned.current = fresh.name;
+        return;
+      }
+      diskWarned.current = "";
+      if (!differs(shown, fresh)) return;
+      const schema = await getForm(fresh.name);
+      if (graphRef.current !== shown) return;
+      if (fresh.dirty) {
+        // the settings file followed the disk while something else is unsaved: the history is still the editor's
+        accept(fresh, undefined, false);
+        setForm(schema);
+      } else {
+        linkedLevel.current = levelRef.current;
+        present(fresh, schema);
+      }
+      push("info", readAgainMessage(fileOf(fresh)));
+    } catch (exc) {
+      push("error", errorMessage(exc));
+    } finally {
+      reading.current = false;
+    }
+  }, [accept, present, push]);
+  const followDiskRef = useRef(followDisk);
+  followDiskRef.current = followDisk;
+  useEffect(() => {
+    const back = () => {
+      if (document.visibilityState === "visible") void followDiskRef.current();
+    };
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      window.removeEventListener("focus", back);
+      document.removeEventListener("visibilitychange", back);
+    };
+  }, []);
 
   const open = useCallback(async () => {
     const current = graphRef.current;
@@ -1587,9 +2056,14 @@ function Editor() {
     const current = graphRef.current;
     if (current === null) return;
     try {
-      const { problems } = await checkGraph(current.name);
-      if (problems.length === 0) push("info", `${fileOf(current)}: no problems`);
-      else setDialog({ kind: "check", file: fileOf(current), problems });
+      // under a scope or with a step's settings, the problems of the graph as it is drawn
+      const view = scopedRef.current.view;
+      const { problems } = view === null ? await checkGraph(current.name) : view;
+      const under = view === null || view.scopes.length === 0 ? "" : ` under scope ${scopeLabel(view.scopes)}`;
+      const handed = view === null || Object.keys(view.passed).length === 0 ? "" : " with the step's settings";
+      const file = `${fileOf(current)}${under}${handed}`;
+      if (problems.length === 0) push("info", `${file}: no problems`);
+      else setDialog({ kind: "check", file, problems });
     } catch (exc) {
       push("error", errorMessage(exc));
     }
@@ -1614,7 +2088,7 @@ function Editor() {
   const toSubgraph = useCallback(
     async (nodes: string[], base = "subgraph", box?: { id: string; corner?: XY }): Promise<string | undefined> => {
       const current = graphRef.current;
-      if (current === null || nodes.length === 0) return undefined;
+      if (current === null || nodes.length === 0 || structureRefused()) return undefined;
       const level = levelRef.current;
       // named on the level of the steps it takes: `subgraph` at the top, `prep/subgraph` inside prep
       const taken = viewNow().nodes.map((node) => shortName(node.name));
@@ -1704,7 +2178,7 @@ function Editor() {
   const insertTemplate = useCallback(
     async (name: string, at?: XY) => {
       const current = graphRef.current;
-      if (current === null) return;
+      if (current === null || structureRefused()) return;
       const after = anchorNow();
       if (after === undefined) {
         push("error", `${fileOf(current)}: nothing to insert after — select a node first`);
@@ -1742,7 +2216,7 @@ function Editor() {
   const insertStepsFile = useCallback(
     async (at?: XY) => {
       const current = graphRef.current;
-      if (current === null) return;
+      if (current === null || structureRefused()) return;
       const after = anchorNow();
       if (after === undefined) {
         push("error", `${fileOf(current)}: nothing to insert after — select a node first`);
@@ -1763,7 +2237,7 @@ function Editor() {
   const extract = useCallback(
     async (node: string) => {
       const current = graphRef.current;
-      if (current === null) return;
+      if (current === null || structureRefused()) return;
       const answer = await askFile({
         mode: "save",
         title: `Move ${node}'s steps to their own file`,
@@ -1800,9 +2274,38 @@ function Editor() {
       const found = slotOf(node, slot);
       setContext(null);
       setPalette(null);
-      if (found !== undefined) setSlotAsked(found);
+      if (found !== undefined && !structureRefused()) setSlotAsked(found);
     },
     [slotOf],
+  );
+
+  /** Open the map editor for a map parameter (its card's `edit…`, a wire's Edit <map>…). */
+  const editMap = useCallback((node: string, param: string) => {
+    setContext(null);
+    setPalette(null);
+    setMapAsked({ node, param });
+  }, []);
+
+  const loadMap = useCallback(async () => {
+    const current = graphRef.current;
+    if (current === null || mapAsked === null) return [];
+    return getMap(current.name, mapAsked.node, mapAsked.param);
+  }, [mapAsked]);
+
+  /** OK of the map editor: ONE edit (`POST …/map`); a refusal stays in the dialog. */
+  const writeMap = useCallback(
+    async (entries: { key: string; text: string }[]): Promise<string | null> => {
+      const current = graphRef.current;
+      if (current === null || mapAsked === null) return "no graph is open";
+      if (valueRefused(mapAsked.node, mapAsked.param)) return null; // said as a toast; the dialog closes
+      try {
+        accept(await setMap(current.name, mapAsked.node, mapAsked.param, entries), { kind: "document" });
+        return null;
+      } catch (exc) {
+        return errorMessage(exc);
+      }
+    },
+    [accept, mapAsked, valueRefused],
   );
 
   /** Set: ONE edit (`POST …/slot`), one undo entry; a refusal goes back to the dialog, which shows it. */
@@ -1827,7 +2330,7 @@ function Editor() {
 
   const onPalette = useCallback((gesture: PaletteGesture) => {
     const current = graphRef.current;
-    if (current === null) return;
+    if (current === null || structureRefused()) return;
     const view = viewNow();
     const level = levelRef.current;
     // a wire dragged OUT of a source slot and dropped on nothing: the slot is filled by a class and its values (Set
@@ -1894,7 +2397,9 @@ function Editor() {
       setRunning(true);
       try {
         // the host's record for a graph without its own source when a host is there, else record #N (`host.runRecord`)
-        answered(await trace(current.name, runRecord(host, current.model, record), until), null);
+        const { scopes, passed: handed } = runUnder.current;
+        const model = (drawnNow() ?? current).model;
+        answered(await trace(current.name, runRecord(host, model, record), until, scopes, handed), null);
       } catch (exc) {
         answered(null, errorMessage(exc));
       }
@@ -1961,6 +2466,8 @@ function Editor() {
           return void saveAs();
         case "revert":
           return void revert();
+        case "open-vscode":
+          return void openInVsCode();
         case "undo":
         case "redo":
           return void step(id);
@@ -1978,6 +2485,8 @@ function Editor() {
           return renameSelected();
         case "toggle-nodes":
           return toggleSidebar();
+        case "toggle-side":
+          return settingsOnly ? undefined : openSide(!sideOpen);
         case "fit":
           return void flow.fitView({ padding: 0.15, duration: 200 });
         case "arrange":
@@ -2001,10 +2510,10 @@ function Editor() {
         case "check":
           return void check();
         case "run":
-          setTab("run");
+          showTab("run");
           return onRun();
         case "step":
-          setTab("run");
+          showTab("run");
           return onStep();
         case "rerun": {
           const selected = selectedNow();
@@ -2027,6 +2536,7 @@ function Editor() {
       onRun,
       onStep,
       open,
+      openInVsCode,
       openNew,
       paste,
       renameSelected,
@@ -2036,6 +2546,10 @@ function Editor() {
       saveAsTemplate,
       selectAll,
       selectedNow,
+      showTab,
+      openSide,
+      settingsOnly,
+      sideOpen,
       step,
       toSubgraph,
       toggleSidebar,
@@ -2043,7 +2557,10 @@ function Editor() {
   );
 
   /** The model of the level drawn, as this render draws it (`viewNow` reads it at a gesture). */
-  const shownView = graph === null ? EMPTY_MODEL : (levelModel(graph.model, shown) ?? EMPTY_MODEL);
+  const shownView = drawn === null ? EMPTY_MODEL : (levelModel(drawn.model, shown) ?? EMPTY_MODEL);
+  /** The field schemas of the drawing: the graph's, with those of the cards only a scope draws. */
+  const drawnForm = useMemo(() => (scopedView === null ? form : { ...form, ...scopedView.form }), [form, scopedView]);
+  const marks = useMemo(() => marksOf(scopedView, openedAs), [scopedView, openedAs]);
   const commandState: CommandState = {
     graph: graph !== null,
     dirty: dirtyShown,
@@ -2058,6 +2575,7 @@ function Editor() {
     busy: running,
     traced: run !== null && until !== undefined && run.trace.nodes.some((node) => node.node === until),
     sidebar,
+    side: sideOpen,
     minimap,
   };
 
@@ -2092,8 +2610,9 @@ function Editor() {
     for (const part of [bar.current, body.current]) part?.toggleAttribute("inert", recovering);
   }, [recovering]);
   const asking = dialog !== null || slotAsked !== null;
-  const keys = useRef({ runCommand, stateNow, menuOpen, context, asking, palette, level: shown, goTo, recovering });
-  keys.current = { runCommand, stateNow, menuOpen, context, asking, palette, level: shown, goTo, recovering };
+  const fromStep = origin !== undefined;
+  const keys = useRef({ runCommand, stateNow, menuOpen, context, asking, palette, level: shown, goTo, recovering, fromStep, backToOrigin });
+  keys.current = { runCommand, stateNow, menuOpen, context, asking, palette, level: shown, goTo, recovering, fromStep, backToOrigin };
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const now = keys.current;
@@ -2104,9 +2623,15 @@ function Editor() {
         return;
       }
       if (now.asking || now.palette !== null || now.recovering || isTyping(event.target)) return;
-      if (event.key === "Escape" && now.level !== "") {
+      const up = event.key === "Escape" ? escapeGoesTo(now.level, now.fromStep) : "nowhere";
+      if (up === "level") {
         event.preventDefault(); // inside a subgraph, Escape goes up one level (the breadcrumb's crumb before it)
         now.goTo(parentLevel(now.level));
+        return;
+      }
+      if (up === "origin") {
+        event.preventDefault(); // at the top of a config opened from a step, Escape goes back to the step's graph
+        void now.backToOrigin();
         return;
       }
       const id = matchShortcut(event);
@@ -2180,39 +2705,93 @@ function Editor() {
         convert: () => void convertGroup(request.group),
       });
     }
-    const node = graph ? findNode(graph.model, request.node) : undefined;
+    if (request.kind === "wire") {
+      const { wire } = request;
+      const taker = drawn ? findNode(drawn.model, wire.target) : undefined;
+      const head = wire.target_socket.split(".")[0];
+      const param = taker?.params[head];
+      const map = param && editsAsMap(param, { ...param.schema, ...(drawnForm[taker.name]?.[head] ?? {}) }) ? head : undefined;
+      return wireMenu({
+        ends: `${wire.source}.${wire.source_socket} → ${wire.target}.${wire.target_socket}`,
+        map,
+        editMap: () => map && taker && editMap(taker.name, map),
+        remove: () => {
+          const current = graphRef.current;
+          setContext(null);
+          if (current === null || structureRefused()) return;
+          void deleteWires([wire], {
+            remove: (wires) => removeWires(current.name, wires),
+            accept: (next) => accept(next, { kind: "document" }),
+            refuse: (message) => push("warning", message),
+          });
+        },
+      });
+    }
+    const node = drawn ? findNode(drawn.model, request.node) : undefined;
     if (!node) return [];
     // the right-clicked node was made the selection a moment ago: the commands see it through the state below
     const state = selection.includes(node.name) ? commandState : { ...commandState, selected: 1, hostSelected: isHostCard(node) };
+    const moved = selection.includes(node.name) ? [...new Set([node.name, ...selectedNow()])] : [node.name];
+    // the connectors of the whole selection the node is part of move together — a subgraph's selected <in> / <out>
+    // too: no command acts on a pill (`selectedNow`), but it has connectors
+    const picked = flow.getNodes().filter((other) => other.selected && other.type === "generic").map((other) => other.id);
+    const wired = picked.includes(node.name) ? [...new Set([...moved, ...picked])] : moved;
+    // the boxes among them turn together, offered on a box's holder (its title bar is its menu too)
+    const holders = new Set(sequencesOf(shownView).map((list) => list.holder));
+    const boxes = moved.filter((name) => holders.has(name));
     return nodeMenu({
       ...menuContext,
       state,
       node,
+      box: holders.has(node.name)
+        ? {
+            chosen: commonDirection(graph?.directions ?? {}, boxes),
+            choose: (direction) => {
+              setContext(null);
+              const held = graphRef.current?.directions ?? {};
+              const patch = directionPatch(held, boxes, direction);
+              const room = makeRoom(held, patch);
+              void writeDirections(patch, true, room?.after, room?.before);
+            },
+          }
+        : undefined,
+      connectors: {
+        chosen: (which) => commonSide(graph?.sides ?? {}, wired, which),
+        choose: (which, side) => {
+          setContext(null);
+          void writeSides(sidePatch(graphRef.current?.sides ?? {}, wired, which, side), true);
+        },
+      },
       runTo: () => {
         setContext(null);
-        setTab("run");
+        showTab("run");
         void startRun(node.name);
       },
       extract: () => void extract(node.name),
-      slots: (graph === null ? [] : sourceSlots(levelModel(graph.model, shown) ?? EMPTY_MODEL, node)).map((slot) => ({
+      openInVsCode: () => {
+        setContext(null);
+        void openInVsCode(node.name);
+      },
+      slots: sourceSlots(shownView, node).map((slot) => ({
         slot: slot.slot,
         filled: slot.filled,
         choose: () => chooseSlot(node.name, slot.slot),
       })),
       // Open shows the inside the server sent; without one it stays greyed
-      openSubgraph: graph && levelModel(graph.model, node.name) !== undefined ? () => openSubgraph(node.name) : undefined,
+      openSubgraph: drawn && levelModel(drawn.model, node.name) !== undefined ? () => openSubgraph(node.name) : undefined,
     });
   };
 
-  const model = graph?.model;
+  const model = drawn?.model;
   const shownGraph = graph?.name ?? "";
   const editor = useMemo<EditorApi>(
     () => ({
       graph: shownGraph,
       host,
-      form,
+      form: drawnForm,
       types,
       run,
+      scoped: marks,
       setParam: commitParam,
       rename,
       updateGroup,
@@ -2221,16 +2800,40 @@ function Editor() {
       editing,
       setEditing,
       openSubgraph,
+      openConfig: (name: string) => void openConfig(name),
       innerSteps: (name: string) => (model === undefined ? [] : innerStepsOf(model, name)),
       browse,
       chooseSlot,
+      editMap,
     }),
-    [shownGraph, host, form, types, run, commitParam, rename, updateGroup, ungroup, resizeGroup, editing, openSubgraph, model, browse, chooseSlot],
+    [shownGraph, host, drawnForm, types, run, marks, commitParam, rename, updateGroup, ungroup, resizeGroup, editing, openSubgraph, openConfig, model, browse, chooseSlot, editMap],
   );
 
-  const inspectedNode = graph !== null && inspected !== undefined ? findNode(graph.model, inspected) : undefined;
+  const inspectedNode = drawn !== null && inspected !== undefined ? findNode(drawn.model, inspected) : undefined;
+  // the node tab: the selected nodes as confluid delivers them to a run, asked while the tab shows and read again for
+  // every drawing the server answers (an edit, a setting) and every scope or step setting (`nodetext.ts`, `resolved.py`)
+  const selectionKey = selection.join("\n");
+  const deliveredKey = JSON.stringify([graphName ?? "", selectionKey, scopeKey, passedKey]);
+  const [delivered, setDelivered] = useState<{ key: string; answer: Delivered } | null>(null);
+  useEffect(() => {
+    if (sideTab !== "node" || graphName === undefined || selectionKey === "") return;
+    const scopes = scopeKey === "" ? [] : scopeKey.split(",");
+    let live = true;
+    getResolved(graphName, selectionKey.split("\n"), scopes, JSON.parse(passedKey) as Passed).then(
+      (answer) => live && setDelivered({ key: deliveredKey, answer }),
+      (exc) => live && setDelivered({ key: deliveredKey, answer: { texts: {}, problem: errorMessage(exc) } }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [sideTab, graphName, selectionKey, scopeKey, passedKey, deliveredKey, graph?.model]);
+  const deliveredNow = delivered !== null && delivered.key === deliveredKey ? delivered.answer : undefined;
+  const selectedText = useMemo(
+    () => (drawn === null ? "" : nodeTabText(drawn.model, selection, deliveredNow)),
+    [drawn, selection, deliveredNow],
+  );
   /** Run sends the host's record: a host is there and the graph has no source of its own (`host.runRecord`). */
-  const fromHost = graph !== null && host !== null && !hasOwnSource(graph.model);
+  const fromHost = drawn !== null && host !== null && !hasOwnSource(drawn.model);
   const targetShown: InsertTarget = graph ? insertTarget(shownView, shown, graph.kind, selectedAnchor(shownView, selection)) : { kind: "none" };
 
   // The full runs: a standalone editor's own (a host runs its graphs itself). The page asks for the jobs once — a run
@@ -2254,13 +2857,13 @@ function Editor() {
   }, [fullRuns, anyRunning, refreshJobs]);
   const heard = (job: Job): void => setJobs((held) => [job, ...held.filter((each) => each.id !== job.id)]);
   const startAll = async (scopes: string[]): Promise<void> => {
-    if (graph !== null) heard(await postRunAll(graph.name, scopes));
+    if (graph !== null) heard(await postRunAll(graph.name, scopes, passed));
   };
   const stopRun = (job: string): void => {
     postStopJob(job).then(heard, (exc) => push("error", errorMessage(exc)));
   };
   const noRunnable =
-    graph !== null && !graph.model.nodes.some((node) => node.name === "runnable")
+    drawn !== null && !drawn.model.nodes.some((node) => node.name === "runnable")
       ? "this graph has no runnable: — a full run runs the object under that key"
       : "";
   const stripJob = fullRuns ? firstRunning(jobs) : undefined;
@@ -2268,14 +2871,15 @@ function Editor() {
   // The sidebars' widths: a dragged one stays within the limits beside the other; one nobody dragged is the
   // stylesheet's (a host's panel has its own), so nothing of the layout changes until an edge is dragged.
   const nodesOpen = sidebar && !settingsOnly;
+  const sideShown = sideOpen || settingsOnly; // a settings-only page IS the side panel
   const sideWidth =
     widths.side === null
       ? initialWidth("side", embed)
       : clampWidth(widths.side, pageWidth, nodesOpen ? MIN_WIDTH : 0);
   const nodesWidth =
-    widths.nodes === null ? initialWidth("nodes", embed) : clampWidth(widths.nodes, pageWidth, sideWidth);
+    widths.nodes === null ? initialWidth("nodes", embed) : clampWidth(widths.nodes, pageWidth, sideShown ? sideWidth : 0);
   const dragWidth = (which: Sidebar, wanted: number): void => {
-    const other = which === "nodes" ? sideWidth : nodesOpen ? nodesWidth : 0;
+    const other = which === "nodes" ? (sideShown ? sideWidth : 0) : nodesOpen ? nodesWidth : 0;
     setWidths((held) => ({ ...held, [which]: clampWidth(wanted, pageWidth, other) }));
   };
   const keepWidth = (which: Sidebar): void => writeWidth(which, which === "nodes" ? nodesWidth : sideWidth);
@@ -2302,7 +2906,11 @@ function Editor() {
         data-recovery={recoveryPhase}
         style={{
           ["--nodes-width" as string]: nodesOpen ? `${nodesWidth}px` : "0px",
-          ...(widths.side === null ? {} : { ["--side-width" as string]: `${sideWidth}px` }),
+          ...(!sideShown
+            ? { ["--side-width" as string]: "0px" }
+            : widths.side === null
+              ? {}
+              : { ["--side-width" as string]: `${sideWidth}px` }),
         }}
       >
         {!settingsOnly && <header className="bar" ref={bar}>
@@ -2338,6 +2946,15 @@ function Editor() {
                 </option>
               ))}
             </select>
+            {!settingsOnly && graph !== null && (
+              <ScopeChooser
+                key={graph.name}
+                declared={declared}
+                scopes={chosenScopes}
+                onScopes={chooseScopes}
+                passed={origin?.scopes}
+              />
+            )}
           </div>
           <div className="bar-tools">
             <button
@@ -2353,6 +2970,20 @@ function Editor() {
                 <path d="M6 2v12" stroke="currentColor" strokeWidth="1.3" />
               </svg>
               Nodes
+            </button>
+            <button
+              type="button"
+              className={`bar-button${sideOpen ? " on" : ""}`}
+              data-command="toggle-side"
+              aria-pressed={sideOpen}
+              title="the side panel: text, settings, run (P)"
+              onClick={() => openSide(!sideOpen)}
+            >
+              <svg viewBox="0 0 16 16" aria-hidden="true">
+                <rect x="1.5" y="2" width="13" height="12" rx="2" fill="none" stroke="currentColor" strokeWidth="1.3" />
+                <path d="M10 2v12" stroke="currentColor" strokeWidth="1.3" />
+              </svg>
+              Panel
             </button>
             <button
               type="button"
@@ -2375,7 +3006,7 @@ function Editor() {
                 disabled={graph === null || noRunnable !== "" || anyRunning}
                 title={noRunnable || "run every record of the saved graph — the plan is shown first"}
                 onClick={() => {
-                  setTab("run");
+                  showTab("run");
                   setPlanAsked(true);
                 }}
               >
@@ -2401,7 +3032,7 @@ function Editor() {
               onReset={() => resetWidth("nodes")}
             />
           )}
-          {!settingsOnly && (
+          {!settingsOnly && sideShown && (
             <SizeEdge
               sidebar="side"
               width={sideWidth}
@@ -2418,9 +3049,9 @@ function Editor() {
               onClose={toggleSidebar}
             />
           )}
-          {settingsOnly ? null : graph !== null ? (
+          {settingsOnly ? null : graph !== null && drawn !== null ? (
             <Canvas
-              graph={graph}
+              graph={drawn}
               types={types}
               level={shown}
               showMinimap={minimap}
@@ -2436,8 +3067,57 @@ function Editor() {
               onNodeClick={onNodeClick}
               onContextMenu={onContextMenu}
               onDropClass={(classPath, at) => void addClass(specs?.find((spec) => spec.class_path === classPath) ?? { class_path: classPath }, at)}
+              onMoveMember={(nodes, index) => void moveNodes(nodes, index)}
               onOpenSubgraph={openSubgraph}
               onLevel={goTo}
+              onOpenConfig={(name) => void openConfig(name)}
+              origin={
+                origin ? (
+                  <div className="origin-strip" data-origin={origin.from} data-origin-node={origin.node}>
+                    <button
+                      type="button"
+                      className="origin-back"
+                      data-action="origin-back"
+                      title={`back to ${origin.from}`}
+                      onClick={() => void backToOrigin()}
+                    >
+                      ← {origins.map((each) => each.from).join(" › ")}
+                    </button>
+                    <span>
+                      › <b>{origin.title}</b> runs as the step <code>{origin.node}</code> of {origin.from}
+                    </span>
+                    <span data-origin-scopes={origin.scopes.join(",")}>scope passed on: {scopeLabel(origin.scopes)}</span>
+                    {undeclaredPassed(origin.scopes, declared).length > 0 && (
+                      <span className="origin-warn" data-origin-undeclared>
+                        not a scope of {origin.title}: {undeclaredPassed(origin.scopes, declared).join(", ")}
+                      </span>
+                    )}
+                    {Object.entries(origin.settings).map(([key, value]) => (
+                      <code key={key} data-passed={key}>
+                        {settingLine(key, value)}
+                      </code>
+                    ))}
+                    {Object.keys(origin.settings).length > 0 && (
+                      <button
+                        type="button"
+                        className="origin-back"
+                        data-action="origin-leave"
+                        title={`show ${origin.title} as its own file, without the step's settings: runs from here no longer send them`}
+                        onClick={() => setOrigins([])}
+                      >
+                        without the step
+                      </button>
+                    )}
+                    {isDrawn(chosenScopes, passed) && (
+                      <ScopeLine scopes={chosenScopes} step={Object.keys(passed).length > 0} view={scopedView} />
+                    )}
+                  </div>
+                ) : chosenScopes.length > 0 ? (
+                  <div className="origin-strip">
+                    <ScopeLine scopes={chosenScopes} step={false} view={scopedView} />
+                  </div>
+                ) : undefined
+              }
             />
           ) : (
             <div className="canvas empty-canvas">
@@ -2480,7 +3160,8 @@ function Editor() {
               )}
             </div>
           )}
-          <aside className="side">
+          {/* collapsed, the panel is hidden and not unmounted: what was typed or unfolded in a tab is still there */}
+          <aside className="side" hidden={!sideShown}>
             {!settingsOnly && (
               <nav className="tabs">
                 {SIDE_TABS.map((name) => (
@@ -2488,6 +3169,9 @@ function Editor() {
                     {name}
                   </button>
                 ))}
+                <button type="button" className="side-collapse" data-side-collapse title="collapse the panel (P)" onClick={() => openSide(false)}>
+                  »
+                </button>
               </nav>
             )}
             {settingsOnly && graph === null && (
@@ -2498,13 +3182,35 @@ function Editor() {
             {sideTab === "text" && (
               <>
                 <h2 title={graph?.path}>{graph ? fileTitle(graph) : ""}</h2>
+                {graph && (
+                  <button type="button" className="button" data-open-vscode onClick={() => runCommand("open-vscode")}>
+                    Open in VS Code
+                  </button>
+                )}
                 <pre data-yaml>{graph?.text ?? ""}</pre>
               </>
             )}
-            {sideTab === "settings" && graph !== null && (
+            {sideTab === "node" &&
+              (selectedText !== "" ? (
+                <>
+                  {deliveredNow === undefined && (
+                    <p className="dim" data-node-resolving>
+                      reading the values a run is handed…
+                    </p>
+                  )}
+                  <pre data-node-text data-resolved={deliveredNow === undefined ? "false" : "true"}>
+                    {selectedText}
+                  </pre>
+                </>
+              ) : (
+                <p className="dim" data-node-text-empty>
+                  Select a card to see every parameter it is given — the value the graph writes, else its default.
+                </p>
+              ))}
+            {sideTab === "settings" && graph !== null && drawn !== null && (
               <SettingsForm
                 key={graph.name}
-                graph={graph}
+                graph={drawn}
                 level={shown}
                 all={allParams[graph.name] === true}
                 onAll={(all) => setAllParams((ticked) => ({ ...ticked, [graph.name]: all }))}
@@ -2525,7 +3231,7 @@ function Editor() {
                 inspectedName={inspected}
                 inspected={inspectedNode}
                 onInspect={setInspected}
-                form={form}
+                form={drawnForm}
                 busy={running}
                 host={host}
                 fromHost={fromHost}
@@ -2542,6 +3248,10 @@ function Editor() {
                       onAsked={() => setPlanAsked(false)}
                       onStart={startAll}
                       onStop={stopRun}
+                      scopes={chosenScopes}
+                      declared={declared}
+                      onScopes={chooseScopes}
+                      passed={passed}
                     />
                   ) : null
                 }
@@ -2560,10 +3270,13 @@ function Editor() {
             slot={slotAsked}
             specs={addable}
             types={types}
-            model={levelModel(graph.model, shown) ?? EMPTY_MODEL}
+            model={shownView}
             onSet={writeSlot}
             onCancel={() => setSlotAsked(null)}
           />
+        )}
+        {mapAsked !== null && graph !== null && (
+          <MapDialog ask={mapAsked} load={loadMap} save={writeMap} onClose={() => setMapAsked(null)} />
         )}
         {dialog?.kind === "file" && (
           <FileDialog

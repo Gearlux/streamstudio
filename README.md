@@ -81,9 +81,9 @@ and the next start offers it back.
 | menu | items (on a Mac ⌘ for Ctrl) |
 | --- | --- |
 | **New** | Flow graph… · Pipeline… · Source graph (with its contract)… — each written to disk at once |
-| **File** | Open… `Ctrl+O` · Save `Ctrl+S` · Save As… `Ctrl+Shift+S` · Revert |
+| **File** | Open… `Ctrl+O` · Save `Ctrl+S` · Save As… `Ctrl+Shift+S` · Revert · Open in VS Code |
 | **Edit** | Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` · Cut · Copy · Paste · Delete · Select all · Rename… `F2` |
-| **View** | Nodes sidebar `N` · Fit to view · Arrange left to right · Arrange diagonally · Arrange top to bottom · Arrange in columns · Minimap |
+| **View** | Nodes sidebar `N` · Side panel `P` · Fit to view · Arrange left to right · Arrange diagonally · Arrange top to bottom · Arrange in columns · Minimap |
 | **Graph** | Add group · Group selection `G` · Convert selection to subgraph · Insert template ▸ · Save selection as template… · Check graph |
 | **Run** | Run `Ctrl+Enter` · Step · Rerun selected node |
 

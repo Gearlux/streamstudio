@@ -153,9 +153,35 @@ that line to its `.gitignore`.
 
 ## The window
 
-A menu bar across the top, the canvas in the middle, a side panel on the right with three tabs — **text** (the
-YAML as the editor holds it), **settings** (a form of every node on the level the canvas shows — of the graph's
+A menu bar across the top, the canvas in the middle, a side panel on the right with four tabs — **text** (the
+YAML as the editor holds it), **node** (the selected card in full, below), **settings** (a form of every node on the level the canvas shows — of the graph's
 `app:` fields when it declares them, [below](settings.md#settings-a-graphs-app-fields)) and **run**.
+
+**The node tab** shows the selected card with the values a run is handed — the graph read the way a run reads it,
+stopped before anything is built: every `!ref:` is its value (a card wired in is written out in full where it is
+used), every `${…}` is filled in, a top-level key reaches the parameters of its name, the settings file and the ticked
+scopes are applied, and every parameter the class takes is written, the ones the graph hands nothing marked
+`# default`. Several cards selected are shown one after another. A card a run has no object for (the host card, a
+step inside a subgraph, a block of values) shows what the graph writes for it instead, and a graph that cannot be read
+says why on the card's second line. Nothing is typed here: change a value on the card, in the settings tab or in the
+file. Under `paths: {data: /data/run1}` and `pattern: "*.png"`:
+
+```
+images: !class:recordstream.sources.files.FilesSource      # in the file
+  root: "${paths.data}/images"
+  pattern: !ref:pattern
+```
+
+```
+# images — source · demo.yaml:7:9                           # in the node tab
+images: !class:recordstream.sources.files.FilesSource
+  pattern: '*.png'
+  root: /data/run1/images
+  files: null    # default
+  name: files    # default
+  exclude: ''    # default
+  formats: null  # default
+```
 
 **A setting is typed where it is shown** — on its card, and in the settings tab. Enter or leaving the field saves the
 value into the editor; a refused value puts the old one back. What the field is follows the setting's type:
@@ -172,19 +198,26 @@ value into the editor; a refused value puts the old one back. What the field is 
 | names with a number or a text each (`mapping: Dict[str, int]`) | in the settings tab, one row per name: a name box, a value box and ✕ to remove it; **+ add a name** adds a row. The rows are written together as one map, the names in the order of the rows. A row with a name and no value yet (or the reverse) waits, marked, and nothing is written. A card shows the map and does not edit it. |
 | anything else (a list of lists, a map of lists, a list whose names hold a comma) | shown, not typed: edit it in the graph's YAML file |
 | read from a key at the top of the graph (`stop: !ref:limit` under `limit: 3`) | the key and its value, `limit = 3`, shown and not typed: the key may feed several settings, so change it in the text tab. Setting it through the editor is refused: `source.stop is the value of the top-level key limit (!ref:limit) — change limit in the text tab`. A key that is not there is a problem at the node's line: `source.stop: !ref:nowhere names no node and no top-level value`. |
+| read from a key of a block of values at the top (`only: !ref:standardize.only` under `standardize: {only: []}`) | the key and its value, `standardize.only = []`, wired from the block's card; change it on that card. Setting it through the editor is refused: `runnable.only is the value of the top-level key standardize.only (!ref:standardize.only) — set only on the standardize card`. |
 
 | menu | items (shortcut; on a Mac ⌘ for Ctrl) |
 | --- | --- |
 | **New** | Flow graph… · Pipeline… · Source graph (with its contract)… |
 | **File** | Open… `Ctrl+O` · Save `Ctrl+S` · Save As… `Ctrl+Shift+S` · Revert |
 | **Edit** | Undo `Ctrl+Z` · Redo `Ctrl+Shift+Z` (or `Ctrl+Y`) · Cut `Ctrl+X` · Copy `Ctrl+C` · Paste `Ctrl+V` · Delete `Delete`/`Backspace` · Select all `Ctrl+A` · Rename… `F2` |
-| **View** | Nodes sidebar `N` · Fit to view · Arrange left to right · Arrange diagonally · Arrange top to bottom · Arrange in columns · Minimap |
+| **View** | Nodes sidebar `N` · Side panel `P` · Fit to view · Arrange left to right · Arrange diagonally · Arrange top to bottom · Arrange in columns · Minimap |
 | **Graph** | Add group · Group selection `G` · Convert selection to subgraph · Insert template ▸ · Save selection as template… · Delete template ▸ · Check graph |
 | **Run** | Run `Ctrl+Enter` · Step · Rerun selected node |
 
 An item that cannot act is greyed — Save while nothing changed, Copy with nothing selected. Keys are ignored
 while you type in a field. `Escape` closes an open menu; with none open, it goes up one subgraph level. The bar
-also has a **Nodes** button (the sidebar) and a green **▶ Run**.
+also has a **Nodes** button (the sidebar), a **Panel** button (the side panel on the right) and a green **▶ Run**.
+
+**The side panel collapses.** **View ▸ Side panel**, `P`, the **Panel** button or the **»** beside the panel's tabs
+hide it, and the canvas takes its room; the same button, key or menu item brings it back, with whatever you typed or
+unfolded in it. Run, Step, Run to here and Run all… open it on the run tab; clicking a card leaves it collapsed. Your
+browser remembers whether it is collapsed. In a host's panel, a link or a request from the host that names a tab opens
+it.
 
 **The sidebars are sizable.** Drag the edge of the Nodes sidebar or of the side panel that faces the canvas to
 change its width — the pointer turns into a resize arrow over it. A sidebar is never narrower than 200 px and the
@@ -197,6 +230,7 @@ graph, subgraph level and side tab:
 ```
 /?graph=scan                         the graph scan, the text tab
 /?graph=scan&tab=settings            the same graph, the settings tab open
+/?graph=scan&tab=node                the same graph, the node tab open
 /?graph=demo&level=prep              the inside of the subgraph prep
 /?graph=nosuch                       nothing opens; the canvas says
                                      "There is no graph 'nosuch' in /home/me/graphs — the graphs there are: demo, scan and source."
@@ -242,13 +276,45 @@ both ways; Escape closes it. After **rerun this node** the pictures of that step
 the canvas draws no card for (a step inside a subgraph whose steps are a `!ref:`); such a step shows its entries and
 pictures and has no rerun form. A row never changes the selection, which is where the next run pauses.
 
+**The scope.** A graph that declares scopes (`quick: !scope:quick`) shows **scope: none ▾** in the bar, after the graph
+list: tick the scopes it runs under. The choice is the graph's for the tab's life (a reload keeps it), and Run, Run all's plan and Start
+run all use it (Run all's tick boxes are the same choice).
+
+While a scope is ticked, the canvas and the settings tab show the graph **as it reads under it**: the values the scope
+sets, the cards it adds, replaces or leaves out, and the top-level keys it hands to same-named parameters (`quick: …
+max_files: 20` shows on the card that takes `max_files`). A value the scope sets is marked on its row and cannot be
+edited there — its tooltip says the value without the scope; a card the scope writes is dashed. A strip above the canvas
+counts the differences, names the cards left out and lists top-level values no card shows; it takes a row of its own,
+so it covers no card, and scrolls once it would take about a third of the canvas's height. A value that is read-only
+here and too long for its row, a path say, is shown whole above the row while the pointer is on it. **Check graph**
+checks the graph as drawn. Every other value is edited as usual, and that edit is the graph's own. Adding, removing, renaming and
+wiring cards wait for **scope: none**; a card only the scope draws can be moved, for as long as the page is open. The
+text tab shows the file, and a Save writes it, as without a scope.
+
+**A step that runs another config.** A workflow step that runs a config — a `RunConfig` card (`config:
+pkg://my-datasets/config/convert/dataset_a.yaml`) — has **open ▸** in its title; a double-click on the
+card does the same. It opens that config, and a strip above the canvas says where it came from and what the step hands
+it: the scopes it passes on and its `settings`, read off the step under the scope the graph runs under (standardize at
+`quick` hands `--scope quick`). Run, Run all's plan and Start run of the config then run it as the workflow would: its
+settings laid over the config, under the scopes it passes on. The scope chooser starts there and changes the config
+alone — tick a scope the step does not pass on, or untick one it does. **← <graph>** goes back, and so does
+Escape at the config's top level (inside a subgraph of it, Escape goes up a level first); showing any other graph
+forgets where the config came from. A config opened from a config opened this way gets the settings of both steps.
+
+The canvas and the settings tab show the opened config **with the step's settings**: every value they set is marked in
+its own colour (as in the strip) and cannot be edited there, also where the file spells the same value, because a run
+from here is handed the step's; its tooltip names the step and the value without it. Over a ticked scope the step's
+value wins, as in a run. With no scope ticked and settings that only set values, cards and wires are added and removed
+as usual. **without the step** in the strip forgets the step: the config is then drawn and run as its own file, and
+every value is its own to edit.
+
 **Running the whole graph.** Run and Step send ONE record through the graph. A graph that holds a `runnable:` — a
 conversion, a dataset build — is also run whole: **run all…** in the run tab, or **Run all…** in the bar, which opens
 the run tab on the same plan.
 
 1. The plan is shown first, and nothing runs yet: the checks a run makes, how many records it builds, the sink —
    what `recordstream run <graph>.yaml --dry_run` prints. A graph that declares scopes (`smoke: !scope:smoke`) has a
-   tick box for each; ticking one shows the plan under it.
+   tick box for each — the bar's scope chooser, the same choice; ticking one shows the plan under it.
 2. **Start run** runs every record as one job of the editor. Its count (`312 of 807 records`) and **Stop** show in
    the run tab and in a strip under the bar, in every tab.
 3. At the end the run tab says how it ended and how long it took: the records run, the error in words, or where it
@@ -306,6 +372,29 @@ nothing to read:
 ```
 /home/me/graphs/fresh.yaml is not on disk any more — Save writes it again
 ```
+
+## Open in VS Code — view or edit the YAML
+
+**File ▸ Open in VS Code**, or the button above the YAML in the **text** tab, opens the graph's file in VS Code.
+**Open in VS Code** in a card's right-click menu opens the file that spells that card — an included steps file for a
+step that came from one — with the cursor on its line. A card with no line of its own (the host's) opens the graph.
+
+VS Code starts on the **editor's machine**, through its command line: `code` on the `PATH`, or the one inside a macOS
+installation. Without either the editor says so; in VS Code, **Shell Command: Install 'code' command in PATH** adds it.
+An editor started from the terminal of a VS Code remote window opens the file in that window.
+
+**Reading what you saved there.** Come back to the editor's page and a graph whose files changed is read again and
+redrawn — the graph, a steps file it includes, its settings file. That happens while the editor holds nothing unsaved
+of the graph (a moved card counts as unsaved). So a graph with unsaved changes asks first:
+
+| you answer | what happens |
+| --- | --- |
+| **Save and open** | the changes are written, then the file opens |
+| **Open without saving** | the file opens as it is on disk; the editor keeps its own copy |
+| **Cancel** | nothing |
+
+When a file changes under unsaved work, the page says so; **File ▸ Revert** reads the file and drops the editor's copy.
+A graph a host ships, with no copy in its folder yet, opens the host's own file: an edit saved there changes that file.
 
 ## New, Open and the file browser
 
@@ -468,6 +557,138 @@ number changes (`stream.ops[3]` → `stream.ops[2]`), and an undo moves the numb
   that says which, answers `this graph holds 2 op lists (stream.ops, other.ops) — select a member of one, or the node
   holding it, to add to it`.
 
+## Sequences — a box of runnables run in order
+
+A workflow runs its runnables one after the other: a `Sequence`'s `steps` (any runnable's list slot whose every item
+is a runnable written in place). The canvas draws such a list as ONE box, as a Stream's ops are one chain:
+
+```yaml
+# a workflow: three runnables in a row
+runnable: !class:recordstream.workflow.Sequence
+  steps:
+    - !class:recordstream.workflow.Require
+      title: home is set
+      condition: !class:recordstream.workflow.EnvSet {name: HOME}
+    # the second one
+    - !class:recordstream.workflow.Require
+      title: path is set
+      condition: !class:recordstream.workflow.EnvSet {name: PATH}
+    - !class:recordstream.workflow.Require
+      title: shell is set
+      condition: !class:recordstream.workflow.EnvSet {name: SHELL}
+```
+
+is drawn as a box titled `runnable · Sequence · 3 steps` (the holder's `title:`, else its `name:`, else its key):
+the `Sequence` card first, then each step left to right in list order — badged `step 1`, `step 2`, … and titled by
+its `title:` or `name:` — joined by `then` arrows; a card written inside a step (its `condition`) sits under it. A step
+that is itself a `Sequence` is a box inside the box, with its own chain. The box is placed where its holder's card is
+(drag it by its title bar); everything inside it is placed by the canvas, never by the sidecar — the order IS the
+picture.
+
+| you do | what changes in the text (in the editor, until Save) |
+| --- | --- |
+| drag `step 3` (shell) left of `step 1` and let go | its three lines move above `home is set` — ONE edit, every other line byte for byte; the box redraws in the new order, one Ctrl+Z puts it back |
+| select `step 1` and `step 3` (Shift+click), drag them together right of `step 2` | both move there side by side, in list order — the list reads 2, 1, 3; ONE edit, each step's comment with it; one Ctrl+Z puts it back |
+| select `step 1`, click `Require` in the Nodes sidebar (or the palette, Add Node ▸) | one line after the first step's block: `- !class:recordstream.workflow.Require {}` — the new `step 2`; the others renumber |
+| select the `Sequence` card (or nothing, when it is the level's only list), then click `Require` | one line at the end of `steps:` — with a nested sequence on the level, nothing selected is refused asking which list |
+| select a step, press `Delete` | its lines go, the comment above it with them; the gap closes |
+
+- **A comment on its own line above a step moves with it**, as an op-list member's does.
+- **The order is not a wire.** Deleting a `then` arrow, or drawing one, is refused: `This wire is the order of the
+  sequence — drag a runnable to another place in its box to change it.`
+- **Only runnables go in.** An op picked with a step selected is refused naming both (`runnable.steps is a sequence of
+  runnables — PrintRecordOp is an op; pick a runnable, or select a node outside the sequence`).
+- **A `Sequence` with no steps yet is a box too** — `Sequence {}` (as one added from the Nodes sidebar is written),
+  `steps: []`, a `steps:` holding nothing, or no `steps` key: the box holds the `Sequence` card and a dashed place for
+  the first step (`no steps yet`). Select the `Sequence` card (or nothing, when it is the level's only list) and click a
+  runnable: it is written as `steps[0]` in a block list. A `Sequence` written on one line in braces opens into a block
+  in the same edit — `sequence: !class:…Sequence {title: t}` becomes `title: t` and `steps:` on lines of their own, the
+  new step under it — and one Ctrl+Z puts the line back as it was. Deleting the last step leaves `steps: []` and the
+  empty box.
+- **What is not a box:** a list holding a `!ref:` to a runnable defined elsewhere, or anything but runnables, is drawn
+  as before (one card per item, wired into the holder's `steps[i]`).
+- **Several steps dragged at once** go side by side, in list order, where the middle of them lands. Steps of two
+  different boxes (a box and the box inside it) dragged together move nothing — they snap back.
+- **What you chose for a step moves with it:** the direction of a box that is a step, a card's connector sides and its
+  groups — and `Ctrl+Z` moves them back.
+
+### A box that runs top to bottom
+
+Right-click a box's title bar (or its holder's card) and pick **Box runs ▸ Top to bottom**: the holder's card stays at
+the left, and the steps stack under one another in list order, the `then` wires running down from one to the next. The
+cards written inside a step stand beside it, one place further right per level of nesting, and hand their value into
+the step from its right side. **Left to right** turns it back. A [stream's box](#streams--a-box-from-source-to-sink)
+turns the same way, its records running down from card to card.
+
+- **Each box is turned on its own:** a box inside a box keeps its own direction, and a selection of holders turns
+  together.
+- **Drag a step up or down** to move it in the list.
+- **A side you chose** for a card's connectors ([below](#which-side-a-cards-connectors-are-on)) wins over the box's.
+- **The box makes room for itself.** It keeps its top-left corner, so turned it grows down (turned back, to the right).
+  A card, a box or a group it would now cover moves out of its way, down (or right), together with everything beyond
+  it, so the rest of the drawing keeps its arrangement. A group you sized keeps its size.
+- The choice is saved with **Save** into the positions sidecar, never into the YAML, and undone with `Ctrl+Z` — one
+  undo takes back the turn and what it moved:
+
+```yaml
+# workflow.layout.yaml
+directions:
+  runnable: top-to-bottom
+```
+
+## Streams — a box from source to sink
+
+A `Stream` is drawn the way its records flow: ONE box, left to right (or [turned top to bottom](#a-box-that-runs-top-to-bottom)) — the source, each op in list order, and the sink
+its records are written to. A runnable that holds the stream and one sink beside it (a `DatasetProcessor`'s `stream`
+and `sink`) is the box's holder:
+
+```yaml
+# convert — files through three ops into an HDF5 file
+runnable: !class:recordstream.processing.DatasetProcessor
+  stream: !class:recordstream.core.stream.Stream
+    source: !class:recordstream.sources.files.FilesSource {root: /data/captures}
+    ops:
+      - !class:recordstream.ops.numpy.Scale {}
+      # the mask
+      - !class:recordstream.ops.numpy.Threshold {}
+      - !class:recordstream.ops.structure.DropField {}
+  sink: !class:recordstream.storage.hdf5.HDF5Sink {path: out.h5}
+```
+
+is drawn as a box titled `runnable · DatasetProcessor · 3 ops`: the `DatasetProcessor` card first with the `Stream`
+card under it (their own settings — `workers`, `start`, `chunk_size`, …), then `FilesSource`, the three ops badged
+`op 1`, `op 2`, `op 3`, and `HDF5Sink`, joined by the records' wires: source → first op, op → op, last op → sink. A
+card written inside one of them (a source's `receiver`) sits under it. The wires that only say what holds what — the
+source into the Stream's `source`, each op into its `ops[…]`, the Stream and the sink into the runnable's `stream`
+and `sink` — are not drawn, nor are the sockets only they use: the box says it. The Stream's `source` row stays, for
+its **set…** button. The runnable may also read the Stream and the sink from cards of their own (`{stream:
+!ref:stream_2 , sink: !ref:sink}`): it holds the same box, the sink at its end. A `Stream` no runnable holds is a box
+of its own, the `Stream` card first and no sink. The box is placed where its holder's card is (drag it by its title
+bar); everything inside it is placed by the canvas.
+
+| you do | what changes in the text (in the editor, until Save) |
+| --- | --- |
+| drag `op 2` (Threshold) right of `op 3` and let go | its two lines — the comment above it with them — move below `DropField`: ONE edit, every other line byte for byte; one Ctrl+Z puts it back |
+| select `op 1`, click an op in the Nodes sidebar | one line after the first op: the new `op 2`; the others renumber |
+| select an op, press `Delete` | its lines go, the comment above it with them |
+| **set…** on the `Stream` card's `source` row (or right-click ▸ **Set source…**) | the `source:` line, as on any Stream ([Set source…](#set-source--putting-a-source-into-a-stream)) |
+
+- **The records' wires are the stream.** Deleting one, or drawing one, is refused: `This wire is how the stream's
+  records flow — set its source with Set source…, drag an op to another place in its box, or change the sink on its
+  card.`
+- **Dragging the source, the sink or the Stream card** puts it back: their places are the stream's.
+- **Making one on the canvas:** add a `DatasetProcessor`, drag a wire out of its `stream` input, drop it on empty canvas
+  and pick `Stream`: the Stream is written INSIDE the runnable (`stream: !class:recordstream.core.stream.Stream {}`
+  under it, a runnable written on one line opened into a block first), and the box is drawn at once, titled `… · no ops
+  yet`. Do the same out of its `sink` input for the sink. Drag a wire out of the Stream's `ops[0]` input, drop it and
+  pick an op: the first op goes into a new block `ops:` list. **set…** on the `source` row sets the source. Out of any
+  runnable's slot, the card picked goes into that slot the same way.
+- **What is not a box:** a Stream that spells no `ops:` list (a `Pipeline`'s `transforms`), a Stream holding an op by
+  `!ref:`, a Stream read as another Stream's `source` (it stays a
+  card in that stream's source column), a Stream two runnables read (a box of its own, no sink), and a runnable holding several streams or sinks are drawn as before. A
+  runnable that is a step of a [sequence](#sequences--a-box-of-runnables-run-in-order) and holds a stream is a stream
+  box inside the sequence's box.
+
 ## A class that is not an op — a card of its own
 
 An op goes after a step or into an op list. Any other class — a value like `ClassNamesScan`, a source, an engine, a
@@ -504,11 +725,99 @@ and **Check graph** finds nothing.
   (Image).`).
 - **The host card and the root are never what something is added after:** with only them selected, an op goes where it
   goes with nothing selected.
+- **A wire dragged out of a runnable's slot** (a `DatasetProcessor`'s `stream` or `sink`) writes the card picked
+  INSIDE the runnable, in that slot, not as a key of its own — so a Stream added that way is the runnable's
+  [stream box](#streams--a-box-from-source-to-sink).
+- **Delete removes a card** (select it, `Delete`): a key of its own goes with its lines, and every `!ref:` that reads
+  it goes too — its line, its pair in braces (`{stream: !ref:stream_2 , show_progress: true}` → `{show_progress: true}`)
+  or its list item — leaving what read it unwired. A card written in a slot (the sink in a stream box) leaves that slot.
+  One Ctrl+Z brings it all back. Refused, nothing changed: the graph's root, a card of an included file, and a card a
+  line reads inside its text (`"${ref:files}"`) — that line says where.
 - **Which classes are ops is the document's word**, not the catalogue's: a class the Nodes sidebar files under Values
   but whose `__call__` takes the record (`FilterOp`) still goes into the list.
 - **Where a card cannot go yet**, in one line, nothing written: a flow graph (`The editor can't add a value card to a
   flow graph yet — pick an op.` — `an engine card` for a `Stream`), the inside of a subgraph (`The editor can't add a
   value card inside a subgraph yet — pick an op.`), a file that is one object.
+
+## A block of values — one card, wired to every setting that reads it
+
+A graph often keeps its knobs together at the top and hands each to the settings that use it:
+
+```yaml
+standardize:
+  only: []
+  workers: auto
+  min_free_gb: 180
+
+runnable: !class:recordstream.workflow.Sequence()
+  only: !ref:standardize.only
+  steps:
+    - !class:recordstream.workflow.RunConfig()
+      settings:
+        runnable.workers: "${standardize.workers}"
+```
+
+Such a mapping of plain values (nothing of a class inside) is drawn as ONE card of kind **values**, a row per key:
+the key's field and, on the right, its output.
+
+- **Every setting that reads a key is wired from it.** `only: !ref:standardize.only` draws a wire from the card's
+  `only` into the setting, which shows `standardize.only = []` and is not typed in. A value that spells the key
+  inside it (`"${standardize.workers}"`) is wired from it too, dotted.
+- **The card's field is the key.** Change `min_free_gb` on the card and every setting that reads it follows — one edit,
+  held until Save, the line's comment kept.
+- **Drawing a wire** from a key onto a map setting (`settings`) asks for the ENTRY it goes into — the key's own name
+  is offered — and writes `<entry>: "${<card>.<key>}"` in that map, drawn dotted into the map like its other entries
+  (an entry of that name is replaced; a map not written yet is written). Any key goes into a map, whatever its type,
+  and the entry holds the key's value as it is typed (`180` stays a number).
+- **Drawing a wire** from a key into a setting of another card writes `<setting>: !ref:<card>.<key>`; removing it gives
+  the setting back its default, and removing one into an entry of a map (`settings: {deep: !ref:knobs.stop}`) takes
+  that entry out. Removing a dotted wire writes the value it read in place of `${<card>.<key>}` (`"${standardize.
+  workers}"` → `auto`): the setting keeps its value and no longer follows the card.
+- **Renaming the card** renames every `!ref:<card>.<key>` and `${<card>.<key>}` with it.
+- A single value at the top (`limit: 3`) draws no card: a setting reading it shows `limit = 3`.
+
+## A top-level key a card does not spell — handed over by its name
+
+A key at the top of the graph reaches every setting of the same name that its card leaves out. A file selection often
+gets its settings that way:
+
+```yaml
+sets:
+  - !class:my_package.DatasetFolder
+    dataset: images
+pattern: ["**/*.png"]
+max_files_per_folder: 0
+
+files: !class:recordstream.sources.selection.FileSelection
+  formats: []
+```
+
+The editor shows what the run is handed:
+
+- **A card handed over is wired**, dashed blue, from the card into the setting: `sets[0]` → `files.sets`, and the
+  setting reads `← sets[0]`. Into a slot that takes a list (`sources` of a `ConcatSource`), each card gets a socket
+  of its own: `sources[0]`, `sources[1]`.
+- **A value handed over is shown on the card**, in the same blue: `pattern` reads `["**/*.png"]`, not the class's
+  default.
+- **Neither is changed on the card.** The key may reach several cards, and a scope that sets the key would no longer
+  reach a card that spells its own value. Change the key in the text tab. Removing the wire is refused the same way.
+  A setting the graph's `app:` block names stays a setting, set from the form as usual.
+- **Under a scope**, what the scope hands over is shown and marked as the scope's: with `quick: !scope:quick
+  {max_files_per_folder: 20}` ticked, `files.max_files_per_folder` reads `20`. A scope that makes the key read
+  another key (`sets: [!ref:folder]`) shows both on the setting — `[!ref:folder] = ["/data/elsewhere"]` — and the card
+  it replaces is named among the cards left out. A key that reads another one without a scope shows the same way.
+- A setting the card spells keeps its own value, and a key confluid does not hand over (a single card at the top
+  beside another card's slot of that name) draws nothing.
+
+## A map setting — the map editor
+
+A setting that is a map of names to values (a `RunConfig`'s `settings`, an `environment`) shows **edit…** on its row.
+It opens the map editor: a row per entry, its name and its value as the graph spells it — a word, a number,
+`"${standardize.workers}"`, `!ref:knobs.stop` — so a reference stays a reference. Add an entry with **+ add an entry**,
+take one out with **×**, change a name or a value, then **OK**: ONE edit, held until Save; the entries you left as they
+were keep their lines and comments. No entry left takes the setting out (back to its default). A name twice, a row
+without a name or a value that is no YAML is said in the dialog, and nothing is written. A value written over several
+lines is shown and kept, never edited there — change it in the text tab.
 
 ## Wiring — a drawn wire is saved
 
@@ -568,7 +877,8 @@ contract: !class:recordstream.ops.contract.GraphContract
   fits the input, so drawing another one is refused — `hugging_face_source has more than one output that fits
   holder.thing; only stream can be wired into it.`
 - **The record entries.** The root card has one input per output slot (`stream`, `classes`, each marked `*`), then one
-  per record entry (`input · Image`, `target · Label`), then one per OPTIONAL slot — `optional: {classes: "List[str]"}`
+  per record entry (`input · Image`, `target · Label`), then one per entry a record MAY lack —
+  `optional_records: {mask: Image}`, wired like a record entry and never a problem while unwired — then one per OPTIONAL slot — `optional: {classes: "List[str]"}`
   — without the `*`: the host has its own answer when it is left unwired, so it is never a problem; wired, it is
   written under `delivered:` and removed like an output slot. A source card has one output per record entry it declares
   — its class's `produces` (`image · Image`, `class · Label`) — next to `stream`, and a step card one per entry it
@@ -684,10 +994,13 @@ an op into the source slot       stream.source = !class:recordstream.ops.numpy.T
 | on | items |
 | --- | --- |
 | empty canvas | Add Node ▸ (by kind, with a search) · Add Group · Paste · Insert template ▸ · Insert steps file… · Arrange left to right · Arrange diagonally · Arrange top to bottom |
-| a node | Rename… · Delete · Copy · Group · Convert to subgraph · Save as template… · Run to here — on a `Stream` also Set source… ([above](#set-source--putting-a-source-into-a-stream)), and on a subgraph node also Open · Move to its own file… |
+| a node | Rename… · Delete · Copy · Group · Convert to subgraph · Save as template… · Run to here · Open in VS Code ([above](#open-in-vs-code--view-or-edit-the-yaml)) · Inputs on ▸ · Outputs on ▸ ([below](#which-side-a-cards-connectors-are-on)) — on a `Stream` also Set source… ([above](#set-source--putting-a-source-into-a-stream)), and on a subgraph node also Open · Move to its own file… |
+| a subgraph's `<in>` / `<out>` | Outputs on ▸ on `<in>`, Inputs on ▸ on `<out>` ([below](#which-side-a-cards-connectors-are-on)) |
 | a group's title bar | Rename… · Colour ▸ · Ungroup · Convert group to subgraph |
+| a wire | Delete wire — and, for a wire into a map setting (`settings`), Edit settings… ([the map editor](#a-map-setting--the-map-editor)) |
 
-A right-click on a node that is not selected selects it first, so the node menu acts on what you see highlighted.
+A right-click on a node that is not selected selects it first, so the node menu acts on what you see highlighted; a
+right-click on a wire selects that wire alone.
 Run to here runs one record and pauses before the node. On the host card Rename… and Delete are greyed — it is the
 host's side of the graph, not a node of the document.
 
@@ -698,6 +1011,10 @@ step of the chain, left to right along the wires, the nodes of a column stacked 
 the card above it — 200 px below that card's top when it is up to 183 px tall, further when it is taller: its
 height plus 17 px, on the canvas's 10-px grid. 183 px is six rows under the title (one row per input, parameter and
 output), or five on a subgraph card, whose bar of inner steps adds 26 px. A tall card never hides the card below it.
+
+A box — a sequence's or a stream's — is one block of this layout: it takes the column of the runnable holding it, the
+cards it holds take no column of their own, and a card it feeds starts past its last column. Only the holder's place
+is written to the positions file; the box places what it holds.
 
 A node the positions file does not name yet — a step added through the API — is laid out the same way, starting below the
 lowest card already placed. **View ▸ Arrange in columns** lays the whole graph out this way again. The other three
@@ -716,6 +1033,34 @@ the cards are.
 
 Each is saved like a drag and undone with `Ctrl+Z`. Delete a line of the positions file to lay that node out again,
 the file to lay out everything.
+
+## Which side a card's connectors are on
+
+Right-click a node and pick **Inputs on ▸** or **Outputs on ▸**: **Left**, **Right**, **Top** or **Bottom**. The two
+are chosen separately and for that node alone — or, when the node is part of a selection, for every selected node. The
+wires follow at once. **Automatic** hands the connectors back to the drawing (left and right, or top and bottom on a
+level drawn downwards, as above); a chosen side stays whatever the drawing does.
+
+The `<in>` and `<out>` pills of a [subgraph](#subgraphs--a-flow-used-as-one-step)'s inside take a side too. Each has
+one kind of connector, so its menu offers only that one — **Outputs on ▸** on `<in>`, **Inputs on ▸** on `<out>` —
+and none of a card's commands. A pill selected together with cards moves its connectors with theirs.
+
+On a top or bottom edge the sockets are spread along it in the order the card's rows list them; inputs and outputs put
+on the same edge share it, the inputs first. A parameter's small socket stays on its row — on the right when the
+inputs are on the right, else on the left. A values card's outputs are its keys, and move with **Outputs on ▸**. In a
+sequence's box the `then` wires between the steps stay on the title bars (on a card's top and bottom edges in a box
+that [runs top to bottom](#a-box-that-runs-top-to-bottom), whose other connectors sit left and right whatever the level
+does).
+
+The choice is saved with **Save** into the positions sidecar, never into the YAML, and undone with `Ctrl+Z`; it
+follows the node through a rename:
+
+```yaml
+# demo.layout.yaml
+sides:
+  files: {outputs: bottom}
+  stream: {inputs: top, outputs: right}
+```
 
 ## Groups
 

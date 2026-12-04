@@ -1777,7 +1777,10 @@ Bluetooth pane is 31 nodes, its 59 wires unchanged (no step reads `input` or `re
 starts from the declared inputs (`_Derivation.provided`), and `_contract_problems` reads the declaration from the root's
 parameters, not from the root's sockets. A root with no `inputs` draws no card, so an entry nothing produces stays the
 chain check's refusal, never a host that supplies anything. An `optional` slot is an input without the required mark
-after the record entries, wired and removed like an output, never a problem while unwired.
+after the record entries, wired and removed like an output, never a problem while unwired. An `optional_records` entry
+(recordstream 0a5d82f: a record may lack it) is a record-entry input without the required mark, between the record
+entries and the `optional` slots, its doc `OPTIONAL_RECORD_ENTRY`; wired `delivered: {<entry>: <key>}` like a record
+entry. Measured 2026-12-03: before, `psd_slice_view.yaml` drew `psd` only and `psd_declared` had no socket.
 
 **Example.**
 
@@ -2207,8 +2210,17 @@ cards on a graph of ten, and add, rename, delete and wiring rules for a card tha
 the field: one field would change another card's setting.
 
 **Consequences.** A reference to a key that is not there says `names no node and no top-level value`; a plain value
-named where a card is wired (a slot by name or by annotation, a list member) says `names the top-level value <key>,
-and a card is wired here`. A root's `delivered:` and a subgraph marker are read as before.
+named where a card is wired (a slot by name or by annotation) says `names the top-level value <key>, and a card is
+wired here`. A root's `delivered:` and a subgraph marker are read as before.
+
+**Update 2026-12-03.** The first version also called a plain value in a list member or a map entry of a parameter a
+problem, and knew only keys holding a value of their own. Measured: `recordstream run --dry_run` accepts four shipped
+graphs (`sets: [!ref:folder]`, `train_config: {lr: !ref:learning_rate}`, `checkpoint_path: !ref:checkpoint` in a map,
+`class_names: !ref:label_names` under `label_names: !ref:standards_names`) that the editor reported 1, 4, 1 and 4
+problems for with no scope ticked — confluid hands the value over wherever the reference stands. A plain value now
+fills a list member or map entry without a wire or problem (`read_as_value`: only where the socket is not one a class
+declares for a card), and a top-level key that is a reference to a plain value is that value (`chain_values`; a
+circle or a reference to a card is not). Pins: `tests/test_value_references.py::TestAReferenceInsideAListOrAMapOrAChain`.
 
 **What you may change.** The label's wording. What must hold: the parameter stays a field and is never drawn as a
 wire; the editor never replaces the reference by a literal. Pins: `tests/test_value_references.py`,
@@ -2337,3 +2349,417 @@ excepted) and no history: the reasons and the numbers are this file's.
 
 **What you may change.** The README's sections and their order. What must hold: installation stays near the top;
 the depth stays out of the README; the published text names only this package and its dependencies.
+
+## A top-level mapping of plain values is one card, wired to its readers (`values` kind, `_Builder.add_block`, 2026-12-02)
+
+**Context.** A graph keeps related knobs in ONE top-level mapping and hands each key on: `standardize: {only: [],
+workers: auto, folder: …, min_free_gb: 180}` read as `only: !ref:standardize.only` and as `"${standardize.workers}"`
+inside a `RunConfig`'s `settings`. The 2026-11-25 record read only a reference to a WHOLE top-level key, so every
+`!ref:<key>.<sub>` became an open socket and a problem. Measured 2026-12-02 on the 33 workspace graphs that spell such
+a reference: 176 problems `!ref:<key>.<sub> names no node and no top-level value`, no card for any mapping, no wire;
+one such graph of a domain package alone (four dataset conversions in a row): 7 problems, 9 cards; the mapping, the one place the run's knobs
+are set, showed nowhere on the canvas.
+
+**Decision** (chosen over extending the 2026-11-25 field to dotted keys with no card). A top-level mapping that holds nothing of a class, is not empty and is no loader key (`flow`,
+`app`, …) is ONE node of kind `values` (no class path, no inputs): a field (`Param`) and an output (`Socket`) per key,
+its location the mapping's first key (`_block_locs`, read from the main file's text). A parameter reading
+`!ref:<card>.<key>[.<deeper>]` is described and built with the value and carries `Param.ref = "<card>.<key>"`, as a
+reference to a top-level plain value does, AND gets a `ref` wire from the card's output `<key>` (`block_wires`, no meet
+test: the constructor took the value). A dotted reference where no field reads it (an entry of a mapping, a slot) is
+wired from the card into that socket (`read_from_card`). A value spelling `${<card>.<key>}` inside a top-level card's
+parameter is a `text` wire (`_interpolation_wires`, from the TEXT: the document stage has already put the value in).
+Edits: the card's field patches the key (`set_param` at the card's location), so every reader follows; a reader's field
+is refused naming the card; `add_wire` from the card writes `<param>: !ref:<card>.<key>` (`_wire_from_card`); a wire
+into the card is refused; removing a `ref` wire cuts the pair, a `text` wire writes the value in its place; a rename rewrites
+every `!ref:<card>.…` and `${<card>.…}` (`YamlText.rename_edits`). Removing a `text` wire writes the key's value in place of
+`${<card>.<key>}` (`_unspell_interpolation`: the whole scalar in the value's own spelling, else the text with it put
+in) — the setting keeps what it ran with; a ref wire into an entry of a map setting cuts that entry
+(`_map_entry`, `cut_entry_edit`). A map setting is edited by entry as the TEXT spells it (`map_entries`, `set_map`:
+a value is YAML text, so a `${…}` or a `!ref:` in it survives an edit of another entry, which a value round-tripped
+through the model would not — the document stage has already put the key's value in its place). Measured after: the 33 graphs 176 → 6 such problems
+(the six are `!ref:recordstream.collate_records` / `collate_list`, a function, not a mapping), 38 cards, 343 → 716
+wires; `config/standardize.yaml` 0 problems, 7 `ref` and 8 `text` wires.
+
+**Rejected.** A card for a top-level SCALAR (`limit: 3`): the 2026-11-25 record stands — no card, a field showing
+`limit = 3`. Wires from cards inside a subgraph's inside: a card is a top-level key, so a reader inside a subgraph keeps
+its field and draws no wire across the level.
+
+**What you may change.** The card's look. What must hold: the card is derived from the mapping, never written; a
+reader's parameter stays a field; the editor never replaces a reference by a literal. Pins:
+`tests/test_values_cards.py`, `tests/test_canvas.py::TestAValuesCard`, `frontend/src/__tests__/model.test.ts`.
+
+## A step that runs a config opens it, and the bar holds the scope (`Studio.config_of`, `passed_over`, `scopes.ts`, 2026-12-02)
+
+**Context.** A workflow graph (`standardize.yaml`) runs one config per dataset through `RunConfig` steps, each handing
+its config `scopes: !ref:standardize.scopes` and `settings` (`runnable.workers`, `standard_folder`). The editor drew
+the step as a card and nothing more: its config could only be opened by path, and then ran with none of what the step
+hands it — a Run of the config was not the run the workflow makes. A scope could be ticked only in Run all's plan; Run
+(one record) ran under none. User request 2026-12-02: the step opens its config, the config runs there with the
+settings passed on from the main graph, and the scope is set in the editor — one chooser in the bar, which can be
+changed for an opened config (a scope the step does not pass on).
+
+**Decision.** A class an installed package registers under liquifai's `liquifai.config_refs` entry points (recordstream
+registers `RunConfig.config`) marks its card `opens: <parameter>` (`config_parameter`) — no class is named here.
+`POST …/config-of {node, scopes, passed}` builds the graph under the bar's scopes with its own passed settings, reads the
+step (`config`, `scopes`, `settings`, `label`), resolves the config as confluid does (`pkg://` the distribution's file, a
+relative path from the graph's folder), opens it like File ▸ Open and answers it with what the step hands it. The page
+keeps the chain (`scopes.ts`'s `Origin`), shows it in a strip over the canvas, starts the config's chooser at the scopes
+the step passes on that it declares, and sends the step's settings as `passed` with every Run, plan and Run all of it.
+`Document.load(scopes, passed)` lays `passed` over the graph and its settings file as a HELD text included last
+(`passed_over`, each value spelled as JSON) — the same precedence as `recordstream run <config> key=value`: measured
+2026-12-02 on `dataset_b.yaml` from `standardize.yaml` at `quick`, the editor's plan (101 records) and the step's own
+`recordstream run … --scope quick runnable.workers=auto standard_folder=… --dry-run` (101 records) agree; the passed
+`standard_folder` wins over the config's `quick` scope both ways. Run all of an opened config is an editor job like any
+full run (count, Stop) — not the step's own subprocess (user left the choice open; the one-record Run needs the
+overlay anyway, so both agree). The scope choice is per graph for the tab's life — kept with the chain of opened configs in `sessionStorage`, so a reload
+carries both (2026-12-03) — and the model stays the document's own,
+before any scope.
+
+**Rejected.** Running the step's own command (`RunConfig.run`) for Run all: no count, no Stop between records, and a
+Run of one record could not share it. Re-reading the step at each run instead of sending its settings: the strip shows
+what is sent, and a parent edited meanwhile is read again by opening the step again.
+
+**What you may change.** The strip's wording and look. What must hold: no class is named by the editor (the entry point
+decides); a passed setting wins over the config's own and over its scope; the chain is forgotten when any other graph is
+shown. Pins: `tests/test_run_config.py`, `frontend/src/__tests__/scopes.test.ts`.
+
+## The canvas shows the graph under the ticked scope, and edits stay the graph's own (`Document.under`, 2026-12-03)
+
+**Context.** The bar's scope chooser reached Run, the plan and Run all, while the canvas kept drawing the document before
+any scope: `standardize.yaml` at `quick` still showed `min_free_gb: 180` and `scopes: []` on every step. User request
+2026-12-03: when a scope is selected the editor must reflect the changes of the scope applied.
+
+**Decision.** `Document.under(scopes)` derives the drawing from the same held texts loaded with the scopes, and
+`GET …/scoped` answers it beside what differs from the drawing without them. The document stage alone does not show
+everything a scope changes: a top-level key it sets reaches a same-named parameter only at confluid's broadcast
+(measured 2026-12-03 on a render config: `quick: {max_files_per_folder: 20}` left the file selection card at 0 while a
+run read 20). So both readings are also loaded to the `settled` stage and every plain value that differs there is shown
+on its card (`_deliver`) — confluid's own delivery, no rule of the editor's. Top-level values no card draws are listed
+in the strip, so a scope that sets something never looks like one that sets nothing.
+
+The page draws the answer in place of the graph's model and keeps the graph's own answer for every write
+(`scopes.drawnGraph`). A value the scope sets is read-only, and so is a card the scope writes (another class, kind or
+place in the text under that name); cards and wires are not added, removed, renamed or rewired while a scope is drawn. A
+node is addressed by its name, and a scope that replaces a list renumbers its members: an edit by a name read off the
+scoped drawing could land on another card of the graph.
+
+**Rejected.** Writing an edit made under a scope into the scope's block: the block may sit in an included file, merge
+into a mapping, or apply with a second scope — which line an edit means would be the editor's guess. A read-only canvas:
+the values a scope leaves alone are the graph's own lines, and editing them is safe.
+
+**What you may change.** The marks' look and the strip's wording; allowing structural edits under a scope that writes
+and leaves out no card. What must hold: the drawing under a scope is confluid's reading, never the editor's own merge; an
+edit is a patch of the graph without a scope and never changes a value the person sees as the scope's. Pins:
+`tests/test_scoped.py`, `tests/test_canvas.py::TestTheCanvasUnderAScope`, `frontend/src/__tests__/scopes.test.ts`.
+
+## A config a step opened is drawn with the step's settings (`_under_step`, 2026-12-03)
+
+**Context.** **open ▸** on a `RunConfig` card listed the step's settings in the strip and sent them with every run, while
+the cards kept showing the config's own values: a dataset's conversion opened from the graph that runs them all, at
+`quick`, showed its writer's folder as the config's own `…/quick`, and a run from there was handed the step's `…/1.0`.
+User request 2026-12-03: show on the cards the settings a step passes in.
+
+**Decision.** `GET …/scoped` also takes `passed`, and `Document.under(scopes, passed)` loads the same held include a run
+from the editor does (`passed_over`). The drawing under the scopes alone is the base: what differs from it is the
+step's. Difference is not enough — a step handing `runnable.workers: auto` to a file that spells `auto` still decides
+what a run gets, and an edit of that field would silently do nothing from here. So the settings are loaded once more
+with each value replaced by a mark of its own, and every parameter the settled document hands a mark is the step's.
+
+A value the step sets is read-only. Without a scope, and while the settings only set values, the drawn cards are the
+graph's own by name, so adding, removing and wiring stay open; a wire into a step's value is refused. Where the settings
+write or leave out a card, structure is closed as under a scope. **without the step** forgets the chain, so the file's
+own value can always be reached.
+
+**Rejected.** Leaving the fields editable with a note: the typed value would show nowhere and reach no run from this
+view. Reading what a setting reaches from its key (`runnable.workers` → card `runnable`): a top-level key reaches
+parameters by reference, interpolation and broadcast, which is confluid's rule, not one to rebuild here.
+
+**What you may change.** The colour and wording; how a reach is found, as long as a value equal to the file's still
+shows as the step's. Pins: `tests/test_scoped.py::TestTheDrawingWithAStepsSettings`,
+`tests/test_canvas.py::TestTheCanvasOfAConfigAStepOpened`, `frontend/src/__tests__/scopes.test.ts`.
+
+## A node's connectors can be put on any side (`layout.Sides`, `sides.ts`, `PUT /api/graphs/<name>/sides`, 2026-12-03)
+
+**Context.** Where sockets sat was read from the drawing alone, a whole level at a time (`layout.runsDown`). User
+request 2026-12-03: "it must be possible to put the connectors to the top/bottom/left/right of an individual node".
+
+**Decision.** A node holds a side for its inputs and one for its outputs, each optional, chosen from its right-click
+menu. It is how a person arranged the drawing, so it lives in the layout sidecar (`sides:`) beside the groups, never
+in the YAML. Without a choice the level's direction decides, as before. A parameter's socket stays on its row: spread
+along an edge, a card's many parameters would be unlabelled dots. A subgraph's `<in>` / `<out>` is no step and gets
+none of a card's commands, but it has connectors, so its menu offers the one kind it has and a selected pill moves with
+the selection.
+
+**Rejected.** One orientation per node (four presets): it cannot say "in from the top, out to the right", which a chain
+that turns a corner needs. A side per socket: a menu per dot, for a need nobody named.
+
+**What you may change.** The menu's wording, how sockets share an edge. A sidecar with a `sides:` block is refused by
+an earlier streamstudio, which knows no such block. Pins: `tests/test_connector_sides.py`,
+`tests/test_canvas.py::TestConnectorSides`, `frontend/src/__tests__/sides.test.ts`.
+
+## VS Code shows the files, the editor reads them back (`vscode.py`, `Studio.open_in_vscode`, `App.followDisk`, 2026-12-03)
+
+**Asked.** Launch VS Code from the editor and view or edit a graph's YAML there.
+
+**Decided.** The server starts VS Code's command line on a file of the graph (`code --goto file:line:col`); VS Code is
+the second editor of the same files, and the editor's existing rule decides who wins: a document holding nothing
+unsaved is read again, one holding unsaved work is kept and its Save refused. So the page asks before opening unsaved
+work, and reads the graph again when the person comes back to it.
+
+**Measured before.** `changed_on_disk` compared only the texts the editor HOLDS, and a file an `include:` brings is
+held only once an edit touched it: a graph including `prep.steps.yaml` showed `mode: L` after the file said
+`mode: RGB`, with Revert greyed. The drawing now keeps what each such file read as (`_note_spanned`) — keeping it holds
+nothing, so Copy and the other read-only operations behave as they did.
+
+**Rejected.** A `vscode://file/…` link the browser opens: it names a path of the SERVER's machine to the browser's, and
+needs no answer, so a missing VS Code is silence. A text editor inside the page: VS Code is what was asked for, and a
+second YAML editor would need the document's refusals while typing. Polling the disk while VS Code is open: the focus
+coming back is when the person looks. Saving unasked before opening: Save is the person's gesture.
+
+**What you may change.** The command line's search, the question's words, a poll beside the focus. What must hold: the
+page never names a file or a command; unsaved work is never replaced by a file read from disk.
+
+## A sequence is a box of runnables chained in list order, and a drag in it moves the member in the list (`RunnableList`, `Document.move_member`, `sequences.ts`, `POST /api/graphs/<name>/steps/move`, 2026-12-03)
+
+**Context.** A workflow is a `Sequence` whose `steps` are runnables run in list order. Measured 2026-12-03 on a
+workspace workflow (a `Sequence` of two `Require` and four `RunConfig`): the `Sequence` card had six inputs
+`steps[0]` … `steps[5]`, each step a card wired into one by a `list` wire and placed wherever the sidecar put it; the
+run order showed only in the input names, and adding a runnable with a step selected wrote a new top-level card
+instead of a step. The user asked for "a group … the runnables connected to each other, a bit like the ops connect".
+
+**Decision** (the user's approval 2026-12-03 of the drawn proposal). A list kwarg of a runnable whose every item is a
+runnable WRITTEN IN PLACE is a SEQUENCE (`RunnableList(holder, slot, members)`, `Model.sequences`, an inner one listed
+before the one holding it). Consecutive members are joined by a derived `then` wire (`then` output → `after` input,
+type `Run`); it is never saved, and removing or drawing one is refused (`WIRE_IS_THE_ORDER`) — the order is the list.
+A sequence is an op list for every edit: `_op_member`/`_op_list` accept it, so `add_step` after a member or into the
+list writes a member in the list's own style, a removal takes the comment above with it, and later members shift. An
+op added to a sequence (and a runnable to an op list) is refused naming both (`_refuse_misfit`). `move_member` cuts a
+member's lines (comments above included) and writes them before the member at the target place (moving up) or after
+it (moving down): ONE edit, no shift map — every member keeps a place, only names change. A member's name is its place,
+so what the sidecar holds under it (a box's direction, connector sides, groups, a place) is re-keyed in the new order,
+all names at once (`_reorder_members`), and the history entry keeps the order (`_Entry.orders`) so undo and redo walk
+it. Measured before, 2026-12-03: a turned box dragged to the second place ran left to right again, its direction left
+on the step that took its name. The page draws each outer
+sequence as a React Flow parent node (`sequence`), the holder's card first and each member's column left to right,
+cards written in a member below it, a member holding a sequence a box in its column (`sequences.ts`); children are
+placed RELATIVE to their box from measured sizes (`refitSequences`), so the sidecar keeps only the outer holder's
+place and the box's corner is `HOLDER_OFFSET` up-left of it. A member dropped in its box asks for the place counted
+by the other members whose centre is left of its own (`dropIndex`), then snaps back to the answer's drawing.
+
+**Rejected.** A subgraph (a sequence's members are not a flow's steps, and a box drawn round them changes no text);
+`then` wires as the editable order (a drawn wire would have to express insert-and-shift, and an undrawn one would
+leave a member nowhere); a sidecar place per member (the order would be two truths).
+
+**What you may change.** The box's look, gaps and title. What must hold: a sequence is derived from the text, never
+written; a `then` wire is never saved; a move is one edit that leaves every other line byte for byte; a list holding
+anything but runnables written in place is drawn as before. Pins: `tests/test_sequences.py`,
+`frontend/src/__tests__/sequences.test.ts`.
+
+## A stream is a box from source to sink, and the sink is no input of the runnable (`StreamBox`, the `feed` wire, `sequences.boxShape`, 2026-12-03)
+
+**Context.** Measured 2026-12-03 on a `DatasetProcessor` holding a `Stream` (a `FilesSource`, three ops) and an
+`HDF5Sink`: 7 cards and 8 wires. Every wire but two pointed into a holder — the source into `stream.source`, each op
+into `stream.ops[i]`, the Stream and the sink into the runnable's `stream` and `sink` — and only the two `record`
+wires between the ops followed the records; nothing joined the source to the first op or the last op to the sink. The
+user asked, the same day the sequence box landed, for "something similar for a stream", and found it "weird for a
+runnable to have the sink as an input since it consumes the records".
+
+**Decision** (the user's approval 2026-12-03 of the drawn proposal). A Stream whose every `ops` item is an op written
+in place, holding an op or a source written in place, is a STREAM BOX (`StreamBox(holder, stream, slot, members,
+source, sink)`, `Model.streams`). A runnable holding ONE such stream in place and at most one sink in place (and no
+sequence) is its holder and the sink ends it; else the Stream holds itself and has no sink. A stream read in another
+node's `source` slot is no box (it stays a card in that stream's source column). Derived `feed` wires (type `Record`)
+join the source to the first op and the last op to the sink (the source straight to the sink without ops), on a
+`record` output added to the source and a `record` input added to the sink; they are never saved, and removing or
+drawing one is refused (`WIRE_IS_THE_STREAM`, the `Record` type refusal). The page draws the box with the sequence
+box's machinery (`sequences.ts`: a stream box is one more list, `isStream`): the holder's column holds the holder and
+the Stream's card, then the source, the ops (moved by a drag through `move_member`, as members are) and the sink. The
+`ref`/`list` wires from the box's parts into its holder or its Stream are left out on the page with the handles only
+they use (`boxShape`) — the model keeps them, so every route, trace and wire edit reads the document as before.
+
+**Rejected.** Moving the sink into the stream's `ops` in the text (a `RecordSinkOp`): it changes what runs, and the
+YAML is the truth. Turning the runnable's `sink` wire round (sink as a reader of the runnable): the wire would no
+longer be the `sink:` line it stands for. A new socket kind for the sink: sockets come from recordstream, and
+`Record` is what flows.
+
+**What you may change.** The box's colour and its badges. What must hold: a box is derived from the text, never
+written; a `feed` wire is never saved; the holding wires stay in the model; an op's move is one edit that leaves every
+other line byte for byte; a stream that holds an op by `!ref:` is drawn as before. Pins: `tests/test_stream_boxes.py`,
+`frontend/src/__tests__/streamboxes.test.ts`,
+`tests/test_canvas.py::TestLoading::test_every_wire_of_the_model_is_an_edge_but_what_a_stream_box_holds`.
+
+## A box runs left to right or top to bottom, chosen per box (`directions.ts`, `sequences.placeDown`, `PUT /api/graphs/<name>/directions`, 2026-12-03)
+
+**Context.** A sequence's box ran left to right only: three steps with a condition each were 1,300 px wide, and the
+wire from a condition under its step looped round both cards. With connector sides chosen per node the `then` sockets
+still sat left and right of the title.
+
+**Decision** (the user's "Build it now" 2026-12-03 to the drawn proposal). Each box — a sequence's or a stream's —
+holds a direction in the layout sidecar (`directions: {holder: top-to-bottom}`; left to right is no entry), chosen
+from the holder's menu, which the title bar opens. Top to bottom keeps the holder's column at the left and makes every
+further column a row: its head in one column, the cards written inside it beside it, one place further right per level
+of nesting (a member's box stands in the head column and sets no column's width). The `then` wires leave a card's
+bottom and arrive at the next one's top, `SEQ_RUN_X` in from the left edge, so they run straight whatever the cards'
+widths; a stream box's `record` and `feed` sockets move there too, and a wire from a card beside a row leaves its left
+and enters the right of the card it is read by (`boxFaces`). A side the person chose wins. Cards in such a box ignore
+the level's direction. The server's first layout stacks a turned box's rows (`layout._rows_down`), so a card nobody
+placed lands under the box, not in it.
+
+**Update 2026-12-03: a turned box makes room for itself** (`clearance.clearTurned`). A box keeps its corner when it
+turns, so it changes shape where it stands, and the cards a person placed stayed where they were: turned down, the
+box lay over the card under it. Now what the turned box would cover and did not before — a card, another box (by its
+holder's place), a group (by its members' places, and its bounds when sized) — moves down when the box grew taller,
+right when it grew wider, to `CLEAR_GAP` past the box, and so does everything beyond it that overlaps it across that
+way, so nothing moved lands on anything else. The places are written with the direction and recorded in the same
+timeline entry (`moved`), so one undo takes both back. Rejected: drawing the covered cards elsewhere without writing
+their places (the drawing would no longer be the sidecar's); moving the box instead (its corner is where the person
+put it); pushing only the covered card (the one under it would then be covered). Under a scope a turn moves nothing:
+that drawing is not the graph's alone.
+
+**Rejected.** Moving only the `then` sockets to the top and bottom: the steps still side by side, each wire loops. The
+cards of a step under it, as left to right: the order wire would cross them. One direction per level or per graph: the
+box is what the person is looking at, and a nested box often wants the other way. Following *Arrange top to bottom*:
+arrange never places what a box holds.
+
+**What you may change.** The gaps, where the cards beside a row stand, the menu's words. What must hold: the direction
+is never written into the YAML; the order stays the list; a box without an entry is drawn left to right. An earlier
+streamstudio refuses a sidecar that has the block. Pins: `tests/test_box_directions.py`,
+`tests/test_canvas.py::TestBoxDirections`, `frontend/src/__tests__/boxdirections.test.ts`.
+
+## What a top-level key hands a parameter by its name is drawn (`_handed_by_name`, `Param.by_name`, the `named` wire, 2026-12-03)
+
+**Context.** confluid hands a top-level key to every same-named constructor parameter its card spells nothing for, a
+config's file-selection settings among them (`sets: [!class:…]`, `pattern: [...]`, `max_files_per_folder: 0` beside a
+`FileSelection` reached only by the comment "the selection's settings above reach it by their names"). The model is
+derived at confluid's `document` stage, before that hand-over, so the canvas drew none of it. Measured 2026-12-03 on a
+domain's dataset-standardization config: the selection card showed `pattern = **/*` (the class default) and an unwired
+`sets` while a run read four globs and a dataset; on a class-signal extraction config, 13 parameters of three cards
+showed defaults the run never read. The user read the top-level `sets` as unused. User request 2026-12-03: the editor
+draws the link, and still under a scope that sets it to something else. It also closes the backlog item of 2026-10-05
+(a card added beside a top-level key of one of its parameters' names receives it at load, drawn as no wire), whose
+options were refuse, draw, or document.
+
+**Decision.** After deriving (and after a settings file is applied), `derive` loads the same texts and scopes to
+confluid's `settled` stage and walks its markers (`_handed_by_name`), matching each to its card by location
+(`format_yaml_loc`). A parameter a card does not spell (not `spelled`, no `ref`, no wire the text draws into it) that the
+settled reading fills with the TOP-LEVEL key of its name is the key's: a plain value equal to the key's settled value
+is laid on the card with `Param.by_name = <key>`; a card is the key's only when it is the key's very marker (confluid
+hands over the same objects: measured, a list is a copy whose members are the key's markers), and each such card gets
+a `named` wire into the parameter (a field: one socket, `Param.by_name_cards` names them) or into a named slot's
+member sockets (`sources[0]`, `sources[1]`, as a `list` wire is drawn). A field the graph's `app:` block names is left a
+setting. The editor makes no rule of its own: what confluid does not hand over (measured: a single top-level card beside
+another card's slot of its name) draws nothing. `set_param` and the map editor refuse a by-name field
+(`BY_NAME_FIELD`), `remove_wires` a `named` wire (`WIRE_BY_NAME`): the key may reach several cards, and a value written
+on one card would leave it — and every scope setting the key — behind. Under a scope `Document.under` derives the
+scoped texts the same way, so the scope's value is handed over and `_deliver` marks it; a scope that replaces the key
+by a reference to another key (`sets: [!ref:folder]`) shows the value AND the key's spelling, `Param.by_name_spelled =
+"[!ref:folder]"` read from the document stage (`_reference_spelling`; the page shows `[!ref:folder] = [""]` — the value alone hid that `folder` is what to
+change), and the card it replaced is in `removed`. Cost measured on
+three domain configs: 4 to 17 ms more per derive (14 → 31 ms on the largest).
+
+**Rejected.** Writing `sets: !ref:sets` into the card for the person: the user's file stays as written, and a reference
+is the editor choosing a spelling. A card per by-name key wired to its readers: the key is already drawn (a card, or a
+value no card draws), and the wire or the value on the reader is what was missing. Allowing a by-name field to be
+typed in: confluid would take the card's value over the key's, silently cutting the card loose from the key and from
+every scope that sets it.
+
+**What you may change.** The wire's and the field's colour, the label (`← sets[0]`, the value) and the title. What must
+hold: the hand-over is read from confluid's settled reading, never inferred from names alone; the drawing writes
+nothing; a declared setting stays settable. Pins: `tests/test_by_name.py`, `frontend/src/__tests__/model.test.ts`.
+
+## An empty `steps` list is a sequence with no member, by the parameter's name (`RUNNABLE_LISTS`, `_open_for_steps`, 2026-12-03)
+
+**Context.** The sequence box (record above) recognised a sequence only by its members: a list whose every item is a
+runnable written in place. A `Sequence` with no step had no box. Measured 2026-12-03 on `runnable: !class:…Sequence {}`
+and on `steps: []`: the card showed a `steps` field of type `object` (`null` / `[]`) and no socket, and a runnable added
+with the `Sequence` selected — or with nothing selected — was written as a new top-level card
+(`require: !class:…Require {}`) beside it. The user: "how do I draw an empty sequence? this does not seem to work".
+
+**Decision.** `Sequence.steps` is annotated `Optional[List[Any]]` (an item may be a deferred marker), so the type says
+nothing about runnables; as for the engine slots (`_NAMED_SLOTS`), the NAME is the honest signal. A runnable's
+parameter named in `RUNNABLE_LISTS` (`steps`) and annotated as a list is a `RunnableList` with no member when its value
+is not written, `None` or empty — its field goes, the page draws the box with the holder alone and a dashed place for
+the first step. The op-list path takes it as any sequence (`_op_list` skips the "takes no list" socket check for a
+sequence); the first member is written in a block list (`steps: []` and a bare `steps:` become one, a missing key is
+added). A holder written in braces on one line is opened into a block mapping in the SAME edit (`_open_for_steps`:
+each pair as written, one per line, a comment after the braces kept on the holder's line), because a Sequence's steps
+on one line would grow to the right with every step; a holder in braces over several lines is left as it is.
+
+**Rejected.** Every runnable's `List[Any]` parameter as a sequence: a trainer's `callbacks: Optional[List[Any]]` would
+be drawn as an empty box. Keeping the braces and writing `{steps: [!class:… {}]}`: correct YAML, one line per graph.
+
+**What you may change.** The list of names (a runnable whose list of runnables has another name joins it); the hint's
+words. What must hold: a written list is a sequence only when its items are runnables written in place; the first add
+and the opening of a one-line holder are one edit, one undo. Pins: `tests/test_sequences.py::TestAnEmptySequence`,
+`frontend/src/__tests__/sequences.test.ts` ("a sequence with no step yet").
+
+## Several members dragged together move as one group (`Document.move_members`, `sequences.groupDrop`, 2026-12-03)
+
+**Context.** A box's member dropped at another place moves there in the list (record "A sequence is a box"); several
+selected members dragged together snapped back and changed nothing (`alone.length !== 1`), listed as not covered yet.
+The user picked it from the open actions.
+
+**Decision.** Members of ONE list dragged together go side by side, in list order, the first of them at the place
+counted by the other members whose centre is left of the middle of the dragged ones (`groupDrop`; `dropIndex` is its
+one-member case). The server rewrites the list's run of member blocks in the new order (`move_members`: each block is a
+member's lines with the comments above it, `_member_start`/`_member_stop`, so the list's own comment above its first
+member stays first) — ONE edit, every other line byte for byte; `move_member` is its one-member case; an order that
+does not change writes nothing. `POST …/steps/move` takes `{nodes, index}` beside `{node, index}`. Members of two lists
+(a box and a box inside it) say no one place and snap back; a card that is no member (a condition card) dragged along
+snaps back while the members move.
+
+**What you may change.** Where the group lands (the middle of it). What must hold: one edit, one undo; members keep
+their list order among themselves. Pins: `tests/test_sequences.py::TestMoveSeveralMembers`,
+`frontend/src/__tests__/sequences.test.ts` ("members dragged together").
+
+## Delete removes a card, and a runnable's slot takes the card picked for it (`_remove_card`, `_add_in_slot`, 2026-12-03)
+
+**Context.** Measured 2026-12-03 on a graph of the user's: a `DatasetProcessor` and a `Stream` added from
+the canvas were written `dataset_processor: !class:…DatasetProcessor {stream: !ref:stream_2 , show_progress: true}`
+and `stream_2: !class:…Stream {}`. Delete refused both (`'stream_2' is not a flow step (the steps are: [])`):
+`remove_step` knew flow steps and list members only, so a card the editor could add, it could not remove. And the
+Stream, a card of its own read by `!ref:`, was never the runnable's stream box — a box needs the Stream written inside
+the runnable, which no gesture wrote. The user asked to fix both.
+
+**Decision** (the user's go, 2026-12-03). (1) `remove_step` hands a CARD — a top-level key, or a card written in a
+slot of another card on the main level (`_is_card`) — to `_remove_card`: its lines (or its pair) go, and every
+`!ref:<card>` that reads it whole goes with it, its pair or its list item, in ONE edit; the required inputs it fed are
+left open on purpose (`_commit(allow=…)`). (2) A wire dragged out of a RUNNABLE's single slot and dropped on empty
+canvas writes the card picked INSIDE the runnable, in that slot (`_add_in_slot`), a one-line holder opened into a block
+first (`_open_for_steps`); `verify` refuses a card whose output does not fit the slot. (3) A Stream whose `ops` is
+empty or not written is a stream box with no op once a runnable holds it, and its first op opens its braces into a
+block list — as an empty `Sequence` is a box its first step is added to. (4) A runnable that reads its Stream and
+sink by `!ref:<card>` holds their box as one holding them in place does (`hold_stream`, `stream_holders`) — the user's
+graph drew the Stream as a box of its own and refused a wire from its last op to the sink (no `record` input); a
+Stream two runnables read stays its own.
+
+**Rejected.** Writing every new card in place: a card of its own is the user's design for values, sources and other
+cards (2026-10-05) — only a runnable's slot, where the box is, takes the card. A "Move into…" gesture that inlines a
+card read by `!ref:`: two gestures for one result; Delete plus a drag out of the slot does it. Removing a card some
+text reads inside a value (`"${ref:files}"`) by rewriting that text: the line is the person's; it is refused, located.
+(confluid reads no key of a card, so no `!ref:<card>.<key>` exists to handle.)
+
+**What you may change.** The refusal lines. What must hold: a removal is one edit and one undo; a `!ref:` that reads
+the removed card never survives it; a card dropped from a runnable's slot is written in that slot or nothing is
+written; an empty Stream of its own stays a card. Pins: `tests/test_removing_a_card.py`,
+`tests/test_stream_boxes.py::TestAStreamWrittenIntoItsRunnable`, `::TestARunnableReadingItsStreamByRef`.
+
+## The strip takes a row of its own, and a cut-off value is shown on hover (`.canvas-stage`, `scopes.fullValue`, 2026-12-03)
+
+**Context.** The strip of a scope or of a step lay over the canvas: with a step's settings in it (long paths) it wrapped
+to three lines and more and covered the cards under it. And a marked row showed about 15 characters of a path in its
+96 px box, which, being disabled, cannot be scrolled — the one value the person looks for after opening a step.
+
+**Decision.** The strip is a flex row of the canvas above `.canvas-stage` (React Flow and the breadcrumb), capped at
+30% of the canvas's height and scrolling beyond; a long setting wraps inside its chip. A read-only row whose value is
+longer than the row shows carries it in a box that appears on hover, above the row (the row's native title, saying why
+it is read-only, opens below the pointer). The hovered card is raised over its neighbours.
+
+**Rejected.** A taller row showing the whole value: `layout.card_height` is an upper bound the first layout stacks by.
+A wider card: columns are placed for the card's width, and the next one would be covered. The value in the row's title
+alone: a native tooltip waits, and mixes the value into the sentence about the lock. Moving the cards down by the
+strip's height under an overlaid strip: the strip's height changes with the page's width.
+
+**What you may change.** The cap, the length from which the box appears (`ROW_SHOWS`), its looks. Ticking the first
+scope now shifts the drawing down by the strip's height. Pins: `tests/test_canvas.py::TestTheCanvasOfAConfigAStepOpened`,
+`frontend/src/__tests__/scopes.test.ts`.

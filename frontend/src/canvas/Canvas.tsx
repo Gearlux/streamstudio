@@ -19,6 +19,11 @@
  *   group moves its members) goes to `PUT …/positions`; a node whose centre lands in a group's box joins it, one
  *   that lands outside its box leaves it, and a sized box moved by its title takes its new corner — handed over as
  *   ONE layout change (`onLayout`), so one undo reverses the whole drag.
+ * - **in a sequence's box** (`sequences.ts`) the canvas places the cards itself, in list order: the box moves by its
+ *   title or its holder's card (the holder's place is written); a MEMBER dropped elsewhere in its box is moved to that
+ *   place in the list (`onMoveMember`), and members of one list dragged together are moved side by side, in list
+ *   order, where the middle of them lands (`groupDrop`); every other card of the box goes back to its place, and
+ *   members of several lists dragged together move nothing.
  * - **right-clicking** — the pane, a node (made the selection first, unless it is already part of it) or a group's
  *   title bar: the app opens that menu at the pointer (`onContextMenu`), with the flow point under it.
  * - **dropping a class from the Nodes sidebar** — the drop point, converted to flow coordinates, is where the app
@@ -54,6 +59,7 @@ import {
   type DragEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
 } from "react";
 import {
   Background,
@@ -88,12 +94,14 @@ import {
   type Size,
   type XY,
 } from "../groups";
-import { DownContext } from "../context";
+import { DownContext, SidesContext } from "../context";
+import type { SidesMap } from "../sides";
 import { runsDown } from "../layout";
 import { EMPTY_MODEL, breadcrumb, isBoundary, levelModel, levelPositions } from "../levels";
 import { CLASS_MIME } from "../panels/NodesSidebar";
+import { boxFaces, boxShape, groupDrop, placedCards, refitSequences, reorders, sequencesOf, thenEdges, unlisted, withSequences } from "../sequences";
 import { addToSelection, shiftAddsCard } from "../selection";
-import type { Connected } from "../wires";
+import type { Connected, WireEnds } from "../wires";
 import {
   compatible,
   modelToFlow,
@@ -107,11 +115,16 @@ import {
   type Positions,
   type SocketType,
   type Supertypes,
+  type WireKind,
 } from "../model";
+import { entryDropMap } from "../maps";
 import { GenericNodeView } from "./GenericNode";
 import { GroupNodeView } from "./GroupNode";
+import { SequenceNodeView } from "./SequenceNode";
 
-const nodeTypes = { generic: GenericNodeView, group: GroupNodeView } satisfies NodeTypes;
+const NO_SIDES: SidesMap = {};
+
+const nodeTypes = { generic: GenericNodeView, group: GroupNodeView, sequence: SequenceNodeView } satisfies NodeTypes;
 
 /**
  * Zoom 1 — a screen pixel is a flow pixel, which is what makes a drag's effect measurable — and the flow's origin
@@ -141,6 +154,7 @@ export type CanvasMenuRequest = { screen: XY; flow: XY } & (
   | { kind: "pane" }
   | { kind: "node"; node: string }
   | { kind: "group"; group: string }
+  | { kind: "wire"; wire: WireEnds; wireKind: WireKind }
 );
 
 export interface CanvasProps {
@@ -158,7 +172,8 @@ export interface CanvasProps {
   /** A drag changed the layout — the app writes it (positions and, when they changed, groups) as one gesture. */
   onLayout: (change: LayoutChange) => void;
   /** A wire was drawn between sockets whose types meet: the app asks the server to save it and draws the answer. */
-  onWire: (connection: Connected) => void;
+  /** `map`: the wire comes from a values card and was dropped on that map parameter (`maps.entryDropMap`). */
+  onWire: (connection: Connected, map?: string) => void;
   /**
    * The selected DOCUMENT nodes (a group box is not one), in the model's order, the selected group ids, and how many
    * wires are selected.
@@ -169,10 +184,17 @@ export interface CanvasProps {
   onContextMenu: (request: CanvasMenuRequest) => void;
   /** A class from the Nodes sidebar was dropped at `at` (flow coordinates). */
   onDropClass: (classPath: string, at: XY) => void;
+  /** A sequence's member was dropped at another place of its box: move it to place `index` of its list. */
+  /** Members of one list dropped together at another place of their box: their place in the list, the first of them at `index`. */
+  onMoveMember?: (members: string[], index: number) => void;
   /** A subgraph node was double-clicked: show its inside. */
   onOpenSubgraph?: (name: string) => void;
   /** A breadcrumb was clicked: show that level. */
   onLevel?: (level: string) => void;
+  /** A card whose class starts a config (`opens`) was double-clicked: open that config (`scopes.ts`). */
+  onOpenConfig?: (name: string) => void;
+  /** The strip over the canvas naming the workflow step this graph was opened from, when it was. */
+  origin?: ReactNode;
 }
 
 /** The model a level draws — nothing when the document holds no such subgraph (the app falls back a level). */
@@ -196,11 +218,22 @@ function redraw(graph: Graph, previous: CanvasNode[], level: string): { nodes: C
     if (node.measured?.width !== undefined && node.measured.height !== undefined)
       sizes[node.id] = { width: node.measured.width, height: node.measured.height };
   const flow = modelToFlow(view, levelPositions(view, graph.positions));
-  const nodes = withGroups(flow.nodes, graph.groups, sizes, level).map((node) => {
+  // a sequence's boxes first: the cards they place are never a group's
+  const boxed = withSequences(flow.nodes, view, sizes, graph.directions);
+  // a sequence's members go into its holder one item each: the box and the `then` wires show that, not these wires
+  const listed = unlisted(flow.edges, view);
+  // a stream box IS what holds what: those wires, and the sockets only they use, are not drawn
+  const shape = boxShape(listed, view);
+  // a box that runs top to bottom turns some connectors for its own wires
+  const faces = boxFaces(shape.edges, view, graph.directions ?? {});
+  const nodes = [...boxed.boxes, ...withGroups(boxed.free, graph.groups, sizes, level), ...boxed.placed].map((node) => {
     const before = known.get(node.id);
-    return before ? { ...node, selected: before.selected, measured: before.measured } : node;
+    const hidden = node.type === "generic" ? shape.hidden.get(node.id) : undefined;
+    const turned = node.type === "generic" ? faces.get(node.id) : undefined;
+    const drawn = hidden || turned ? ({ ...node, data: { ...node.data, hidden, faces: turned } } as CanvasNode) : node;
+    return before ? ({ ...drawn, selected: before.selected, measured: before.measured } as CanvasNode) : drawn;
   });
-  return { nodes, edges: flow.edges };
+  return { nodes, edges: thenEdges(shape.edges, view) };
 }
 
 /** A drawn node's size: what React Flow measured, else what it was given, else a card's assumed size. */
@@ -222,8 +255,11 @@ export function Canvas({
   onNodeClick,
   onContextMenu,
   onDropClass,
+  onMoveMember,
   onOpenSubgraph,
   onLevel,
+  onOpenConfig,
+  origin,
 }: CanvasProps) {
   const [drawnFrom, setDrawnFrom] = useState<Graph | null>(null);
   const [drawnLevel, setDrawnLevel] = useState(level);
@@ -242,15 +278,19 @@ export function Canvas({
   // the level's direction, from the places the sidecar holds (not the drag in progress: the sockets turn on release)
   const down = useMemo(() => {
     const placed = levelPositions(view, graph.positions);
+    // a card a sequence's box places has no place of its own in the sidecar that says anything
+    const { placed: boxed, outer } = placedCards(view);
     const boxes = Object.fromEntries(
       nodes
-        .filter((node) => node.type === "generic" && placed[node.id] !== undefined)
+        .filter((node) => node.type === "generic" && placed[node.id] !== undefined && (!boxed.has(node.id) || outer.has(node.id)))
         .map((node) => [node.id, { x: placed[node.id][0], y: placed[node.id][1], ...sizeOf(node) }]),
     );
     return runsDown(boxes, view.wires);
   }, [graph.positions, nodes, view]);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
+  const viewRef = useRef(view);
+  viewRef.current = view;
   const flow = useReactFlow<CanvasNode, CanvasEdge>();
   const store = useStoreApi<CanvasNode, CanvasEdge>();
   const pressedSelection = useRef<string[]>([]);
@@ -330,18 +370,32 @@ export function Canvas({
     return node && node.type === "generic" ? socketType(node.data.node, handle) : undefined;
   }, []);
 
+  const modelOf = useCallback((nodeId: string) => {
+    const node = nodesRef.current.find((candidate) => candidate.id === nodeId);
+    return node && node.type === "generic" ? node.data.node : undefined;
+  }, []);
+  const mapDroppedOn = useCallback(
+    (connection: Connected | CanvasEdge) =>
+      entryDropMap(modelOf(connection.source), connection.sourceHandle, modelOf(connection.target), connection.targetHandle),
+    [modelOf],
+  );
+
   const isValidConnection = useCallback(
     (connection: Connected | CanvasEdge) => {
       if (connection.source === connection.target) return false;
+      if (mapDroppedOn(connection) !== undefined) return true; // a values card's key into a map: an entry of it
       const source = typeOf(connection.source, connection.sourceHandle);
       const target = typeOf(connection.target, connection.targetHandle);
       return source !== undefined && target !== undefined && compatible(source, target, types);
     },
-    [typeOf, types],
+    [mapDroppedOn, typeOf, types],
   );
 
   // the server saves it, or refuses it in one line; either way the canvas draws only what the document holds
-  const onConnect = useCallback((connection: Connected) => onWire(connection), [onWire]);
+  const onConnect = useCallback(
+    (connection: Connected) => onWire(connection, mapDroppedOn(connection)),
+    [mapDroppedOn, onWire],
+  );
 
   // A wire released over NOTHING (no handle within reach: `isValid` is null) opens the palette; a release on a
   // handle whose type does not meet is simply refused, as it was while dragging.
@@ -366,7 +420,9 @@ export function Canvas({
       const next = applyNodeChanges(changes, current);
       // a box being resized by hand follows the hand, not its members (the resize's end writes its bounds)
       const resizing = changes.some((change) => change.type === "dimensions" && change.resizing !== undefined);
-      return !resizing && changes.some((change) => change.type === "dimensions") ? refitGroups(next) : next;
+      return !resizing && changes.some((change) => change.type === "dimensions")
+        ? refitGroups(refitSequences(next, viewRef.current))
+        : next;
     });
   }, []);
   const onEdgesChange = useCallback(
@@ -383,14 +439,35 @@ export function Canvas({
       // compared with where the level DREW them (a node the sidecar does not place yet is drawn at a filled-in
       // place), so a click on such a node is not a move
       const drawnAt = levelPositions(view, graph.positions);
+      // a sequence's box places its cards: of those, only an OUTER box's holder has a place to write — the box's
+      const { placed: boxed, outer } = placedCards(view);
       const moved = Object.entries(placed).filter(([name, { x, y }]) => {
+        if (boxed.has(name) && !outer.has(name)) return false;
         const [x0, y0] = drawnAt[name] ?? [NaN, NaN];
         return x !== x0 || y !== y0;
       });
+      // a member dropped on its own (not moved with its box) asks for its place in the list; any other card the box
+      // places goes back where the box puts it
+      const draggedIds = new Set(dragged.map((node) => node.id));
+      const alone = dragged.filter((node) => !(node.parentId && draggedIds.has(node.parentId)));
+      const memberOf = (node: CanvasNode): string | undefined =>
+        node.type === "sequence" ? node.data.list.holder : node.type === "generic" ? node.id : undefined;
+      let snap = false;
+      const members = new Map<string, XY>(); // the dragged members, each at its drop: ONE move of them together
+      for (const node of alone) {
+        const name = memberOf(node);
+        if (name === undefined || !boxed.has(name) || (outer.has(name) && node.type === "generic")) continue;
+        if (node.type === "sequence" && !node.parentId) continue; // an outer box moved by its title
+        snap = true;
+        if (sequencesOf(view).some((each) => each.members.includes(name))) members.set(name, node.position);
+      }
+      // members of one list dragged together land side by side; members of several lists say no one place
+      const drop = members.size > 0 ? groupDrop(view, current, members) : undefined;
+      if (drop && reorders(drop.list, drop.members, drop.index)) onMoveMember?.(drop.members, drop.index);
+      if (snap) setNodes(redraw(graph, current, level).nodes);
 
       // membership: the boxes as drawn BEFORE the drop (a dragged box is where it was dropped), the nodes dragged on
-      // their own (a member dragged along with its box stays in it)
-      const draggedIds = new Set(dragged.map((node) => node.id));
+      // their own (a member dragged along with its box stays in it); a card a sequence's box places joins no group
       const boxes: Box[] = current
         .filter((node) => node.type === "group")
         .map((node) => ({
@@ -398,7 +475,9 @@ export function Canvas({
           rect: { ...(overrides[node.id] ?? node.position), ...sizeOf(node) },
         }));
       const dropped = dragged
-        .filter((node) => node.type === "generic" && !(node.parentId && draggedIds.has(node.parentId)) && placed[node.id])
+        .filter(
+          (node) => node.type === "generic" && !boxed.has(node.id) && !(node.parentId && draggedIds.has(node.parentId)) && placed[node.id],
+        )
         .map((node) => ({ name: node.id, rect: { ...placed[node.id], ...sizeOf(node) } as Rect }));
       let groups = graph.groups;
       for (const node of dragged) {
@@ -415,7 +494,7 @@ export function Canvas({
         ...(groups === graph.groups ? {} : { groups }),
       });
     },
-    [graph.groups, graph.positions, level, onLayout, view],
+    [graph, level, onLayout, onMoveMember, view],
   );
 
   const menuAt = (event: ReactMouseEvent | MouseEvent) => ({
@@ -500,7 +579,11 @@ export function Canvas({
       onDragOver={onDragOver}
       onDrop={onDrop}
     >
+      {/* a row of its own above the drawing, however many lines it takes: never over a card */}
+      {origin}
+      <div className="canvas-stage">
       <DownContext.Provider value={down}>
+      <SidesContext.Provider value={graph.sides ?? NO_SIDES}>
         <ReactFlow<CanvasNode, CanvasEdge>
           nodes={nodes}
           edges={edges}
@@ -513,8 +596,9 @@ export function Canvas({
           onNodeDragStop={onNodeDragStop}
           onNodeClick={(_event, node) => node.type === "generic" && onNodeClick(node.id)}
           onNodeDoubleClick={(event, node) => {
-            if (node.type !== "generic" || node.data.node.kind !== "subgraph" || inField(event.target)) return;
-            onOpenSubgraph?.(node.id);
+            if (node.type !== "generic" || inField(event.target)) return;
+            if (node.data.node.kind === "subgraph") onOpenSubgraph?.(node.id);
+            else if (node.data.node.opens) onOpenConfig?.(node.id);
           }}
           onPaneContextMenu={(event) => {
             event.preventDefault();
@@ -526,14 +610,35 @@ export function Canvas({
               onContextMenu({ kind: "group", group: node.data.group.id, ...menuAt(event) });
               return;
             }
+            if (node.type === "sequence") {
+              // a box's title is its holder's: the holder's menu
+              onContextMenu({ kind: "node", node: node.data.list.holder, ...menuAt(event) });
+              return;
+            }
             // a right-click acts on the selection when the node is part of it, else on the node alone
             if (!node.selected)
               flow.setNodes((all) => all.map((other) => (other.selected !== (other.id === node.id) ? { ...other, selected: other.id === node.id } : other)));
             onContextMenu({ kind: "node", node: node.id, ...menuAt(event) });
           }}
+          onEdgeContextMenu={(event, edge) => {
+            event.preventDefault();
+            // a right-click acts on that wire alone: it becomes the selection, as a node's does
+            flow.setNodes((all) => all.map((other) => (other.selected ? { ...other, selected: false } : other)));
+            flow.setEdges((all) => all.map((other) => (other.selected !== (other.id === edge.id) ? { ...other, selected: other.id === edge.id } : other)));
+            const wire: WireEnds = {
+              source: edge.data?.ends?.source ?? edge.source,
+              source_socket: parseHandle(edge.sourceHandle)?.socket ?? "",
+              target: edge.data?.ends?.target ?? edge.target,
+              target_socket: parseHandle(edge.targetHandle)?.socket ?? "",
+            };
+            onContextMenu({ kind: "wire", wire, wireKind: edge.data?.kind ?? "ref", ...menuAt(event) });
+          }}
           onSelectionContextMenu={(event, picked) => {
             event.preventDefault();
-            const first = picked.find((node) => node.type === "generic");
+            // a step's menu where the selection holds one: a subgraph's <in> / <out> offers no command
+            const first =
+              picked.find((node) => node.type === "generic" && !isBoundary(node.data.node)) ??
+              picked.find((node) => node.type === "generic");
             if (first) onContextMenu({ kind: "node", node: first.id, ...menuAt(event) });
             else onContextMenu({ kind: "pane", ...menuAt(event) });
           }}
@@ -552,6 +657,7 @@ export function Canvas({
           <Controls />
           {showMinimap && <MiniMap pannable zoomable bgColor="#181822" nodeColor="#3949ab" maskColor="rgba(0, 0, 0, 0.55)" />}
         </ReactFlow>
+      </SidesContext.Provider>
       </DownContext.Provider>
       {level !== "" && (
         <nav className="crumbs" data-breadcrumb aria-label="the subgraph shown">
@@ -573,6 +679,7 @@ export function Canvas({
           <span className="crumb-hint">Esc goes up</span>
         </nav>
       )}
+      </div>
       <footer className="status" data-status>
         <span data-status-graph>{graph.name}</span>
         <span className="dim">{graph.kind}</span>

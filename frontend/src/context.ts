@@ -12,10 +12,12 @@
  * server's located message, so a caller only reverts what it drew.
  */
 import { createContext, useContext } from "react";
+import type { SidesMap } from "./sides";
 import type { Run } from "./api";
 import type { Group, Rect } from "./groups";
 import type { HostInfo } from "./host";
 import type { Form, Json, Supertypes } from "./model";
+import type { ScopeMarks } from "./scopes";
 
 /** What is being renamed in place: `node:<name>` (a node's title) or `group:<id>` (a box's title). */
 export type Editing = `node:${string}` | `group:${string}` | null;
@@ -33,6 +35,9 @@ export interface EditorApi {
   types: Supertypes;
   /** The latest run of this graph, or `null` — what the nodes paint their status from. */
   run: Run | null;
+  /** What the scopes and a step's settings drawn change, `null` while neither is — what the cards and the settings tab
+   * mark and lock. */
+  scoped: ScopeMarks | null;
   /** `POST api/graphs/<name>/param`. */
   setParam: (node: string, param: string, value: Json) => Promise<boolean>;
   /** `POST api/graphs/<name>/rename` — the key, every reference, the sidecar entry and group membership. */
@@ -48,6 +53,8 @@ export interface EditorApi {
   setEditing: (editing: Editing) => void;
   /** Show the inside of the subgraph node `name` (its open button, a double-click, Open in its menu). */
   openSubgraph: (name: string) => void;
+  /** Open the config the workflow step `name` starts (its card's `opens`), with what the step hands it. */
+  openConfig: (name: string) => void;
   /** The steps inside the subgraph node `name`, by their own names — what its card lists. */
   innerSteps: (name: string) => string[];
   /**
@@ -57,6 +64,8 @@ export interface EditorApi {
   browse: (picker: "directory" | "file", start?: string) => Promise<string | null>;
   /** Set source…: the class picker and form for the slot `slot` of the node `node` (`slots.ts`). */
   chooseSlot: (node: string, slot: string) => void;
+  /** The map editor for the map parameter `param` of the node `node` (`dialogs/MapDialog.tsx`). */
+  editMap: (node: string, param: string) => void;
 }
 
 const refused = async () => false;
@@ -67,6 +76,7 @@ export const EditorContext = createContext<EditorApi>({
   form: {},
   types: {},
   run: null,
+  scoped: null,
   setParam: refused,
   rename: refused,
   updateGroup: refused,
@@ -75,9 +85,11 @@ export const EditorContext = createContext<EditorApi>({
   editing: null,
   setEditing: () => undefined,
   openSubgraph: () => undefined,
+  openConfig: () => undefined,
   innerSteps: () => [],
   browse: async () => null,
   chooseSlot: () => undefined,
+  editMap: () => undefined,
 });
 
 export const useEditor = (): EditorApi => useContext(EditorContext);
@@ -87,3 +99,6 @@ export const useEditor = (): EditorApi => useContext(EditorContext);
  * draws its inputs on its top edge and its outputs on its bottom edge instead of on its sides.
  */
 export const DownContext = createContext(false);
+
+/** The sides someone chose for a node's connectors (`sides.ts`), by node name; the canvas provides the graph's. */
+export const SidesContext = createContext<SidesMap>({});

@@ -880,7 +880,7 @@ class TestEditorLink:
         assert editor_link("pane", prefix="/graphs") == "graphs/?graph=pane&embed=1"
 
     def test_a_tab_the_page_does_not_have_is_refused_naming_the_tabs(self) -> None:
-        with pytest.raises(ValueError, match="tab must be one of text, settings, run — got 'canvas'"):
+        with pytest.raises(ValueError, match="tab must be one of text, node, settings, run — got 'canvas'"):
             editor_link("pane", tab="canvas")
 
     def test_an_only_the_page_does_not_know_is_refused_naming_what_it_knows(self) -> None:

@@ -99,6 +99,53 @@ class TestAReferenceToAPlainValue:
         assert "source.source: !ref:limit names the top-level value limit, and a card is wired here" in problem.message
 
 
+LIST_MAP_CHAIN_TEXT = """\
+folder: /data
+kind: Image
+standard_pattern: "*.sigmf-meta"
+pattern: !ref:standard_pattern
+pick: !class:recordstream.sources.selection.FileSelection
+  sets:
+    - !ref:folder
+  pattern: !ref:pattern
+check: !class:recordstream.ops.contract.RecordContract
+  fields:
+    image: !ref:kind
+"""
+
+
+class TestAReferenceInsideAListOrAMapOrAChain:
+    """Measured 2026-12-03: four shipped graphs `recordstream run` accepts drew problems with NO scope ticked —
+    `sets: [!ref:folder]`, `train_config: {lr: !ref:learning_rate}` and `class_names: !ref:label_names` under
+    `label_names: !ref:standards_names`."""
+
+    def test_a_value_in_a_list_is_no_problem_and_draws_no_wire(self, tmp_path: Path) -> None:
+        doc = _open(tmp_path, LIST_MAP_CHAIN_TEXT)
+        assert doc.check() == []
+        assert not [wire for wire in doc.model.wires if wire.target == "pick"]
+
+    def test_a_value_in_a_map_is_no_problem_and_draws_no_wire(self, tmp_path: Path) -> None:
+        doc = _open(tmp_path, LIST_MAP_CHAIN_TEXT)
+        assert not [wire for wire in doc.model.wires if wire.target == "check"]
+        assert [p for p in doc.check() if "check" in p.message] == []
+
+    def test_a_key_that_is_a_reference_to_a_plain_value_is_that_value(self, tmp_path: Path) -> None:
+        param = _open(tmp_path, LIST_MAP_CHAIN_TEXT).model.node("pick").params["pattern"]
+        assert (param.value, param.ref) == ("*.sigmf-meta", "pattern")
+
+    def test_a_chain_that_ends_nowhere_is_still_a_problem(self, tmp_path: Path) -> None:
+        doc = _open(
+            tmp_path, LIST_MAP_CHAIN_TEXT.replace('standard_pattern: "*.sigmf-meta"', "standard_pattern: !ref:nowhere")
+        )
+        assert [p.message.split(" at ")[0] for p in doc.check()] == [
+            "pick.pattern: !ref:pattern names no node and no top-level value"
+        ]
+
+    def test_a_chain_round_in_a_circle_ends_in_a_problem_and_not_in_a_loop(self, tmp_path: Path) -> None:
+        text = LIST_MAP_CHAIN_TEXT.replace('standard_pattern: "*.sigmf-meta"', "standard_pattern: !ref:pattern")
+        assert [p for p in _open(tmp_path, text).check()]
+
+
 class TestSettingIt:
     def test_the_field_is_refused_naming_its_key_and_nothing_changes(self, tmp_path: Path) -> None:
         doc = _open(tmp_path, KNOB_TEXT)

@@ -453,6 +453,7 @@ class TestTheSockets:
             ("image", "Image", "image"),
             ("class", "Label", "class"),
             ("class_names", "List[str]", ""),
+            ("record", "Record", ""),  # the records it reads, into its stream box's first op (`StreamBox`)
         ]
 
     def test_a_sources_entry_outputs_follow_its_settings(self, tmp_path: Path) -> None:
@@ -466,6 +467,7 @@ class TestTheSockets:
             ("class", "Label", "class"),
             ("coarse_label", "Label", "coarse_label"),
             ("class_names", "List[str]", ""),
+            ("record", "Record", ""),
         ]
 
     def test_a_sources_entry_outputs_follow_the_dataset_it_names(
@@ -484,8 +486,9 @@ class TestTheSockets:
         assert [s.name for s in outputs if s.entry] == ["image", "class", "coarse_label"]
 
     def test_a_source_that_declares_no_entries_has_its_stream_only(self, tmp_path: Path) -> None:
+        # and, in its stream box, the records it reads (`StreamBox`)
         wrap = _open(tmp_path, WRAPPED).model.node("stream.source")
-        assert [s.name for s in wrap.outputs] == ["stream"]
+        assert [s.name for s in wrap.outputs] == ["stream", "record"]
 
     def test_a_record_entry_read_from_a_declared_key_is_drawn_from_the_card_that_writes_it(
         self, tmp_path: Path

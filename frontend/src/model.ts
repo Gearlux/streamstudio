@@ -8,23 +8,34 @@
  * half of it the page cannot compute (`issubclass` between registered items, `Stream` into `Source`) is asked
  * from the server once (`GET api/types`) and applied by `compatible`.
  */
-import type { Edge, Node } from "@xyflow/react";
+import { MarkerType, type Edge, type Node } from "@xyflow/react";
 import type { Group } from "./groups";
+import type { DirectionsMap } from "./directions";
+import type { Side, SidesMap } from "./sides";
 
 /**
  * `subgraph` is a `recordstream.flow.subgraph.Subgraph` step drawn as ONE node (its inside is `Model.inside[name]`);
- * `boundary` is the `<in>` / `<out>` node drawn inside a subgraph (DESIGN §2.6).
+ * `boundary` is the `<in>` / `<out>` node drawn inside a subgraph (DESIGN §2.6); `values` is a top-level mapping of
+ * plain values (`standardize: {only: [], workers: auto}`), a row per key: its field and its output.
  */
 export const NODE_KINDS = [
   "source", "op", "algorithm", "engine", "sink", "runnable", "value", "contract", "host", "alias", "subgraph", "boundary",
+  "values",
 ] as const;
 export type NodeKind = (typeof NODE_KINDS)[number];
 
 /**
  * `host` is the one wire no text spells: where the host puts what it hands a rooted graph (the host card's `files` into a
  * `FilesSource`'s `files`) — drawn dashed, never saved, and its removal is the server's refusal (`document.host_wires`).
+ * `text` is a `${<card>.<key>}` written inside a value, from a values card — drawn dotted, changed in the text tab.
+ * `then` joins two consecutive runnables of a sequence (`sequences.ts`): the left one runs first — never saved as a wire,
+ * a member is MOVED to change the order.
+ * `named` is a top-level card confluid hands a same-named parameter its card spells nothing for (`sets: [!class:…]` beside
+ * a file selection reaches its `sets`) — drawn dashed, never saved: the key's NAME is the wire (`document._handed_by_name`).
+ * `feed` carries a stream box's records where no op wire does (`sequences.ts`): from its source into its first op, and from
+ * its last op into the sink — the stream's own shape, never saved (`document._Builder.feed_chain`).
  */
-export const WIRE_KINDS = ["record", "entry", "gate", "bind", "ref", "delivered", "list", "host"] as const;
+export const WIRE_KINDS = ["record", "entry", "gate", "bind", "ref", "delivered", "list", "host", "text", "then", "named", "feed"] as const;
 export type WireKind = (typeof WIRE_KINDS)[number];
 
 export const GRAPH_KINDS = ["flow", "graph", "contract"] as const;
@@ -65,15 +76,52 @@ export interface Param {
   required: boolean;
   /** The top-level key the document reads the value from (`stop: !ref:limit` → `limit`); blank or absent: none. */
   ref?: string;
+  /**
+   * The top-level key confluid hands this parameter by its NAME, its card spelling nothing for it (`pattern: [...]` beside
+   * a file selection); `value` is then that key's. Blank or absent: none.
+   */
+  by_name?: string;
+  /** When that key holds cards (`sets: [!class:…]`), the cards handed over — each a `named` wire into this parameter. */
+  by_name_cards?: string[];
+  /** When that key reads other keys (`sets: [!ref:folder]`), the key as the text spells it; `value` is what they hold. */
+  by_name_spelled?: string;
 }
+
+/** A value as one line: a text as it is (`""` when empty), anything else as JSON. */
+const valueLine = (value: Json): string =>
+  typeof value === "string" && value !== "" ? value : JSON.stringify(value ?? null);
+
+/**
+ * What a field handed a top-level key by its name shows: the value, the cards wired in (`← sets[0]`), or — when the key
+ * reads other keys — its spelling and what they hold (`[!ref:folder] = [""]`).
+ */
+export const byNameLabel = (param: Param): string =>
+  (param.by_name_cards ?? []).length > 0
+    ? `← ${(param.by_name_cards ?? []).join(", ")}`
+    : param.by_name_spelled
+      ? `${param.by_name_spelled} = ${valueLine(param.value)}`
+      : valueLine(param.value);
+
+/** Why such a field is not typed in, and where it is changed. */
+export const byNameTitle = (param: Param): string =>
+  `handed by name from the top-level key ${param.by_name ?? ""}${
+    param.by_name_spelled ? `: ${param.by_name_spelled}` : ""
+  } — change it in the text tab`;
 
 /** What a field read from a top-level key shows — the key and its value: `limit = 3`, `split_name = train`. */
 export const refLabel = (param: Param): string =>
   `${param.ref} = ${typeof param.value === "string" ? param.value : JSON.stringify(param.value ?? null)}`;
 
-/** Why such a field is not typed in, and where its value is changed. */
-export const refTitle = (param: Param): string =>
-  `set by the top-level key ${param.ref} — change it in the text tab`;
+/** Why such a field is not typed in, and where its value is changed: a key of a values card on that card. */
+export const refTitle = (param: Param): string => {
+  const [card, ...key] = (param.ref ?? "").split(".");
+  return key.length > 0
+    ? `set by ${param.ref} — change ${key.join(".")} on the ${card} card`
+    : `set by the top-level key ${param.ref} — change it in the text tab`;
+};
+
+/** A values card: a top-level mapping of plain values, each key a field and an output on one row. */
+export const isValuesCard = (node: { kind: string }): boolean => node.kind === "values";
 
 export interface ModelNode {
   name: string;
@@ -86,6 +134,8 @@ export interface ModelNode {
   source_file: string;
   note: string;
   alias_of: string;
+  /** The parameter naming a config this card's class starts (a workflow step that runs a config); `""` otherwise. */
+  opens?: string;
 }
 
 export interface Wire {
@@ -112,6 +162,42 @@ export interface Model {
    * names qualified, with the `<in>`/`<out>` boundary nodes; absent on a server without subgraphs (`levels.ts`).
    */
   inside?: Record<string, Model>;
+  /**
+   * The level's SEQUENCES — a runnable's list of runnables run in list order (a `Sequence`'s `steps`), each drawn as a
+   * box around its members (`sequences.ts`); absent on a server without them.
+   */
+  sequences?: SequenceList[];
+  /**
+   * The level's STREAM BOXES — a Stream drawn as its source, its ops in list order and the sink its runnable writes to,
+   * left to right (`sequences.ts`); absent on a server without them.
+   */
+  streams?: StreamList[];
+}
+
+/**
+ * One box's list: the node holding it, its slot, and its members in list order (`runnable.steps[0]`, …). A stream box
+ * (`StreamList`, as `sequences.ts` reads it) also carries its stream, source and sink.
+ */
+export interface SequenceList {
+  holder: string;
+  slot: string;
+  members: string[];
+  /** A stream box: the Stream node holding the op list (`runnable.stream`) — the holder is the runnable holding it. */
+  stream?: string;
+  /** A stream box: the source written in the stream's `source` slot, before the first op. */
+  source?: string | null;
+  /** A stream box: the sink its holder writes the records to, after the last op. */
+  sink?: string | null;
+}
+
+/** One stream box as the server lists it (`document.StreamBox`): the holder is the stream itself when no runnable holds it. */
+export interface StreamList {
+  holder: string;
+  stream: string;
+  slot: string;
+  members: string[];
+  source: string | null;
+  sink: string | null;
 }
 
 /** `{node name: [x, y]}` — the sidecar's shape. */
@@ -131,7 +217,15 @@ export interface Graph extends GraphSummary {
   positions: Positions;
   /** The sidecar's `groups:` block — boxes drawn around nodes, never part of the document (`groups.ts`). */
   groups: Group[];
+  /** The sidecar's `sides:` block — the side of its card each node's connectors were put on (`sides.ts`). */
+  sides?: SidesMap;
+  /** The sidecar's `directions:` block — the sequence and stream boxes turned to run top to bottom (`directions.ts`). */
+  directions?: DirectionsMap;
   history_depth: number;
+  /** Present (`true`) only while unsaved work is held AND a file of the graph says something else on disk now. */
+  disk_changed?: boolean;
+  /** The scopes the graph declares (`quick: !scope:quick`) — what the bar's scope chooser offers. */
+  scopes?: string[];
 }
 
 /** `GET api/graphs/<name>/form`: per node, the JSON-schema `properties` of its constructor. */
@@ -184,18 +278,48 @@ export function socketType(node: ModelNode, handle: string | null | undefined): 
 // React Flow arrays
 // ---------------------------------------------------------------------------------------------------
 
-/** A document node on the canvas — every class through the ONE component (`canvas/GenericNode.tsx`). */
-export type GenericNode = Node<{ node: ModelNode }, "generic">;
+/**
+ * A document node on the canvas — every class through the ONE component (`canvas/GenericNode.tsx`). In a sequence's box
+ * (`sequences.ts`) the holder carries `sequenceSlot` (its list's item inputs are not drawn: the box shows them) and a
+ * member its place, `step` (0-based). In a stream box a member's badge says `op` (`stepWord`), and the sockets whose
+ * every wire the box draws as its shape (the Stream's `source` and `ops[…]`, the runnable's `stream` and `sink`) are not
+ * drawn (`hidden`, `in:<name>` / `out:<name>`).
+ */
+export type GenericNode = Node<
+  {
+    node: ModelNode;
+    sequenceSlot?: string;
+    step?: number;
+    stepWord?: string;
+    hidden?: string[];
+    /** Placed in a box that runs top to bottom; `faces` are the sides its connectors take for the box's wires. */
+    boxDown?: boolean;
+    faces?: Record<string, Side>;
+  },
+  "generic"
+>;
 
 /** A group's box: the sidecar's group and the members it draws (a member the model no longer has is left out). */
 export type GroupNode = Node<{ group: Group; members: string[] }, "group">;
 
-export type CanvasNode = GenericNode | GroupNode;
+/** A sequence's box: its holder's list, drawn around the holder and the members (`sequences.ts`). */
+/** `down`: the box runs top to bottom; `runDown`: so does the box it is a member of. */
+export type SequenceNode = Node<
+  { list: SequenceList; title: string; member?: boolean; down?: boolean; runDown?: boolean },
+  "sequence"
+>;
+
+export type CanvasNode = GenericNode | GroupNode | SequenceNode;
 
 /** What an edge carries: the document wire's kind and type — every edge IS a wire of the document. */
 export interface EdgeData extends Record<string, unknown> {
   kind: WireKind;
   type: SocketType;
+  /**
+   * The wire's own ends, when the edge is drawn between OTHER nodes: a sequence's `then` wire into or out of a member that
+   * holds a sequence of its own runs to that member's box (`sequences.ts`), not to its card.
+   */
+  ends?: { source: string; target: string };
 }
 export type CanvasEdge = Edge<EdgeData>;
 
@@ -227,6 +351,8 @@ export function modelToFlow(model: Model, positions: Positions): { nodes: Generi
     target: wire.target,
     targetHandle: handleId("in", wire.target_socket),
     className: `wire wire-${wire.kind}`,
+    // a sequence's order reads as arrows: the left runnable runs first
+    ...(wire.kind === "then" ? { markerEnd: { type: MarkerType.ArrowClosed, color: THEN_COLOR, width: 16, height: 16 } } : {}),
     data: { kind: wire.kind, type: wire.type },
   }));
   return { nodes, edges };
@@ -236,8 +362,12 @@ export function modelToFlow(model: Model, positions: Positions): { nodes: Generi
 // colours: fixed for the structural types, hashed (stable) for item types the page has never seen
 // ---------------------------------------------------------------------------------------------------
 
+/** A sequence's `then` wires and `after` / `then` sockets (`document.RUN`). */
+const THEN_COLOR = "#ef9a9a";
+
 const FIXED_COLORS: Record<string, string> = {
   Record: "#ffd54f",
+  Run: THEN_COLOR,
   Stream: "#4db6ac",
   Source: "#26a69a",
   Op: "#7986cb",

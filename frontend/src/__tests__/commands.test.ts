@@ -29,6 +29,7 @@ const idle: CommandState = {
   busy: false,
   traced: false,
   sidebar: false,
+  side: true,
   minimap: true,
 };
 
@@ -210,12 +211,14 @@ describe("enabled — an item is greyed when it cannot act", () => {
   it("with no graph loaded only New and Open act", () => {
     const none = { ...idle, graph: false };
     const acting = COMMAND_IDS.filter((id) => enabled(id, none));
-    expect(acting).toEqual(["new-flow", "new-pipeline", "new-source", "open", "toggle-nodes"]);
+    expect(acting).toEqual(["new-flow", "new-pipeline", "new-source", "open", "toggle-nodes", "toggle-side"]);
   });
 });
 
-describe("checked — the two toggles show a tick", () => {
-  it("follows the sidebar and the minimap", () => {
+describe("checked — the toggles show a tick", () => {
+  it("follows the sidebar, the side panel and the minimap", () => {
+    expect(checked("toggle-side", idle)).toBe(true);
+    expect(checked("toggle-side", { ...idle, side: false })).toBe(false);
     expect(checked("toggle-nodes", idle)).toBe(false);
     expect(checked("toggle-nodes", { ...idle, sidebar: true })).toBe(true);
     expect(checked("minimap", idle)).toBe(true);

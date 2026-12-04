@@ -61,6 +61,7 @@ import functools
 import importlib
 import importlib.metadata
 import inspect
+import json
 import os
 import re
 import threading
@@ -128,14 +129,23 @@ from recordstream.flow.settings import (
 from recordstream.flow.settings import settings_path as settings_path_of
 from recordstream.flow.steps import RESERVED_STEP_KEYS, SUBGRAPH_SEPARATOR
 from recordstream.flow.trace import Tracer
-from recordstream.flow.yamltext import Edit, YamlText, dedent, indent_lines, is_subgraph_marker, spell, spell_mapping
+from recordstream.flow.yamltext import (
+    _REF_KEY,
+    Edit,
+    YamlText,
+    dedent,
+    indent_lines,
+    is_subgraph_marker,
+    spell,
+    spell_mapping,
+)
 from recordstream.items import get_item_type, item_type_names, item_types
 from recordstream.ops.contract import GRAPH_SLOT_KINDS, ChainContractError, ContractError, GraphContract
 
 if TYPE_CHECKING:  # the annotation only: layout is imported on first use (`_layout`), a separate concern
     from recordstream.flow.subgraph import Steps, Subgraph
 
-    from streamstudio.layout import Group
+    from streamstudio.layout import Group, Sides
 
 logger = get_logger(__name__)
 
@@ -163,16 +173,35 @@ NodeKind = Literal[
     "alias",
     "subgraph",
     "boundary",
+    "values",
 ]
+#: ``values`` is a top-level mapping of plain values (``standardize: {only: [], workers: auto}``) drawn as one card, an
+#: output per key, wired to every parameter that reads a key of it (``only: !ref:standardize.only``).
 #: ``host`` is the one wire no text spells: where the host puts what it hands a rooted graph
 #: (:meth:`_Builder.host_wires`).
-WireKind = Literal["record", "entry", "gate", "bind", "ref", "delivered", "list", "host"]
+#: ``text`` is a ``${<card>.<key>}`` written inside a value, from the ``values`` card that key is of
+#: (:func:`_interpolation_wires`) — the text tab changes it, never a wire edit.
+#: ``then`` joins two consecutive runnables of a SEQUENCE (:class:`RunnableList`): the one on the left runs first —
+#: the list's order, drawn as a chain like a Stream's ``record`` wires (:meth:`_Builder.then_chain`).
+#: ``named`` is a top-level card that confluid HANDS a same-named parameter no line of its taker spells
+#: (``sets: [!class:…]`` beside a ``FileSelection`` reaches its ``sets``) — read from confluid's settled reading, never
+#: written (:func:`_handed_by_name`).
+#: ``feed`` carries a STREAM's records where no op wire does (:class:`StreamBox`): from its source into its first op,
+#: and from its last op into the sink the runnable holding it writes to — the stream's own shape, derived, never saved
+#: (:meth:`_Builder.feed_chain`).
+WireKind = Literal[
+    "record", "entry", "gate", "bind", "ref", "delivered", "list", "host", "text", "then", "named", "feed"
+]
 
 RECORD: SocketType = "Record"
+#: A socket naming a source slot: ``source``, or an item of ``sources``.
+_SOURCE_SLOT = re.compile(r"^(source|sources\[\d+\])$")
 STREAM: SocketType = "Stream"
 SOURCE: SocketType = "Source"
 OP: SocketType = "Op"
 SINK: SocketType = "Sink"
+#: The type of a sequence member's ``after`` input and ``then`` output: the order its runnables run in, never a value.
+RUN: SocketType = "Run"
 LIST_STR: SocketType = "List[str]"
 OBJECT: SocketType = "object"
 ANY: SocketType = "*"
@@ -219,6 +248,12 @@ _NAMED_SLOTS: Dict[str, Tuple[SocketType, bool]] = {
 #: class to a graph whose level is such a list inserts a MEMBER, and a member can be removed (the user's answer "yes",
 #: 2026-09-29); a member is named by its position, ``stream.ops[1]``.
 OP_LISTS: Tuple[str, ...] = tuple(sorted(name for name, (kind, many) in _NAMED_SLOTS.items() if kind == OP and many))
+#: The RUNNABLE LISTS: a runnable's list parameter, by NAME, whose items are runnables run in list order — a
+#: ``Sequence``'s ``steps``. Its annotation is ``List[Any]`` (an item may be a deferred marker), so, as for the engine
+#: slots, the name is the only honest signal. It makes an EMPTY list, or one not written at all, a sequence with no
+#: member yet — a box the first runnable is added to — instead of an ``object`` field; a written list is a sequence
+#: only when every item is a runnable written in place (:meth:`_Builder.add_sequences`).
+RUNNABLE_LISTS: Tuple[str, ...] = ("steps",)
 #: A confluid category that names a node kind outright; anything else is classified by shape.
 _CATEGORY_KINDS: Dict[str, NodeKind] = {
     "op": "op",
@@ -282,6 +317,13 @@ class Param:
         required: A parameter with no default, or declared ``Mandatory``.
         ref: The top-level key the document reads the value from (``stop: !ref:limit`` → ``limit``, ``value`` that
             key's plain value); blank for a value spelled in place. Such a field is never set from the form.
+        by_name: The top-level key confluid hands this parameter BY ITS NAME when its card spells nothing for it
+            (``pattern: [...]`` beside a ``FileSelection`` reaches its ``pattern``; :func:`_handed_by_name`) —
+            ``value`` is then that key's plain value. Blank otherwise. Such a field is never set from the form either.
+        by_name_cards: When the key holds cards rather than a plain value (``sets: [!class:…]``), the cards it hands
+            over, each drawn as a ``named`` wire into this parameter; ``value`` stays the default.
+        by_name_spelled: When the key reads other keys (``sets: [!ref:folder]``, a scope's spelling), the key as the
+            text spells it, ``[!ref:folder]``; ``value`` is what those keys hold. Blank otherwise.
     """
 
     name: str
@@ -293,6 +335,9 @@ class Param:
     spelled: bool = False
     required: bool = False
     ref: str = ""
+    by_name: str = ""
+    by_name_cards: Tuple[str, ...] = ()
+    by_name_spelled: str = ""
 
 
 @dataclass
@@ -310,6 +355,8 @@ class Node:
         source_file: The file the marker came from — an ``include:`` brings another file's nodes.
         note: A remark the drawing shows (a types-only declaration, an alias).
         alias_of: For an ``alias`` node, the node it is the same object as.
+        opens: The parameter naming a config this node's class starts (``config`` of a workflow step that runs
+            another config: :func:`config_parameter`); blank for any other class. The page offers to open that config.
     """
 
     name: str
@@ -322,6 +369,7 @@ class Node:
     source_file: str = ""
     note: str = ""
     alias_of: str = ""
+    opens: str = ""
 
     def input(self, name: str) -> Optional[Socket]:
         return next((socket for socket in self.inputs if socket.name == name), None)
@@ -350,6 +398,85 @@ class Problem:
     loc: str
 
 
+@dataclass(frozen=True)
+class Scoped:
+    """The document read under scopes (:meth:`Document.under`).
+
+    Args:
+        model: Its drawing, each value a scope delivers to a card shown on that card.
+        problems: Every problem of that reading (:func:`check`'s).
+        changes: What differs from the drawing without a scope, ``{node: {new, params}}``. A node is ``new`` when
+            that drawing has none of its name, or has another thing there — another class, kind or place in the text:
+            the scope's block wrote it, so an edit by its name would not reach what is drawn. Of any other node,
+            ``params`` names each parameter whose value, reference or spelling differs, with the value it has without
+            the scope (``{param: {"was": value}}``; ``{}`` for a parameter that drawing does not have).
+        removed: The nodes of the drawing without a scope that this one leaves out.
+        values: The top-level plain values the scopes set that no card draws (``max_files: 20``), by key.
+
+    Read with a workflow step's settings (``passed``), every parameter they set is in ``changes`` with ``step: True``,
+    whether or not its value differs — an edit of it would not reach a run that is handed the step's — and ``was`` is
+    what it reads without the step, under the same scopes. A node the settings write is ``{new: True, step: True}``.
+    """
+
+    model: "Model"
+    problems: List[Problem]
+    changes: Dict[str, Dict[str, Any]]
+    removed: List[str]
+    values: Dict[str, Any]
+
+
+@dataclass(frozen=True)
+class RunnableList:
+    """A SEQUENCE: a runnable's list slot whose every item is a runnable written in place, run in list order — a
+    ``Sequence``'s ``steps``. The canvas draws the holder as a box around its members, chained by ``then`` wires; a
+    member is named by its position (``runnable.steps[2]``), and is added, removed and moved as an op list's member is.
+
+    Args:
+        holder: The node holding the list (``runnable``).
+        slot: The list's parameter (``steps``).
+        members: Its members in list order (``runnable.steps[0]``, …).
+    """
+
+    holder: str
+    slot: str
+    members: Tuple[str, ...]
+
+    @property
+    def name(self) -> str:
+        """The list as a request names it: ``runnable.steps``."""
+        return f"{self.holder}.{self.slot}"
+
+
+@dataclass(frozen=True)
+class StreamBox:
+    """A STREAM drawn as one box: its source, its ops in list order and the sink its records go to, left to right — the
+    way the records flow. A Stream whose ops are all written in place (and that holds at least an op or a source written
+    in place) is one; when a runnable holds it in a slot and holds ONE sink beside it (a ``DatasetProcessor``'s
+    ``stream`` and ``sink``), the box is the runnable's and the sink ends the chain. ``feed`` wires join the source to
+    the first op and the last op to the sink; the ops are named, added, removed and moved as any op list's members.
+
+    Args:
+        holder: The node the box is titled by and placed at: the runnable holding the stream, else the stream.
+        stream: The Stream node (``runnable.stream``).
+        slot: Its op list's parameter (``ops``).
+        members: The ops in list order (``runnable.stream.ops[0]``, …).
+        source: The source written in the stream's ``source`` slot; ``None`` when it is not written in place.
+        sink: The sink written in the holder's sink slot; ``None`` when the holder is the stream or holds none.
+    """
+
+    holder: str
+    stream: str
+    slot: str
+    members: Tuple[str, ...]
+    source: Optional[str] = None
+    sink: Optional[str] = None
+
+    @property
+    def name(self) -> str:
+        """The op list as a request names it: ``runnable.stream.ops``."""
+        return f"{self.stream}.{self.slot}"
+
+
 @dataclass
 class Model:
     """The drawing: nodes, wires, and what the document gets wrong.
@@ -363,6 +490,9 @@ class Model:
         inside: Per ``subgraph`` node of THIS level, the model of its inside (recursive); every node there
             carries its qualified name (``prep/grey``). A problem found inside is listed there AND here, so
             the top model's problems are every problem of the document.
+        sequences: The :class:`RunnableList` of THIS level, an inner one before the one that holds it (each is listed
+            once its members are built).
+        streams: The :class:`StreamBox` of THIS level, in document order.
     """
 
     nodes: List[Node] = field(default_factory=list)
@@ -370,6 +500,8 @@ class Model:
     problems: List[Problem] = field(default_factory=list)
     outputs: List[str] = field(default_factory=list)
     inside: Dict[str, "Model"] = field(default_factory=dict)
+    sequences: List[RunnableList] = field(default_factory=list)
+    streams: List[StreamBox] = field(default_factory=list)
 
     def node(self, name: str) -> Node:
         """The node named ``name`` on this level or inside any subgraph (a qualified name); a miss names the
@@ -402,6 +534,10 @@ class Model:
     def holder(self, name: str) -> Optional["Model"]:
         """The level whose nodes include ``name`` (``None`` when no level does)."""
         return next((level for level in self.levels() if any(node.name == name for node in level.nodes)), None)
+
+    def sequence(self, name: str) -> Optional[RunnableList]:
+        """The sequence ``name`` (``runnable.steps``) on any level, else ``None``."""
+        return next((each for level in self.levels() for each in level.sequences if each.name == name), None)
 
     def inside_of(self, name: str) -> "Model":
         """The inside of the subgraph node ``name`` (on any level); a ``KeyError`` when it is not one."""
@@ -839,10 +975,16 @@ def _entry_outputs(cls: type, instance: Any) -> List[Socket]:  # instance: the b
 #: output slot (``classes: [cat, dog]``), the key a record entry is read from (``input: image``).
 DELIVERED_LITERALLY = "delivered literally"
 
+#: The doc of a root's input for an ``optional_records`` entry: a record may lack it (recordstream checks its type only
+#: when a record carries it).
+OPTIONAL_RECORD_ENTRY = "optional: a record may lack this entry"
+
 
 def _describe_contract(kwargs: Dict[str, Any]) -> _Description:
     """A ``GraphContract``: one INPUT per declared output slot (required), then one per ``records`` entry (an ENTRY
-    socket, never required: an entry nothing is wired into is read under its own name), then one per ``optional`` slot
+    socket, never required: an entry nothing is wired into is read under its own name), then one per
+    ``optional_records`` entry (an entry a record may lack — wired and saved like a ``records`` entry, its socket says
+    it is optional), then one per ``optional`` slot
     (never required: the host has its own answer for a slot left unwired — wired, it is saved and checked like an
     output). NO output: what the contract's ``inputs`` declare is the host card's (:meth:`_Builder.root_host`), so the
     root draws only what is wired INTO it.
@@ -853,18 +995,25 @@ def _describe_contract(kwargs: Dict[str, Any]) -> _Description:
     wire.
     """
     raw_outputs, raw_optional, raw_delivered = kwargs.get("outputs"), kwargs.get("optional"), kwargs.get("delivered")
-    raw_records = kwargs.get("records")
+    raw_records, raw_optional_records = kwargs.get("records"), kwargs.get("optional_records")
     declared_outputs: Dict[str, Any] = raw_outputs if isinstance(raw_outputs, dict) else {}
     declared_optional: Dict[str, Any] = raw_optional if isinstance(raw_optional, dict) else {}
     declared_records: Dict[str, Any] = raw_records if isinstance(raw_records, dict) else {}
+    maybe_records: Dict[str, Any] = raw_optional_records if isinstance(raw_optional_records, dict) else {}
     inputs = [Socket(str(slot), _slot_kind(kind), required=True) for slot, kind in declared_outputs.items()]
     inputs += [Socket(str(entry), _entry_type(str(kind)), entry=str(entry)) for entry, kind in declared_records.items()]
+    inputs += [
+        Socket(str(entry), _entry_type(str(kind)), doc=OPTIONAL_RECORD_ENTRY, entry=str(entry))
+        for entry, kind in maybe_records.items()
+    ]
     inputs += [Socket(str(slot), _slot_kind(kind)) for slot, kind in declared_optional.items()]
     params = _params(GraphContract, kwargs, {"delivered"})
     delivered: Dict[str, Any] = raw_delivered if isinstance(raw_delivered, dict) else {}
     for slot, value in delivered.items():
         if value is not None and not _holds_fluid(value):
-            kind = declared_outputs.get(slot, declared_records.get(slot, declared_optional.get(slot, ANY)))
+            kind = declared_outputs.get(
+                slot, declared_records.get(slot, maybe_records.get(slot, declared_optional.get(slot, ANY)))
+            )
             params[str(slot)] = Param(str(slot), _slot_kind(kind), value, None, DELIVERED_LITERALLY, {}, True)
     return _Description(params, inputs, [], "", None, _NO_DECLARATION, None)
 
@@ -1028,6 +1177,26 @@ class _Derivation(NamedTuple):
 _Pending = Tuple[str, str, Reference, WireKind]
 #: What a key that is no parameter of a node answers where a parameter is asked for.
 _NO_PARAM = Param("", ANY, None, None)
+#: What :meth:`_Builder.value_of` answers for a key that names no plain value (``None`` is a value).
+_NO_VALUE = object()
+#: The tag of a null scalar — a parameter written with nothing after its colon (``settings:``).
+_NULL_TAG = "tag:yaml.org,2002:null"
+
+
+def _value_schema(value: Any) -> Dict[str, Any]:  # a plain document value of any shape
+    """The JSON-schema fragment a ``values`` card's field gets from the value it holds."""
+    if isinstance(value, bool):
+        return {"type": "boolean"}
+    for scalar, word in ((int, "integer"), (float, "number"), (str, "string")):
+        if isinstance(value, scalar):
+            return {"type": word}
+    if isinstance(value, (list, tuple)):  # an empty list is a list of names to fill in (``only: []``)
+        if all(isinstance(item, str) for item in value):
+            return {"type": "array", "items": {"type": "string"}}
+        return {"type": "array"}
+    if isinstance(value, dict):
+        return {"type": "object"}
+    return {}
 
 
 class _Builder:
@@ -1041,7 +1210,10 @@ class _Builder:
             inside may use too, so every level hands its references to the root, which resolves them once
             every level's nodes exist.
         values: The root's top-level PLAIN values by key (``limit: 3`` — nothing of a class inside), which a
-            parameter of any level may read with ``!ref:<key>`` (:meth:`value_references`).
+            parameter of any level may read with ``!ref:<key>``, or ``!ref:<key>.<sub>`` into a mapping
+            (:meth:`value_references`).
+        block_locs: Where each top-level plain MAPPING's value starts in the main file (``file:line:col``) — the
+            location of its ``values`` card, which :meth:`Document.set_param` patches.
     """
 
     def __init__(
@@ -1050,10 +1222,15 @@ class _Builder:
         prefix: str = "",
         pending: Optional[List[_Pending]] = None,
         values: Optional[Dict[str, Any]] = None,
+        block_locs: Optional[Mapping[str, str]] = None,
     ) -> None:
         self.path = path
         self.prefix = prefix
         self.values: Dict[str, Any] = {} if values is None else values
+        self.block_locs: Mapping[str, str] = {} if block_locs is None else block_locs
+        #: ``(block, key, card, parameter)`` of every parameter of this level reading a key of a ``values`` card,
+        #: wired once every card exists (:meth:`block_wires`).
+        self.block_reads: List[Tuple[str, str, str, str]] = []
         self.model = Model()
         self.instances: Dict[str, Any] = {}
         self.declarations: Dict[str, _Declaration] = {}
@@ -1063,6 +1240,11 @@ class _Builder:
         self.flow: Optional[_Flow] = None
         self.subflows: Dict[str, _Flow] = {}
         self.streams: List[Tuple[str, List[str]]] = []
+        #: per Stream that can be a box (:meth:`stream_candidate`): its source written in place, else ``None``
+        self.boxable: Dict[str, Optional[str]] = {}
+        #: per runnable that may hold a stream box (:meth:`hold_stream`): the cards it holds whole — written in its
+        #: slots or read there by ``!ref:<card>`` — decided once every card of the level is known (:meth:`stream_boxes`)
+        self.box_holders: List[Tuple[str, List[str]]] = []
         self.contract: Optional[str] = None
         self.host: Optional[Node] = None
         self.provided: Tuple[str, ...] = ()
@@ -1078,6 +1260,7 @@ class _Builder:
                 for key, value in doc.items()
                 if str(key) not in _TOP_LEVEL_NOT_NODES and not _holds_fluid(value)
             )
+            self.chain_values(doc)
             for key, value in doc.items():
                 key = str(key)
                 if key == "flow" and isinstance(value, dict):
@@ -1092,13 +1275,17 @@ class _Builder:
                     for sub, item in value.items():
                         if isinstance(item, Target):
                             self.add_marker(f"{key}.{sub}", item)
+                elif isinstance(value, dict) and value and key in self.values:
+                    self.add_block(key, value)
                 elif isinstance(value, list) and any(isinstance(item, Fluid) for item in value):
                     for index, item in enumerate(value):
                         if isinstance(item, Target):
                             self.add_marker(f"{key}[{index}]", item)
             if isinstance(doc.get("flow"), dict):
                 self.derive_flow(doc["flow"], str(doc.get("outputs", "") or ""))
+        self.stream_boxes()
         self.resolve_references()
+        self.block_wires()
         self.record_entry_wires()
         self.host_wires()
         if self.host is not None:
@@ -1188,14 +1375,20 @@ class _Builder:
             return node
         kind = _kind_of(cls)
         read = self.value_references(kind, kwargs)
-        described = _describe(cls, kind, {**kwargs, **{param: self.values[key] for param, key in read.items()}}, marker)
+        described = _describe(
+            cls, kind, {**kwargs, **{param: self.value_of(key) for param, key in read.items()}}, marker
+        )
         for param, key in read.items():
             if param in described.params:
                 described.params[param] = replace(described.params[param], ref=key)
+                block, _dot, rest = key.partition(".")
+                if rest and not self.prefix and isinstance(self.values.get(block), dict):
+                    self.block_reads.append((block, rest.partition(".")[0], name, param))
         node = Node(
             name, _dotted(cls), kind, described.params, described.inputs, described.outputs, loc, self.file_of(loc)
         )
         node.note = described.note
+        node.opens = config_parameter(node.class_path)
         self.model.nodes.append(node)
         self.instances[name] = described.instance
         self.declarations[name] = described.declaration
@@ -1217,7 +1410,146 @@ class _Builder:
         if kind == "engine" and members:
             self.streams.append((name, members))
             self.chain(members)
+        if kind == "engine":
+            self.stream_candidate(node, kwargs, members)
+        if kind == "runnable":
+            self.add_sequences(node, kwargs, cls)
+            self.hold_stream(node, kwargs)
         return node
+
+    # -- stream boxes ------------------------------------------------------------------------
+
+    def in_place(self, value: Any, name: str) -> bool:
+        """Is ``value`` a marker written in place as the node ``name`` (not an alias of one written elsewhere)?"""
+        return isinstance(value, Target) and self.seen.get(id(value)) == name
+
+    def stream_candidate(self, node: Node, kwargs: Dict[str, Any], members: Sequence[str]) -> None:
+        """Note the Stream ``node`` as a box (:class:`StreamBox`) when its ``ops`` list is empty, not written (it takes
+        one: an ``ops[0]`` input), or holds ops all written in place; anything else (a ``Pipeline``'s ``transforms``)
+        is drawn as before. A box with neither an op nor a source counts only once a runnable holds it
+        (:meth:`stream_boxes`): a new ``DatasetProcessor``'s Stream, its first op still to come."""
+        ops = kwargs.get("ops")
+        if ops is None and node.input("ops[0]") is not None:
+            ops = []
+        if not isinstance(ops, (list, tuple)):
+            return
+        items = list(ops)
+        if not all(self.in_place(item, f"{node.name}.ops[{index}]") for index, item in enumerate(items)):
+            return
+        if len(members) != len(items):
+            return
+        source_name = f"{node.name}.source"
+        source = source_name if self.in_place(kwargs.get("source"), source_name) else None
+        self.boxable[node.name] = source
+
+    def hold_stream(self, node: Node, kwargs: Dict[str, Any]) -> None:
+        """Note what the runnable ``node`` holds whole in its slots — a card written in place, or a card of its own read
+        by ``!ref:<card>`` (the shape of a graph made on the canvas: ``{stream: !ref:stream_2 , sink: !ref:sink}``) —
+        for :meth:`stream_boxes` to pick its stream and sink from. A runnable that holds a sequence holds no stream."""
+        if any(each.holder == node.name for each in self.model.sequences):
+            return
+        held = []
+        for key, value in kwargs.items():
+            if self.in_place(value, f"{node.name}.{key}"):
+                held.append(f"{node.name}.{key}")
+            elif isinstance(value, Reference) and "." not in str(value.target):
+                held.append(str(value.target))
+        self.box_holders.append((node.name, held))
+
+    def stream_holders(self) -> Dict[str, Tuple[str, Optional[str]]]:
+        """Per boxable Stream, the runnable that holds it and the sink that ends its chain: a runnable holding ONE
+        boxable Stream and at most one sink (``DatasetProcessor``'s ``stream`` and ``sink``), written in place or read
+        by ``!ref:``. A Stream two runnables read stays its own box (or card); so does every Stream of a runnable that
+        holds several streams or sinks."""
+        names = set(self.model.names())
+        chosen: Dict[str, List[Tuple[str, Optional[str]]]] = {}
+        for holder, held in self.box_holders:
+            streams = [name for name in held if name in self.boxable]
+            sinks = [name for name in held if name in names and self.model.node(name).kind == "sink"]
+            if len(streams) == 1 and len(sinks) <= 1:
+                chosen.setdefault(streams[0], []).append((holder, sinks[0] if sinks else None))
+        return {stream: holders[0] for stream, holders in chosen.items() if len(holders) == 1}
+
+    def stream_boxes(self) -> None:
+        """Every boxable Stream of the level as a :class:`StreamBox`, its ``feed`` wires drawn — except one written
+        in another node's source slot (a stream read by a stream), which stays a card in that node's column."""
+        read_as_source = {
+            wire.source for wire in self.model.wires if wire.kind == "ref" and _SOURCE_SLOT.match(wire.target_socket)
+        }
+        read_as_source |= {
+            str(ref.target) for _target, socket, ref, _kind in self.pending if _SOURCE_SLOT.match(socket)
+        }
+        holders = self.stream_holders()
+        for stream, source in self.boxable.items():
+            if stream in read_as_source:
+                continue
+            holder, sink = holders.get(stream, (stream, None))
+            members = next((tuple(names) for name, names in self.streams if name == stream), ())
+            if holder == stream and source is None and not members:
+                continue  # a Stream of its own holding nothing yet stays a card
+            box = StreamBox(holder, stream, "ops", members, source, sink)
+            self.model.streams.append(box)
+            self.feed_chain(box)
+
+    def feed_chain(self, box: StreamBox) -> None:
+        """The ``feed`` wires of a stream box: its source's records into its first op (straight into the sink when it
+        has no op), and its last op's into the sink. The source gets a ``record`` output and the sink a ``record``
+        input for them — the records a stream reads and writes, never a slot."""
+        ends: List[str] = [name for name in (box.source, *box.members, box.sink) if name is not None]
+        if box.source is not None:
+            source = self.model.node(box.source)
+            if source.output("record") is None:
+                source.outputs.append(Socket("record", RECORD, doc="the records it reads, into the stream's first op"))
+        if box.sink is not None:
+            sink = self.model.node(box.sink)
+            if sink.input("record") is None:
+                sink.inputs.insert(0, Socket("record", RECORD, doc="the records the stream ends with, written here"))
+        pairs = list(zip(ends, ends[1:]))
+        members = set(box.members)
+        for previous, current in pairs:
+            if previous in members and current in members:
+                continue  # two ops: their record wire is the op chain's (:meth:`chain`)
+            source, target = self.model.node(previous), self.model.node(current)
+            if source.output("record") is None or target.input("record") is None:
+                continue
+            self.model.wires.append(Wire(previous, "record", current, "record", "feed", RECORD))
+
+    def add_sequences(self, node: Node, kwargs: Dict[str, Any], cls: type) -> None:
+        """Each list parameter of the runnable ``node`` whose every item is a runnable written in place is a SEQUENCE
+        (:class:`RunnableList`): recorded, and its members chained by ``then`` wires. A list holding anything else (a
+        ``!ref:``, a value, a ``None``) is drawn as it was — one input per item. A :data:`RUNNABLE_LISTS` parameter
+        annotated as a list that is empty or not written is a sequence with no member: no field, a box to add to."""
+        hints = _hints(cls)
+        for parameter in _signature(cls):
+            key = parameter.name
+            if key not in RUNNABLE_LISTS or kwargs.get(key) not in (None, [], ()):
+                continue
+            if get_origin(_unwrap(hints.get(key, parameter.annotation))) not in (list, List):
+                continue
+            node.params.pop(key, None)
+            self.model.sequences.append(RunnableList(node.name, key, ()))
+        for key, value in kwargs.items():
+            if not isinstance(value, (list, tuple)) or not value or not all(isinstance(item, Target) for item in value):
+                continue
+            names = [f"{node.name}.{key}[{index}]" for index in range(len(value))]
+            if not all(self.seen.get(id(item)) == name for item, name in zip(value, names)):
+                continue  # an item that is an alias of a node written elsewhere is no member of its own
+            if not all(self.model.node(name).kind == "runnable" for name in names):
+                continue
+            self.model.sequences.append(RunnableList(node.name, key, tuple(names)))
+            self.then_chain(names)
+
+    def then_chain(self, members: Sequence[str]) -> None:
+        """A sequence's members: an ``after`` input and a ``then`` output on each, and a ``then`` wire from each to the
+        next — the order they run in, as :meth:`chain` draws a Stream's ops."""
+        for name in members:
+            node = self.model.node(name)
+            if node.input("after") is None:
+                node.inputs.insert(0, Socket("after", RUN, doc="runs after the runnable before it in the list"))
+            if node.output("then") is None:
+                node.outputs.insert(0, Socket("then", RUN, doc="the runnable after it in the list runs next"))
+        for previous, current in zip(members, members[1:]):
+            self.model.wires.append(Wire(previous, "then", current, "after", "then", RUN))
 
     def value_references(self, kind: NodeKind, kwargs: Dict[str, Any]) -> Dict[str, str]:
         """The parameters the document fills with ``!ref:<key>`` where ``<key>`` is a top-level plain value, each by
@@ -1230,8 +1562,67 @@ class _Builder:
         return {
             param: str(value.target)
             for param, value in kwargs.items()
-            if isinstance(value, Reference) and str(value.target) in self.values
+            if isinstance(value, Reference) and self.has_value(str(value.target))
         }
+
+    def chain_values(self, doc: Dict[Any, Any]) -> None:
+        """A top-level key that is a ``!ref:`` to another plain value IS that value
+        (``label_names: !ref:standards_names``, which a scope's block then sets to its own): ``!ref:label_names`` reads
+        it as the key it names, however many references stand between. A reference to a card, or round in a circle, is
+        never one."""
+        for _ in range(len(doc)):
+            added = False
+            for key, value in doc.items():
+                key = str(key)
+                if key in self.values or key in _TOP_LEVEL_NOT_NODES or not isinstance(value, Reference):
+                    continue
+                if self.has_value(str(value.target)):
+                    self.values[key] = self.value_of(str(value.target))
+                    added = True
+            if not added:
+                return
+
+    def has_value(self, key: str) -> bool:
+        """Does ``key`` name a top-level plain value — ``limit``, or a key inside a mapping, ``standardize.only``?"""
+        return self.value_of(key, _NO_VALUE) is not _NO_VALUE
+
+    def value_of(self, key: str, missing: Any = None) -> Any:  # a document value of any shape
+        """The plain value ``key`` names: a top-level key, then one key of a mapping per dotted part."""
+        head, *rest = key.split(".")
+        value = self.values.get(head, missing)
+        for part in rest:
+            if not isinstance(value, dict) or part not in value:
+                return missing
+            value = value[part]
+        return value
+
+    def add_block(self, key: str, mapping: Dict[Any, Any]) -> Node:
+        """A ``values`` card for the top-level plain mapping ``key``: a field and an output per key of it (the field
+        sets the key, the output is wired to every parameter that reads it, :meth:`block_wires`)."""
+        loc = self.block_locs.get(key, "")
+        params: Dict[str, Param] = {}
+        outputs: List[Socket] = []
+        for sub, value in mapping.items():
+            sub = str(sub)
+            schema = _value_schema(value)
+            kind = ANY if value is None or value == [] else _param_type(schema)
+            params[sub] = Param(sub, _param_type(schema), value, value, f"{key}.{sub}", schema, spelled=True)
+            outputs.append(Socket(sub, kind, doc=f"!ref:{key}.{sub}"))
+        node = Node(key, "", "values", params, [], outputs, loc, self.file_of(loc) if loc else "")
+        self.model.nodes.append(node)
+        return node
+
+    def block_wires(self) -> None:
+        """A wire from each ``values`` card's key to every parameter that reads it with ``!ref:<card>.<key>`` — the
+        field keeps the value (it was described and built with it); the wire says where it comes from. No meet test:
+        the constructor took the value, and a refusal of it is already the card's problem."""
+        names = set(self.model.names())
+        for block, key, card, param in self.block_reads:
+            if block not in names or card not in names:
+                continue
+            output = self.model.node(block).output(key)
+            if output is not None:
+                self.model.wires.append(Wire(block, key, card, param, "ref", output.type))
 
     def wire_value(self, node: Node, key: str, value: Any, kind: NodeKind, members: List[str]) -> None:
         """A nested marker, a reference, or a container of them under ``key`` → child nodes and wires."""
@@ -1319,10 +1710,14 @@ class _Builder:
         for target_name, socket, ref, kind in self.pending:
             target = self.model.node(target_name)
             wanted = str(ref.target)
+            if self.read_from_card(target, socket, wanted):
+                continue
+            if wanted not in names and self.read_as_value(target, socket, wanted):
+                continue
             if wanted not in names:
                 what = (
                     f"names the top-level value {wanted}, and a card is wired here"
-                    if wanted in self.values
+                    if self.has_value(wanted)
                     else "names no node and no top-level value"
                 )
                 self.problem(
@@ -1331,6 +1726,31 @@ class _Builder:
                 )
                 continue
             self.wire_into(self.model.node(wanted), target, socket, kind)
+
+    def read_as_value(self, target: Node, socket: str, wanted: str) -> bool:
+        """Is ``!ref:<wanted>`` at ``socket`` the top-level plain value ``wanted``, in a place that takes a value — a
+        list member (``sets: [!ref:folder]``) or an entry of a map (``train_config: {lr: !ref:learning_rate}``) of a
+        parameter, never a slot a class declares for a card (``source:``, ``ops``: a source's slot is not filled by a
+        value)? Nothing is wired for it: confluid hands the value over, as it does for a field."""
+        if not self.has_value(wanted):
+            return False
+        declared = target.input(socket)
+        return declared is None or declared.type == ANY
+
+    def read_from_card(self, target: Node, socket: str, wanted: str) -> bool:
+        """Wire ``!ref:<card>.<key>`` — written where no field reads it (an entry of a mapping, a slot) — from the
+        ``values`` card's output ``key``; answer whether it did. Only on the top level: a card is a top-level key."""
+        head, _dot, rest = wanted.partition(".")
+        if not rest or SEPARATOR in target.name or head not in self.model.names():
+            return False
+        card = self.model.node(head)
+        output = card.output(rest.partition(".")[0]) if card.kind == "values" else None
+        if output is None:
+            return False
+        if target.input(socket) is None and socket not in target.params:
+            target.inputs.append(Socket(socket, ANY))
+        self.model.wires.append(Wire(card.name, output.name, target.name, socket, "ref", output.type))
+        return True
 
     def record_entry_wires(self) -> None:
         """A root's record entry read from a KEY (``delivered: {input: image}``) is drawn as a wire from the card that
@@ -1728,6 +2148,7 @@ def _load_document(
     build: bool = False,
     solidify: bool = False,
     scopes: Optional[List[str]] = None,
+    settled: bool = False,
 ) -> Tuple[Any, List[Path]]:
     """``confluid.load(until="document")`` of the graph as the FILE it is — its path — with every text the editor
     holds, the graph's own among them, handed over as ``texts=``. confluid parses a held text in place of the file
@@ -1748,11 +2169,13 @@ def _load_document(
     consumer loads to, and the only one where a top-level key is handed to a same-named constructor
     parameter. ``solidify=True`` adds the finish, which is what a RUN needs (:meth:`Document.load`).
 
-    ``scopes`` are the scopes the load runs under (``recordstream run --scope``'s): a full run's, never the model's.
+    ``scopes`` are the scopes the load runs under (``recordstream run --scope``'s): a full run's, and a drawing's under
+    scopes (:meth:`Document.under`) — never the document's own model. ``settled=True`` stops with every value delivered
+    to the markers that take it (a top-level key broadcast into a same-named parameter), no object built.
 
     The load runs under :data:`_DISK_LOCK`: an included file the editor does not hold is read from disk, and a save
     (of another graph including the same file) is never read half-written."""
-    until: Literal["objects", "document"] = "objects" if build else "document"  # ``solidify`` acts at "objects" only
+    until: Literal["objects", "document", "settled"] = "objects" if build else "settled" if settled else "document"
     with _DISK_LOCK:
         doc, paths = confluid.load(
             path.resolve(), until=until, solidify=solidify, return_paths=True, texts=texts, scopes=scopes
@@ -1894,6 +2317,48 @@ def _entry(path: Path, texts: Mapping[Path, str], settings: Optional[Path]) -> T
     return wrapper, {**texts, wrapper: text}
 
 
+def passed_over(
+    graph: Path, entry: Path, texts: Mapping[Path, str], passed: Mapping[str, Any]
+) -> Tuple[Path, Mapping[Path, str]]:  # passed: a setting's value of any YAML type
+    """What confluid loads for ``entry`` (the graph, or the graph with its settings) with ``passed`` laid over it: the
+    settings a workflow step runs the graph with (``recordstream run <graph> key=value``), as a HELD text included
+    after ``entry`` — a line each, ``runnable.workers: auto`` reaching the node as a settings file's line does — so a
+    passed value wins over the graph's, a scope's included, as a command-line key does (measured 2026-12-02 on a
+    dataset conversion: the same values both ways, with and without its scope). Nothing is written; each value is
+    spelled as JSON, so its type is the one the step holds."""
+    folder = Path(graph).resolve().parent
+    stem = Path(graph).stem
+    held = folder / f".{stem}.passed.yaml"
+    wrapper = folder / f".{stem}.run.yaml"
+    lines = "".join(f"{json.dumps(str(key))}: {json.dumps(_jsonable(value))}\n" for key, value in passed.items())
+    including = f"include: [{json.dumps(str(Path(entry).resolve()))}, {json.dumps(str(held))}]\n"
+    return wrapper, {**texts, held: lines, wrapper: including}
+
+
+def _jsonable(value: Any) -> Any:  # a passed setting's value → what json can spell: a Path or another object as text
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(item) for item in value]
+    if isinstance(value, Mapping):
+        return {str(key): _jsonable(item) for key, item in value.items()}
+    return str(value)
+
+
+@functools.lru_cache(maxsize=1)
+def _config_parameters() -> Dict[str, str]:
+    """``{class path: parameter}`` of every class an installed package registers as starting another config
+    (liquifai's ``liquifai.config_refs`` entry points — a workflow step that runs a config), read once per process."""
+    from liquifai.completion.config_refs import reference_names  # stdlib-only at import
+
+    return {owner: sorted(parameters)[0] for owner, parameters in reference_names().items() if parameters}
+
+
+def config_parameter(class_path: str) -> str:
+    """The parameter of ``class_path`` that names a config it starts, or ``""`` (:func:`_config_parameters`)."""
+    return _config_parameters().get(class_path, "") if class_path else ""
+
+
 def _settings_texts(graph: Path) -> Dict[Path, str]:
     """The settings file beside ``graph`` as a held text — ``{}`` when there is none (under :data:`_DISK_LOCK`)."""
     beside = settings_path_of(graph)
@@ -1935,31 +2400,49 @@ def _apply_settings(model: Model, path: Path, texts: Mapping[Path, str], setting
     model.problems.extend(Problem(message, loc) for message, loc in problems)
 
 
-def derive(path: Path, texts: Mapping[Path, str], settings: Optional[Path] = None) -> _Derivation:
+def derive(
+    path: Path,
+    texts: Mapping[Path, str],
+    settings: Optional[Path] = None,
+    scopes: Optional[List[str]] = None,
+    passed: Optional[Mapping[str, Any]] = None,  # a workflow step's settings, of any YAML type
+) -> _Derivation:
     """The model of the document at ``path`` as the texts spell it — never raises.
+
+    ``scopes`` are the scopes the document is read under (``recordstream run --scope``'s): the drawing is then of the
+    document with their blocks applied — what a run under them builds. Without any, no scope block is applied.
+    ``passed`` are the settings a workflow step hands the graph, laid over it as a run's are (:func:`passed_over`).
 
     ``settings`` is the graph's settings file when its text is among ``texts`` (resolved, as every key): the graph is
     then loaded with the settings over it (:func:`_entry`), each setting shows on its node, and a line that is none of
     the graph's settings is a located problem (:func:`_apply_settings`). Every message and location names the graph or
     the settings file — never the held document that joins them."""
     entry, loaded = _entry(path, texts, settings)
+    joined = {entry.resolve()}  # the held documents confluid reads on the graph's behalf: never one of its files
+    if passed:
+        entry, handed = passed_over(path, entry, loaded, passed)
+        joined |= {held.resolve() for held in set(handed) - set(loaded)}
+        loaded = handed
     try:
-        doc, included = _load_document(entry, loaded)
+        doc, included = _load_document(entry, loaded, scopes=scopes)
     except Exception as exc:  # noqa: BLE001 — every failure to load is reported as a problem
         problem = _load_problem(path, exc, texts=loaded)
         return _Derivation(Model(problems=[problem]), {}, None, [], None, (), [path.resolve()], {})
-    derivation = _Builder(path).derive(doc)
-    aside = {path.resolve(), entry.resolve()} | ({settings} if settings is not None else set())
+    derivation = _Builder(path, block_locs=_block_locs(path, texts)).derive(doc)
+    _interpolation_wires(derivation.model, path, texts)
+    aside = {path.resolve()} | joined | ({settings} if settings is not None else set())
     files = [path.resolve()] + [p for p in included if p not in aside]
     if settings is not None:
         _apply_settings(derivation.model, path, texts, settings)
+    if not derivation.model.problems:
+        _handed_by_name(derivation.model, doc, entry, loaded, scopes, path, texts)
     if not derivation.model.problems:
         # The document stage keeps the markers, so it can derive a document that does not BUILD — a
         # top-level key handed to a same-named constructor parameter, measured 2026-09-28 on a contract
         # placed before a flow whose ``outputs:`` line the contract then received. Only when deriving
         # found nothing, so one defect is one message.
         try:
-            _load_document(entry, loaded, build=True)
+            _load_document(entry, loaded, build=True, scopes=scopes)
         except Exception as exc:  # noqa: BLE001 — every failure to build is reported as a problem
             known = [*files, *([settings] if settings is not None else [])]
             problem = _load_problem(path, exc, "does not build", texts=loaded, included=known)
@@ -1968,8 +2451,381 @@ def derive(path: Path, texts: Mapping[Path, str], settings: Optional[Path] = Non
 
 
 # ================================================================================================
+# a drawing under scopes
+# ================================================================================================
+
+
+def _by_name(model: Model) -> Dict[str, Node]:
+    """Every node of every level, by its qualified name."""
+    return {node.name: node for level in model.levels() for node in level.nodes}
+
+
+def _spelled_value(value: Any) -> str:  # any document value → a text two loads of it agree on
+    return json.dumps(value, default=repr)
+
+
+def _delivered_values(
+    path: Path, entry: Path, texts: Mapping[Path, str], scopes: Optional[List[str]]
+) -> Dict[Tuple[str, str], Any]:  # {(node, param): the value, of any YAML type}
+    """What each card's parameter is HANDED under ``scopes``: confluid's settled document, where a top-level key has
+    reached every same-named parameter — plain values only. Empty when the document does not settle."""
+    try:
+        doc, _included = _load_document(entry, texts, scopes=scopes, settled=True)
+        model = _Builder(path, block_locs=_block_locs(path, texts)).derive(doc).model
+    except Exception:  # noqa: BLE001 — a document that does not settle delivers nothing; its problems say why
+        return {}
+    return {
+        (name, param.name): param.value
+        for name, node in _by_name(model).items()
+        for param in node.params.values()
+        if not _holds_fluid(param.value)
+    }
+
+
+def _deliver(
+    model: Model, plain: Mapping[Tuple[str, str], Any], scoped: Mapping[Tuple[str, str], Any]
+) -> Dict[Tuple[str, str], Any]:
+    """Show on the cards of ``model`` every value the scopes change by DELIVERY — a top-level key a scope sets reaches
+    a parameter no line of its card spells, which the document stage does not show — and answer what each such
+    parameter was handed without them. ``plain`` and ``scoped`` are :func:`_delivered_values` of both readings."""
+    nodes = _by_name(model)
+    was: Dict[Tuple[str, str], Any] = {}
+    for (name, param), value in scoped.items():
+        if (name, param) not in plain or _spelled_value(plain[(name, param)]) == _spelled_value(value):
+            continue
+        node = nodes.get(name)
+        if node is None or param not in node.params:
+            continue
+        was[(name, param)] = plain[(name, param)]
+        node.params[param] = replace(node.params[param], value=value, spelled=True)
+    return was
+
+
+def _scope_changes(
+    plain: Model, scoped: Model, delivered: Mapping[Tuple[str, str], Any]
+) -> Tuple[Dict[str, Dict[str, Any]], List[str]]:
+    """:attr:`Scoped.changes` and :attr:`Scoped.removed` of ``scoped`` against ``plain``; ``delivered`` names the
+    parameters a scope changes by delivery, with what each was handed without it (:func:`_deliver`)."""
+    before, after = _by_name(plain), _by_name(scoped)
+    changes: Dict[str, Dict[str, Any]] = {}
+    for name, node in after.items():
+        was = before.get(name)
+        if was is None or (was.class_path, was.kind, was.loc) != (node.class_path, node.kind, node.loc):
+            changes[name] = {"new": True, "params": {}}
+            continue
+        params: Dict[str, Dict[str, Any]] = {}
+        for param, now in node.params.items():
+            old = was.params.get(param)
+            if (name, param) in delivered:
+                params[param] = {"was": delivered[(name, param)]}
+            elif old is None:
+                params[param] = {}
+            elif _spelled_value([old.value, old.ref, old.spelled]) != _spelled_value([now.value, now.ref, now.spelled]):
+                params[param] = {"was": old.value}
+        if params:
+            changes[name] = {"new": False, "params": params}
+    return changes, [name for name in before if name not in after]
+
+
+#: The head of the value a passed setting is replaced by to find what it reaches (:func:`_under_step`).
+_STEP_MARK = "streamstudio-step-setting-"
+
+
+def _under_step(
+    path: Path,
+    entry: Path,
+    texts: Mapping[Path, str],
+    scopes: Optional[List[str]],
+    passed: Mapping[str, Any],  # a workflow step's settings, of any YAML type
+    plain: Mapping[Tuple[str, str], Any],
+    without: Tuple[Model, Mapping[Tuple[str, str], Any]],
+    handed: Model,
+) -> Tuple[Dict[str, Dict[str, Any]], List[str]]:
+    """Show on the cards of ``handed`` (the drawing with the ``passed`` settings) every value they hand over, and answer
+    what they set, in :attr:`Scoped.changes`' and :attr:`Scoped.removed`'s shapes, each marked ``step``. ``plain`` is
+    what the cards are handed with neither scope nor step; ``without`` the drawing under ``scopes`` alone and what its
+    cards are handed.
+
+    What a setting REACHES is found by loading once more with each value replaced by a mark of its own: a step that
+    hands a card the value its file already spells still sets it, which no comparison of the two readings shows."""
+    drawing, scoped = without
+    delivered = _delivered_values(path, *passed_over(path, entry, texts, passed), scopes)
+    marked = {key: f"{_STEP_MARK}{index}" for index, key in enumerate(passed)}
+    reached = {
+        at
+        for at, value in _delivered_values(path, *passed_over(path, entry, texts, marked), scopes).items()
+        if _STEP_MARK in _spelled_value(value)
+    }
+    _deliver(handed, plain, delivered)
+    changes, removed = _scope_changes(drawing, handed, _deliver(handed, scoped, delivered))
+    for change in changes.values():
+        change["params"] = {param: {**found, "step": True} for param, found in change["params"].items()}
+        if change["new"]:
+            change["step"] = True
+    before, after = _by_name(drawing), _by_name(handed)
+    for name, param in sorted(reached):
+        node, was = after.get(name), before.get(name)
+        if node is None or param not in node.params or changes.get(name, {}).get("new"):
+            continue
+        if (name, param) in delivered:
+            node.params[param] = replace(node.params[param], value=delivered[(name, param)], spelled=True)
+        found: Dict[str, Any] = {"step": True}
+        if (name, param) in scoped:
+            found["was"] = scoped[(name, param)]
+        elif was is not None and param in was.params:
+            found["was"] = was.params[param].value
+        changes.setdefault(name, {"new": False, "params": {}})["params"][param] = found
+    return changes, removed
+
+
+def _undrawn_values(
+    path: Path, entry: Path, texts: Mapping[Path, str], scopes: List[str], model: Model
+) -> Dict[str, Any]:  # {top-level key: its value, of any YAML type}
+    """:attr:`Scoped.values`: the top-level plain values ``scopes`` set or change that ``model`` draws no card for."""
+    try:
+        plain, _ = _load_document(entry, texts)
+        scoped, _ = _load_document(entry, texts, scopes=scopes)
+    except Exception:  # noqa: BLE001 — a document that does not load sets nothing; its problems say why
+        return {}
+    if not isinstance(plain, dict) or not isinstance(scoped, dict):
+        return {}
+    drawn = {name.split(".")[0].split("[")[0] for name in model.names()}
+    return {
+        str(key): value
+        for key, value in scoped.items()
+        if str(key) not in _TOP_LEVEL_NOT_NODES
+        and str(key) not in drawn
+        and not _holds_fluid(value)
+        and (key not in plain or _spelled_value(plain[key]) != _spelled_value(value))
+    }
+
+
+# ================================================================================================
 # the check
 # ================================================================================================
+
+
+def _block_locs(path: Path, texts: Mapping[Path, str]) -> Dict[str, str]:
+    """Where each top-level MAPPING of the main file starts (``file:line:col``, 1-based, at its first key or its
+    ``{``) — a ``values`` card's location; empty for a text that does not compose."""
+    key = path.resolve()
+    try:
+        text = texts[key] if key in texts else key.read_text(encoding="utf-8")
+        root = YamlText(text).root
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return {}
+    if not isinstance(root, yaml.MappingNode):
+        return {}
+    return {
+        str(name.value): f"{key}:{value.start_mark.line + 1}:{value.start_mark.column + 1}"
+        for name, value in root.value
+        if isinstance(name, yaml.ScalarNode) and isinstance(value, yaml.MappingNode)
+    }
+
+
+#: ``${<card>.<key>`` inside a value: what :func:`_interpolation_wires` draws from a ``values`` card.
+_INTERPOLATION = re.compile(r"\$\{([A-Za-z_]\w*)\.([A-Za-z_]\w*)")
+
+
+def _plain_scalars(node: yaml.Node) -> List[yaml.ScalarNode]:
+    """The untagged scalars of ``node`` — never inside a marker, a ``!ref:`` or any other tagged node (a nested
+    marker is a card of its own, with its own wires)."""
+    if str(node.tag).startswith("!"):
+        return []
+    if isinstance(node, yaml.ScalarNode):
+        return [node]
+    if isinstance(node, yaml.MappingNode):
+        return [scalar for _key, value in node.value for scalar in _plain_scalars(value)]
+    if isinstance(node, yaml.SequenceNode):
+        return [scalar for item in node.value for scalar in _plain_scalars(item)]
+    return []
+
+
+def _interpolation_wires(model: Model, path: Path, texts: Mapping[Path, str]) -> None:
+    """A ``text`` wire from a ``values`` card's key to every parameter of a top-level card whose value spells
+    ``${<card>.<key>}`` (``settings: {runnable.workers: "${standardize.workers}"}``) — read from the main file's text,
+    since the document stage has already put the value in its place."""
+    cards = {node.name: node for node in model.nodes if node.kind == "values"}
+    key = path.resolve()
+    if not cards:
+        return
+    try:
+        text = YamlText(texts[key] if key in texts else key.read_text(encoding="utf-8"))
+        text.root
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return
+    drawn = _wire_ends(model)
+    for node in list(model.nodes):
+        if not node.loc or node.kind in ("values", "alias", "host", "boundary"):
+            continue
+        file, line, col = _split_loc(node.loc)
+        if Path(file).resolve() != key:
+            continue
+        try:
+            marker = text.node_at(line, col)
+        except (LookupError, ValueError):
+            continue
+        if not isinstance(marker, yaml.MappingNode):
+            continue
+        for name, value in marker.value:
+            param = str(name.value) if isinstance(name, yaml.ScalarNode) else ""
+            if param not in node.params and node.input(param) is None:
+                continue
+            for scalar in _plain_scalars(value):
+                for found in _INTERPOLATION.finditer(scalar.value):
+                    card = cards.get(found.group(1))
+                    output = card.output(found.group(2)) if card is not None else None
+                    ends = (found.group(1), found.group(2), node.name, param)
+                    if output is not None and ends not in drawn:
+                        model.wires.append(Wire(*ends, "text", output.type))
+                        drawn.add(ends)
+
+
+def _markers_of(value: Any) -> Iterator[Target]:  # any settled document value
+    """Every marker in ``value``, at any depth: inside lists, mappings and other markers' parameters."""
+    if isinstance(value, Target):
+        yield value
+        for item in value.kwargs.values():
+            yield from _markers_of(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _markers_of(item)
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _markers_of(item)
+
+
+def _reads_a_key(value: Any) -> bool:  # a document-stage value of any shape
+    """Whether ``value`` reads another key (``!ref:folder``) anywhere inside it — and holds no card."""
+    if isinstance(value, Reference):
+        return True
+    if isinstance(value, Target):
+        return False
+    if isinstance(value, (list, tuple)):
+        return any(_reads_a_key(item) for item in value)
+    if isinstance(value, dict):
+        return any(_reads_a_key(item) for item in value.values())
+    return False
+
+
+def _reference_spelling(value: Any) -> str:  # a document-stage value of any shape
+    """``value`` as the text spells it, each reference as ``!ref:<key>``: ``[!ref:folder]``, ``{lr: !ref:rate}``."""
+    if isinstance(value, Reference):
+        return f"!ref:{value.target}"
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_reference_spelling(item) for item in value) + "]"
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{key}: {_reference_spelling(item)}" for key, item in value.items()) + "}"
+    return json.dumps(value, default=repr)
+
+
+def _handed_cards(value: Any, key: Any) -> Optional[List[Target]]:  # a parameter's and a top-level key's settled value
+    """The cards ``value`` is made of when it IS the top-level key's — the same marker, or a list of the same markers,
+    as confluid hands them over (measured: the list is a copy, its members the key's own objects). ``None`` when it
+    holds no card or other ones."""
+    if isinstance(value, Target):
+        return [value] if value is key else None
+    if isinstance(value, (list, tuple)) and isinstance(key, (list, tuple)) and value and len(value) == len(key):
+        if all(isinstance(item, Target) and item is own for item, own in zip(value, key)):
+            return list(value)
+    return None
+
+
+def _handed_by_name(
+    model: Model,
+    document: Any,
+    entry: Path,
+    texts: Mapping[Path, str],
+    scopes: Optional[List[str]],
+    path: Path,
+    graph_texts: Mapping[Path, str],
+) -> None:  # document: the loaded document, a mapping or a root marker
+    """Show what confluid hands a parameter BY ITS NAME: a top-level key reaches every same-named parameter its card
+    spells nothing for (``pattern: [...]``, ``sets: [!class:…]`` beside a ``FileSelection``), which
+    the document stage the model is derived at does not show — measured 2026-12-03, a file selection's card read
+    ``pattern = **/*`` and an unwired ``sets`` while a run read the config's globs and its dataset.
+
+    Read from confluid's own ``settled`` reading of the same texts and scopes, never a rule of the editor's: a parameter
+    no line of its card spells that the settled reading fills with the top-level key's value is marked
+    :attr:`Param.by_name` — a plain value laid on the card, a card handed over drawn as a ``named`` wire from it. A
+    value that equals the key's but came another way (a parent's block, a setting) is not the key's: a setting is
+    spelled by then (:func:`_apply_settings`), and a card must be the key's very object. A field the graph's ``app:``
+    block names stays a setting the form sets (:meth:`Document.set_param` writes it to the settings file), so it is
+    left as it is. A document that does not settle shows nothing more; its problems say why."""
+    if not isinstance(document, dict):
+        return
+    keys = {str(key) for key in document if str(key) not in _TOP_LEVEL_NOT_NODES}
+    if not keys:
+        return
+    try:
+        settled, _included = _load_document(entry, texts, scopes=scopes, settled=True)
+    except Exception:  # noqa: BLE001 — a document that does not settle hands nothing over; its problems say why
+        return
+    if not isinstance(settled, dict):
+        return
+    at: Dict[str, Node] = {}
+    for level in model.levels():
+        for node in level.nodes:
+            if node.loc and node.kind not in ("alias", "host", "boundary"):
+                at.setdefault(node.loc, node)
+    declared: Optional[Declared] = None
+    if "app" in document:
+        key_path = path.resolve()
+        try:
+            graph_text = graph_texts[key_path] if key_path in graph_texts else key_path.read_text(encoding="utf-8")
+            declared = settings_declared(graph_text, path, model)
+        except (OSError, UnicodeDecodeError, ValueError):
+            declared = None
+    drawn = _wire_ends(model)
+    # the slots the text already wires (``source: !ref:x``, a marker written in place): the card's own, never the key's
+    wired = {(wire.target, wire.target_socket.split("[")[0]) for level in model.levels() for wire in level.wires}
+    seen: Set[int] = set()
+    for marker in (found for value in settled.values() for found in _markers_of(value)):
+        if id(marker) in seen:
+            continue
+        seen.add(id(marker))
+        taker = at.get(format_yaml_loc(marker))
+        if taker is None:
+            continue
+        holder = model.holder(taker.name) or model
+        for param, value in marker.kwargs.items():
+            param = str(param)
+            known = taker.params.get(param)
+            # a named SLOT (``ConcatSource.sources``) is an input socket, ``sources[0]`` for a list, and no field
+            slot = taker.input(param) or taker.input(f"{param}[0]")
+            if param not in keys or param not in settled or (known is None and slot is None):
+                continue
+            if (known is not None and (known.spelled or known.ref)) or (taker.name, param) in wired:
+                continue
+            if declared is not None and declared.field(taker.name, param) is not None:
+                continue
+            key = settled[param]
+            cards = _handed_cards(value, key)
+            if cards is not None:
+                sources = [at[loc] for loc in map(format_yaml_loc, cards) if loc in at]
+                # a wire joins two cards of one level: a top-level card reaching inside a subgraph is not drawn
+                if len(sources) != len(cards) or any(model.holder(source.name) is not holder for source in sources):
+                    continue
+                listed = known is None and slot is not None and slot.name != param
+                accepted = (slot.type,) if slot is not None else _schema_types(cast(Param, known).schema)
+                for index, source in enumerate(sources):
+                    output = _Builder.choose_output(source, accepted)
+                    if output is None:
+                        continue
+                    socket = f"{param}[{index}]" if listed else param
+                    if taker.input(socket) is None and socket not in taker.params:
+                        taker.inputs.append(Socket(socket, output.type))
+                    ends = (source.name, output.name, taker.name, socket)
+                    if ends not in drawn:
+                        holder.wires.append(Wire(*ends, "named", output.type))
+                        drawn.add(ends)
+                if known is not None:
+                    taker.params[param] = replace(
+                        known, by_name=param, by_name_cards=tuple(source.name for source in sources)
+                    )
+            elif known is not None and not _holds_fluid(value) and _spelled_value(value) == _spelled_value(key):
+                spelled = _reference_spelling(document.get(param)) if _reads_a_key(document.get(param)) else ""
+                taker.params[param] = replace(known, value=value, by_name=param, by_name_spelled=spelled)
 
 
 def check(derivation: _Derivation, path: Path) -> List[Problem]:
@@ -2001,6 +2857,48 @@ def _dangling(model: Model) -> List[Problem]:
                 continue  # a wire WAS drawn to it and refused: that problem is already reported
             out.append(Problem(_unwired(node, socket), node.loc))
     return out
+
+
+def _with_parents(node: yaml.Node) -> Iterator[Tuple[yaml.Node, Union[str, int, None], yaml.Node]]:
+    """Every node under ``node`` with the collection holding it and its place there — a mapping's key, a list's
+    index — depth first."""
+    if isinstance(node, yaml.MappingNode):
+        for key, value in node.value:
+            place = key.value if isinstance(key, yaml.ScalarNode) else None
+            yield node, place, value
+            yield from _with_parents(value)
+    elif isinstance(node, yaml.SequenceNode):
+        for index, value in enumerate(node.value):
+            yield node, index, value
+            yield from _with_parents(value)
+
+
+def _holder_of(root: yaml.MappingNode, marker: yaml.Node) -> Optional[Tuple[yaml.MappingNode, str]]:
+    """The mapping holding ``marker`` as a value, and its key there — ``None`` when no mapping does."""
+    for parent, place, value in _with_parents(root):
+        if value is marker and isinstance(parent, yaml.MappingNode) and isinstance(place, str):
+            return parent, place
+    return None
+
+
+def _pair_of(mapping: yaml.MappingNode, key: str) -> Tuple[yaml.ScalarNode, yaml.Node]:
+    found = YamlText.pair(mapping, key)
+    assert found is not None
+    return found
+
+
+def _inside(node: yaml.Node, container: yaml.Node) -> bool:
+    """Is ``node`` written inside ``container`` (or is it)?"""
+    return container.start_mark.index <= node.start_mark.index and node.end_mark.index <= container.end_mark.index
+
+
+def _scalars(node: yaml.Node) -> Iterator[yaml.ScalarNode]:
+    """Every scalar of ``node``, at any depth."""
+    if isinstance(node, yaml.ScalarNode):
+        yield node
+    for _parent, _place, value in _with_parents(node):
+        if isinstance(value, yaml.ScalarNode):
+            yield value
 
 
 def _unwired(node: Node, socket: Socket) -> str:
@@ -2035,6 +2933,7 @@ def _contract_problems(derivation: _Derivation) -> List[Problem]:
         records=_contract_slots(root, "records"),
         delivered=delivered,
         optional=_contract_slots(root, "optional"),
+        optional_records=_contract_slots(root, "optional_records"),
     )
     try:
         contract.check_declaration()
@@ -2126,6 +3025,13 @@ ALREADY_EXISTS = "{path} already exists — pick another name, or open it with F
 #: ``remove_wires``); the page shows it in a toast as it is, and nothing is drawn or written. A Stream's record
 #: wires ARE its ``ops:`` order, and a member of an op list is placed by its position in it.
 WIRE_CHANGES_ORDER = "This wire would change the order of the steps — the editor can't save that yet."
+#: A ``then`` wire IS a sequence's order (:class:`RunnableList`): it changes when a member is moved, never as a wire.
+WIRE_IS_THE_ORDER = "This wire is the order of the sequence — drag a runnable to another place in its box to change it."
+#: A ``feed`` wire IS a stream's shape (:class:`StreamBox`): its source, its ops' order and its sink say where it runs.
+WIRE_IS_THE_STREAM = (
+    "This wire is how the stream's records flow — set its source with Set source…, drag an op to another place in its "
+    "box, or change the sink on its card."
+)
 #: A flow's wires are its steps' ``from:`` / ``bind:`` / gates, which no route writes yet.
 WIRE_IN_A_FLOW = "The editor can't save wires in this kind of graph yet."
 #: Any other wire there is no spelling for yet.
@@ -2141,6 +3047,14 @@ WIRE_ENTRY_ONLY = "Only a record entry — like a source's image — can be wire
 #: A ``host`` wire is where the host puts what it hands in (``_Builder.host_wires``): no text spells it, so no edit
 #: takes it out.
 WIRE_FROM_THE_HOST = "The host fills this when it runs the graph — it isn't a wire you can remove."
+#: A ``named`` wire is confluid handing a top-level key to a same-named parameter (:func:`_handed_by_name`): the key's
+#: NAME is the wire, so no edit of a card takes it out.
+WIRE_BY_NAME = (
+    "The top-level key {key} reaches this parameter by its name — rename or remove {key} in the text tab to undo it."
+)
+#: A field confluid fills by its name from a top-level key: the key may feed several cards, and a value spelled on one
+#: card would leave it — and every scope that sets the key — behind.
+BY_NAME_FIELD = "{at} is handed the top-level key {key} by its name — change {key} in the text tab"
 #: The host card (``<host>``) is drawn, never written: it cannot be renamed or removed.
 HOST_NOT_A_NODE = "{name} is the host's side of the graph, not a node of the document"
 
@@ -2422,14 +3336,22 @@ def follow_includes(
 #: shift the members ``first + shift … first - 1`` are gone first (:meth:`Document._shift_members`).
 _MemberShift = Tuple[str, int, int]
 
+#: A reorder of one list's members: ``(owner, order)`` — the member now ``owner[i]`` was ``owner[order[i]]``, and every
+#: name under it moved with it (:meth:`Document._reorder_members`).
+_MemberOrder = Tuple[str, Tuple[int, ...]]
+
 
 class _Dropped(NamedTuple):
-    """What ONE shift of a list's member names dropped: the places (``positions``) and group memberships (``groups``:
-    per group id, ``(index in its nodes, name)``) of the names that went — the members a removal took out, or the one
-    an undo of an add took out. The step that puts those members back puts them back too."""
+    """What ONE shift of a list's member names dropped: the places (``positions``), group memberships (``groups``:
+    per group id, ``(index in its nodes, name)``), connector sides (``sides``) and box directions
+    (``directions``) of the names that went — the members
+    a removal took out, or the one an undo of an add took out. The step that puts those members back puts them back
+    too."""
 
     positions: Dict[str, Tuple[float, float]]
     groups: Dict[str, List[Tuple[int, str]]]
+    sides: Dict[str, "Sides"]
+    directions: Dict[str, str]
 
 
 #: A location inside a problem's message: confluid's ``file:line:col`` (relative or absolute) and PyYAML's
@@ -2487,12 +3409,14 @@ class _Entry(NamedTuple):
     members — a removal of several members as ONE edit makes one shift per member), and — per shift — what to put
     back after the step that walks it again: on the undo stack what the edit's shifts dropped (a removed member's
     place and groups, measured before: an undo brought the member back out of its group), on the redo stack what the
-    undo's shifts dropped (an added member's place and groups, which a redo then restores)."""
+    undo's shifts dropped (an added member's place and groups, which a redo then restores) — and the reorders of a
+    list's members it made (``orders``, :data:`_MemberOrder`)."""
 
     texts: _Texts
     renames: Tuple[Tuple[str, str], ...]
     members: Tuple[_MemberShift, ...] = ()
     dropped: Tuple[_Dropped, ...] = ()
+    orders: Tuple[_MemberOrder, ...] = ()
 
 
 class Document:
@@ -2532,7 +3456,7 @@ class Document:
         self.history_depth = int(history_depth)
         self._texts: _Texts = dict(texts)
         self._saved: _Texts = dict(texts) if saved is None else dict(saved)
-        # Positions or groups set since the last save: page state the file does not hold yet.
+        # Positions, groups, connector sides or box directions set since the last save: page state not in the files yet.
         self._layout_dirty = False
         # Each entry is the texts BEFORE an edit and the rename that edit made (``None`` for any other
         # edit): positions and groups are the page's state, not the document's, so undoing a rename
@@ -2547,14 +3471,22 @@ class Document:
         # a member is inserted, the sidecar's entry under its name is the place of the member that moved down.
         self._positions_whole = False
         self._groups: Optional[List["Group"]] = None
+        self._sides: Optional[Dict[str, "Sides"]] = None
+        self._directions: Optional[Dict[str, str]] = None
         # What each file the editor does NOT hold read as, the last time an operation read it
         # (:meth:`_text_of`): the baseline an edit of that file starts from, kept when the edit holds it.
         self._read: _Texts = {}
+        # What each included file the editor does NOT hold said on disk when the drawing was derived
+        # (:meth:`_note_spanned`) — an edit of one in another editor is a change on disk like any other.
+        self._spanned: _Texts = {}
+        # A shipped graph's file as :meth:`open_shipped` read it.
+        self._shipped_text: Optional[str] = None
         # While set, commits join ONE edit (:meth:`_one_edit`): no history entry each — and the member shifts the
         # joined commits made, with what each dropped, are collected here, for the one entry.
         self._joining = False
         self._joined_shifts: List[_MemberShift] = []
         self._joined_dropped: List[_Dropped] = []
+        self._joined_orders: List[_MemberOrder] = []
         self._joined_renames: List[Tuple[str, str]] = []
         # The member shifts the last undo or redo applied, in order (:attr:`stepped_shifts`).
         self._stepped: Tuple[_MemberShift, ...] = ()
@@ -2579,10 +3511,12 @@ class Document:
         no node — ``includes pane_view.yaml: Not found``)."""
         given = Path(path)
         with _DISK_LOCK:
-            text = rebase_includes(Path(shipped).read_text(), Path(shipped).parent, given.parent)
-            texts = {given.resolve(): text}
+            read = Path(shipped).read_text()
+            texts = {given.resolve(): rebase_includes(read, Path(shipped).parent, given.parent)}
             texts.update(_settings_texts(given))
-        return cls(given, texts, history_depth=history_depth, shipped=Path(shipped))
+        document = cls(given, texts, history_depth=history_depth, shipped=Path(shipped))
+        document._shipped_text = read
+        return document
 
     @classmethod
     def create(cls, path: Union[str, Path], text: str, *, history_depth: int = 50) -> "Document":
@@ -2629,6 +3563,12 @@ class Document:
         groups = held.get("groups")
         if groups is not None:
             document._groups = list(groups)
+        sides = held.get("sides")
+        if sides is not None:
+            document._sides = dict(sides)
+        directions = held.get("directions")
+        if directions is not None:
+            document._directions = dict(directions)
         document._layout_dirty = bool(held.get("layout_dirty", False))
         return document
 
@@ -2658,6 +3598,8 @@ class Document:
             ),
             "positions_whole": self._positions_whole,
             "groups": None if self._groups is None else [dict(group) for group in self._groups],
+            "sides": None if self._sides is None else {name: dict(entry) for name, entry in self._sides.items()},
+            "directions": None if self._directions is None else dict(self._directions),
             "layout_dirty": self._layout_dirty,
         }
 
@@ -2683,21 +3625,26 @@ class Document:
         return ("gone", None) if gone else ("unchanged", None)
 
     def changed_on_disk(self) -> bool:
-        """Whether a file this document holds a text of says something else on disk than the editor last read or wrote
-        — what makes ``streamstudio.app.Studio.document`` read a document holding nothing unsaved again. A file gone
-        from disk, one never written yet, and one that cannot be read do not count: never raises."""
+        """Whether a file this document spans says something else on disk than the editor last read or wrote — a text
+        it holds, an included file its drawing was derived from, the file a host ships it in — what makes
+        ``streamstudio.app.Studio.document`` read a document holding nothing unsaved again. A file gone from disk, one
+        never written yet, and one that cannot be read do not count: never raises."""
         with _DISK_LOCK:
             beside = self.settings_path.resolve()
             if beside not in self._texts and beside.is_file():
                 return True  # a settings file written since the graph was read: what the graph runs changed
-            for key in self._texts:
-                if key not in self._saved or not key.is_file():
+            read: Dict[Path, str] = {key: text for key, text in self._spanned.items() if key not in self._texts}
+            read.update({key: self._saved[key] for key in self._texts if key in self._saved})
+            if self.is_shipped and self.shipped is not None and self._shipped_text is not None:
+                read[self.shipped] = self._shipped_text
+            for key, before in read.items():
+                if not key.is_file():
                     continue
                 try:
                     text = key.read_text()
                 except (OSError, UnicodeDecodeError):
                     continue
-                if text != self._saved[key]:
+                if text != before:
                     return True
         return False
 
@@ -2745,15 +3692,57 @@ class Document:
         logger.debug(f"{key} changed on disk and the editor held nothing unsaved of it — read again")
         return True
 
-    def load(self, scopes: Optional[List[str]] = None) -> Any:  # the built document: a mapping of top-level
-        # objects, or the root object itself
+    def load(
+        self, scopes: Optional[List[str]] = None, passed: Optional[Mapping[str, Any]] = None
+    ) -> Any:  # the built document: a mapping of top-level objects, or the root object itself
         """The document BUILT from the texts the editor holds — saved or not, what the canvas shows — to
         the objects stage, solidified: what a run executes. Every call builds fresh objects (a run's ops
         keep state), and a document that does not build raises confluid's own located error. ``scopes`` are the
-        scopes a full run is asked under (``recordstream run --scope``'s); the canvas and the trace run under none."""
+        scopes a run is asked under (``recordstream run --scope``'s); :meth:`under` draws them. ``passed`` are the
+        settings a workflow step hands this config (``recordstream run <config> key=value``'s, :func:`passed_over`):
+        laid over the graph and its settings file, so each wins over what they spell, a scope's value included."""
         entry, texts = _entry(self.path, self._texts, self._settings_in(self._texts))
+        if passed:
+            entry, texts = passed_over(self.path, entry, texts, passed)
         built, _paths = _load_document(entry, texts, build=True, solidify=True, scopes=scopes)
         return built
+
+    def under(self, scopes: Sequence[str], passed: Optional[Mapping[str, Any]] = None) -> Scoped:
+        """The document READ UNDER ``scopes``: each active scope's block applied — the values it sets, the nodes it
+        adds, replaces or leaves out, the top-level keys it hands to same-named parameters — and how that differs from
+        the drawing without them. ``passed`` are the settings a workflow step hands the graph, read over that as a run
+        from the step reads them (:meth:`load`). Never raises for a document's problems, changes nothing:
+        :attr:`model` and every edit stay those of the text without either."""
+        asked, handed = list(scopes), dict(passed or {})
+        settings = self._settings_in(self._texts)
+        entry, texts = _entry(self.path, self._texts, settings)
+        plain = _delivered_values(self.path, entry, texts, None) if asked or handed else {}
+        changes: Dict[str, Dict[str, Any]] = {}
+        removed: List[str] = []
+        values: Dict[str, Any] = {}
+        # under the scopes alone: the drawing they are marked on, and what a step's settings are compared with
+        derivation = derive(self.path, self._texts, settings, asked or None)
+        problems = check(derivation, self.path)
+        model, scoped = derivation.model, plain
+        if asked:
+            scoped = _delivered_values(self.path, entry, texts, asked)
+            changes, removed = _scope_changes(self.model, model, _deliver(model, plain, scoped))
+            values = _undrawn_values(self.path, entry, texts, asked, model)
+        if handed:
+            derivation = derive(self.path, self._texts, settings, asked or None, handed)
+            problems = check(derivation, self.path)
+            by_step, gone = _under_step(
+                self.path, entry, texts, asked or None, handed, plain, (model, scoped), derivation.model
+            )
+            model = derivation.model
+            for name, change in by_step.items():
+                if change["new"] or name not in changes:
+                    changes[name] = change
+                else:  # a card both touch keeps the scope's marks; what the step sets is the step's
+                    changes[name]["params"].update(change["params"])
+            removed = removed + [name for name in gone if name not in removed]
+            values = {key: value for key, value in values.items() if key not in handed}
+        return Scoped(model, problems, changes, removed, values)
 
     def declared_scopes(self) -> List[str]:
         """The scopes the graph declares by name (``smoke: !scope:smoke``), its included files' among them, sorted —
@@ -2840,7 +3829,22 @@ class Document:
         key = self._key()
         if self._cache is None or self._cache[0] != key:
             self._cache = (key, derive(self.path, self._texts, self._settings_in(self._texts)), None)
+            self._note_spanned(self._cache[1])
         return self._cache[1]
+
+    def _note_spanned(self, derivation: _Derivation) -> None:
+        """Keep what the included files ``derivation`` read from disk say (:meth:`changed_on_disk`). Reading them here
+        holds none of them (:meth:`_text_of`)."""
+        spanned: _Texts = {}
+        with _DISK_LOCK:
+            for key in derivation.files:
+                if key in self._texts or not key.is_file():
+                    continue
+                try:
+                    spanned[key] = key.read_text()
+                except (OSError, UnicodeDecodeError):
+                    continue
+        self._spanned = spanned
 
     # -- editing -----------------------------------------------------------------------------
 
@@ -2856,9 +3860,9 @@ class Document:
             raise ValueError(f"{node} has no parameter {param!r} (its parameters are: {list(found.params)})")
         knob = found.params[param].ref
         if knob:
-            raise ValueError(
-                f"{node}.{param} is the value of the top-level key {knob} (!ref:{knob}) — change {knob} in the text tab"
-            )
+            card, dot, entry = knob.partition(".")
+            where = f"set {entry} on the {card} card" if dot else f"change {knob} in the text tab"
+            raise ValueError(f"{node}.{param} is the value of the top-level key {knob} (!ref:{knob}) — {where}")
         settings = self.declared()
         setting = settings.field(node, param)
         if setting is not None:
@@ -2870,12 +3874,83 @@ class Document:
         unreachable = settings.unaddressable.get((node, param))
         if unreachable is not None:
             raise ValueError(f"{node}.{param} cannot be set: {unreachable}")
+        if found.params[param].by_name:
+            raise ValueError(BY_NAME_FIELD.format(at=f"{node}.{param}", key=found.params[param].by_name))
         if not found.loc:
             raise ValueError(f"{node} has no location in the document — nothing to patch")
         file, line, col = _split_loc(found.loc)
         key = Path(file).resolve()
         patched = YamlText(self._text_of(key)).set_kwarg(line, col, param, value)
         self._commit({key: patched}, f"{node}.{param} = {value!r}", found.loc)
+
+    def _map_of(self, node: str, param: str) -> Tuple[Node, Path, int, int, YamlText, Optional[yaml.MappingNode]]:
+        """The card, its file and location, the file's text and the mapping its ``param`` spells (``None`` when the
+        parameter is not written, or written empty) — or the refusal saying why the parameter is no map to edit."""
+        found = self.model.node(node)
+        if param not in found.params:
+            raise ValueError(f"{node} has no parameter {param!r} (its parameters are: {list(found.params)})")
+        if found.params[param].ref:
+            raise ValueError(f"{node}.{param} is read from {found.params[param].ref} — change it there")
+        if found.params[param].by_name:
+            raise ValueError(BY_NAME_FIELD.format(at=f"{node}.{param}", key=found.params[param].by_name))
+        if not found.loc:
+            raise ValueError(f"{node} has no location in the document — nothing to patch")
+        file, line, col = _split_loc(found.loc)
+        path = Path(file).resolve()
+        text = YamlText(self._text_of(path))
+        marker = text.node_at(line, col)
+        held = text.pair(marker, param) if isinstance(marker, yaml.MappingNode) else None
+        if held is None or (isinstance(held[1], yaml.ScalarNode) and held[1].tag == _NULL_TAG):
+            return found, path, line, col, text, None
+        if not isinstance(held[1], yaml.MappingNode) or str(held[1].tag).startswith("!"):
+            raise ValueError(f"{found.loc}: {node}.{param} is not written as a map — change it in the text tab")
+        return found, path, line, col, text, held[1]
+
+    def map_entries(self, node: str, param: str) -> List[Dict[str, Any]]:  # JSON: key, text, lines
+        """The entries of the map ``node.param`` as the TEXT spells them — ``{key, text, lines}`` each, ``text`` the
+        value verbatim (``"${standardize.workers}"``, ``!ref:knobs.stop`` stay what they are), ``lines`` true for a
+        value written over several lines (shown, not edited). Empty when the parameter is not written."""
+        _found, _path, _line, _col, text, mapping = self._map_of(node, param)
+        out: List[Dict[str, Any]] = []
+        for key_node, value in mapping.value if mapping is not None else []:
+            spelled = text.text[value.start_mark.index : value.end_mark.index].rstrip()
+            out.append({"key": str(key_node.value), "text": spelled, "lines": "\n" in spelled})
+        return out
+
+    @_structural
+    def set_map(self, node: str, param: str, entries: Sequence[Tuple[str, str]]) -> None:
+        """Make the map ``node.param`` hold ``entries`` — ``(key, text)`` each, the value as YAML text — as ONE edit
+        held until Save: an entry no longer there is cut, a changed one rewritten in place, a new one appended; one
+        left as it was is not touched, nor are its comments. No entry left takes the parameter out (back to its
+        default). Refused, nothing changed: a key twice or empty, a value that is no one-line YAML, a parameter written
+        as something else than a map."""
+        found, path, line, col, text, _mapping = self._map_of(node, param)
+        keys = [key for key, _text in entries]
+        if any(not key.strip() for key in keys):
+            raise ValueError(f"{node}.{param}: every entry needs a name")
+        twice = sorted({key for key in keys if keys.count(key) > 1})
+        if twice:
+            raise ValueError(f"{node}.{param}: {', '.join(twice)} is written twice")
+        for key, spelled in entries:
+            if "\n" in spelled.strip():
+                continue  # a value over several lines is handed back as it is (map_entries' ``lines``)
+            try:
+                yaml.compose(f"x: {spelled}", Loader=yaml.SafeLoader)
+            except yaml.YAMLError as exc:
+                said = getattr(exc, "problem", None) or str(exc).splitlines()[0]
+                raise ValueError(f"{node}.{param}.{key}: {spelled!r} is no YAML value — {said}") from None
+        before = {entry["key"]: entry["text"] for entry in self.map_entries(node, param)}
+        wanted = dict(entries)
+        current = text
+        for key in before:
+            if key not in wanted:
+                current = YamlText(current.apply([current.cut_entry_edit(line, col, param, key)]))
+        for key, spelled in wanted.items():
+            if before.get(key) != spelled.rstrip():
+                current = YamlText(current.apply(current.set_entry_edits(line, col, param, key, spelled.strip())))
+        if current.text == text.text:
+            return
+        self._commit({path: current.text}, f"{node}.{param} = {{{', '.join(wanted)}}}", found.loc)
 
     def reset_settings(self) -> bool:
         """Every setting back to the value the graph itself gives its node: the settings file emptied as ONE edit,
@@ -2958,6 +4033,13 @@ class Document:
         if output is None:
             shown = ", ".join(s.name for s in producer.outputs)
             raise ValueError(f"{source} has no output {source_socket!r} (its outputs are: {shown})")
+        origin = model.node(producer.alias_of) if producer.kind == "alias" else producer
+        held_map, dot, entry = target_socket.partition(".")
+        if origin.kind == "values" and dot and held_map in taker.params and taker.kind not in ("contract", "values"):
+            self._refuse_wire_place(derivation, source, target)
+            if (source, source_socket, target, target_socket) in _wire_ends(model):
+                raise ValueError(f"{source}.{source_socket} is already wired into {target}.{target_socket}.")
+            return self._wire_into_entry(origin, source_socket, taker, held_map, entry)
         socket = taker.input(target_socket)
         if socket is None and target_socket not in taker.params:
             shown = ", ".join([s.name for s in taker.inputs] + [n for n in taker.params if taker.input(n) is None])
@@ -2965,6 +4047,8 @@ class Document:
         self._refuse_wire_place(derivation, source, target)
         if (source, source_socket, target, target_socket) in _wire_ends(model):
             raise ValueError(f"{source}.{source_socket} is already wired into {target}.{target_socket}.")
+        if output.type == RUN or (socket is not None and socket.type == RUN):
+            raise ValueError(WIRE_IS_THE_ORDER)
         if output.type == RECORD or (socket is not None and socket.type == RECORD):
             raise ValueError(WIRE_CHANGES_ORDER)
         listed = _LIST_SOCKET.match(target_socket)
@@ -2991,17 +4075,18 @@ class Document:
                 f"The editor can't save this wire yet: {target}.{target_socket} reads the record entry "
                 f"'{socket.entry}' from the record it is handed."
             )
-        origin = model.node(producer.alias_of) if producer.kind == "alias" else producer
         under = (origin.name, f"{origin.name}.", f"{origin.name}/", f"{origin.name}[")
         if (
             origin.kind == "host"  # the host card is never written: where it puts an input is the host's own rule
-            or taker.kind in ("alias", "host", "boundary", "subgraph")
+            or taker.kind in ("alias", "host", "boundary", "subgraph", "values")
             or not taker.loc
             or target.startswith(under)
         ):
             raise ValueError(WIRE_NOT_YET)
         if taker.kind == "contract" and socket is None:
             raise ValueError(WIRE_NOT_YET)  # the root's own declaration (name, outputs …) is typed, never wired
+        if origin.kind == "values":  # each key is an output of its own: !ref:<card>.<key>
+            return self._wire_from_card(origin, source_socket, taker, target_socket)
         moving = origin.name not in self._top_keys()
         owner, slot = self._movable(origin, model) if moving else ("", "")
         first = _Builder.choose_output(origin, accepted)
@@ -3046,6 +4131,44 @@ class Document:
             self._rekey(*rename)
             self._pin(before, *rename)
         return name
+
+    def _wire_from_card(self, card: Node, key: str, taker: Node, target_socket: str) -> str:
+        """:meth:`add_wire` from a ``values`` card: ``<slot>: !ref:<card>.<key>`` on the taker, ONE edit."""
+        file, line, col = _split_loc(taker.loc)
+        path = Path(file).resolve()
+        text = YamlText(self._text_of(path))
+        reference = f"!ref:{card.name}.{key}"
+        if taker.kind == "contract":
+            taking = text.set_entry_edits(line, col, "delivered", target_socket, reference)
+        else:
+            taking = [text.set_marker_edit(line, col, target_socket, reference)]
+        edits = _Edits()
+        edits.add(path, text, taking)
+        self._commit(
+            edits.texts(),
+            f"the wire {card.name}.{key} → {taker.name}.{target_socket}",
+            taker.loc,
+            verify=_drawn((card.name, key, taker.name, target_socket)),
+        )
+        return card.name
+
+    def _wire_into_entry(self, card: Node, key: str, taker: Node, mapping: str, entry: str) -> str:
+        """:meth:`add_wire` from a ``values`` card into the ENTRY ``entry`` of the map parameter ``mapping``
+        (``settings``): ``<entry>: "${<card>.<key>}"`` in that map, ONE edit — spelled as the map's other entries read
+        a card, and drawn as their dotted ``text`` wire into the map itself, not into an input of the entry's own. The
+        entry is replaced when it is written, else appended, and the map written when the parameter holds none.
+        Refused like :meth:`set_map`: a parameter that is no map, or is read from a key."""
+        if not entry.strip() or entry != entry.strip():
+            raise ValueError(f"{taker.name}.{mapping}: the entry needs a name without spaces around it")
+        _found, path, line, col, text, _held = self._map_of(taker.name, mapping)
+        spelled = f'"${{{card.name}.{key}}}"'
+        self._commit(
+            {path: text.apply(text.set_entry_edits(line, col, mapping, entry, spelled))},
+            f"the wire {card.name}.{key} → {taker.name}.{mapping}.{entry}",
+            taker.loc,
+            verify=_drawn((card.name, key, taker.name, mapping)),
+        )
+        return card.name
 
     @_structural
     def remove_wires(self, wires: Sequence[WireEnds]) -> None:
@@ -3101,7 +4224,16 @@ class Document:
             raise ValueError(f"{source}.{source_socket} → {target}.{target_socket} is not a wire of this graph")
         if wire.kind == "host":
             raise ValueError(WIRE_FROM_THE_HOST)
+        if wire.kind == "named":
+            raise ValueError(WIRE_BY_NAME.format(key=target_socket.split("[")[0]))
+        if wire.kind == "text":
+            self._unspell_interpolation(model, source, source_socket, target, target_socket)
+            return None
         self._refuse_wire_place(derivation, source, target)
+        if wire.kind == "then":
+            raise ValueError(WIRE_IS_THE_ORDER)
+        if wire.kind == "feed":
+            raise ValueError(WIRE_IS_THE_STREAM)
         if wire.kind in ("record", "list"):
             raise ValueError(WIRE_CHANGES_ORDER)
         if wire.kind in ("bind", "gate"):
@@ -3123,6 +4255,10 @@ class Document:
         found = text.pair(marker, "delivered") if delivered and isinstance(marker, yaml.MappingNode) else None
         mapping = found[1] if found is not None else marker
         held = text.pair(mapping, target_socket) if isinstance(mapping, yaml.MappingNode) else None
+        entry = self._map_entry(text, marker, target_socket) if held is None and not delivered else None
+        if entry is not None:  # a reference written as an entry of a mapping setting (settings: {deep: !ref:…})
+            self._commit({key: text.apply([text.cut_entry_edit(line, col, *entry)])}, what, taker.loc, allow=allow)
+            return None
         if held is None or not isinstance(mapping, yaml.MappingNode):
             raise ValueError(WIRE_NOT_YET)
         if source != (f"{target}.delivered.{target_socket}" if delivered else f"{target}.{target_socket}"):
@@ -3148,6 +4284,51 @@ class Document:
         self._rekey(source, name)
         self._pin(before, source, name)
         return source, name
+
+    @staticmethod
+    def _map_entry(text: YamlText, marker: yaml.Node, socket: str) -> Optional[Tuple[str, str]]:
+        """``(parameter, entry)`` when ``socket`` (``settings.deep``) is a ``!ref:`` entry of a mapping the marker
+        spells under one of its parameters, else ``None``."""
+        if not isinstance(marker, yaml.MappingNode):
+            return None
+        for param, _dot, entry in (socket.partition("."),):
+            found = text.pair(marker, param) if entry else None
+            if found is not None and isinstance(found[1], yaml.MappingNode):
+                held = text.pair(found[1], entry)
+                if held is not None and str(held[1].tag).startswith("!ref:"):
+                    return param, entry
+        return None
+
+    def _unspell_interpolation(self, model: Model, card: str, key: str, target: str, param: str) -> None:
+        """Take out a ``text`` wire: every ``${<card>.<key>}`` in the parameter's value is replaced by the key's value
+        as the card holds it — the setting keeps what it was, and no longer reads the card. ONE edit."""
+        value = model.node(card).params[key].value
+        taker = model.node(target)
+        file, line, col = _split_loc(taker.loc)
+        path = Path(file).resolve()
+        text = YamlText(self._text_of(path))
+        marker = text.node_at(line, col)
+        found = text.pair(marker, param) if isinstance(marker, yaml.MappingNode) else None
+        spelled = f"${{{card}.{key}}}"
+        edits: List[Edit] = []
+        for scalar in _plain_scalars(found[1]) if found is not None else []:
+            if spelled not in scalar.value:
+                continue
+            if scalar.value == spelled:  # the whole value: the key's value in its own spelling
+                edits.append(text.replace_scalar_edit(scalar, spell(value)))
+                continue
+            if isinstance(value, (dict, list, tuple)) or value is None:
+                raise ValueError(
+                    f"{target}.{param} spells {spelled} inside a text, and {card}.{key} is no text or number — change "
+                    "it in the text tab."
+                )
+            replaced = scalar.value.replace(spelled, str(value))
+            edits.append(text.replace_scalar_edit(scalar, spell(replaced)))
+        if not edits:
+            raise ValueError(
+                f"{target}.{param} spells no {spelled} the editor can take out — change it in the text tab."
+            )
+        self._commit({path: text.apply(edits)}, f"removing the wire {card}.{key} → {target}.{param}", taker.loc)
 
     def _refuse_wire_place(self, derivation: _Derivation, *names: str) -> None:
         """Refuse, in one plain line, a wire between ``names`` the editor has no spelling for by WHERE they are:
@@ -3305,6 +4486,9 @@ class Document:
         root = self._card_root(text)
         if root is not None and "flow" in YamlText.keys(root):
             raise ValueError(CARD_IN_A_FLOW.format(article=_a(kind), kind=kind))
+        slot_holder = self._runnable_slot(wire, derivation)
+        if slot_holder is not None:
+            return self._add_in_slot(class_path, params, slot_holder, wire[3])  # type: ignore[index]
         name = self._free_key(class_path, derivation.model)
         line = f"{name}: !class:{class_path} {spell_mapping(params)}"
         head = _head(derivation.contract) if derivation.contract is not None else None
@@ -3320,6 +4504,47 @@ class Document:
         with self._one_edit():
             self._commit(changes, f"add {class_path} as {name}", "")
             self._wire_card(name, wire)
+        return name
+
+    def _runnable_slot(self, wire: Optional[WireEnds], derivation: _Derivation) -> Optional[Node]:
+        """The RUNNABLE whose single slot ``wire`` was dragged out of (``dataset_processor.stream``), when the card
+        :meth:`add_node` adds goes INTO that slot — written inside the runnable, where a stream box finds it — else
+        ``None``: a card of its own, as before. Only a runnable of the main file, on the main level, and a slot that is
+        no list item."""
+        if wire is None or not wire[2] or "[" in wire[3] or SEPARATOR in wire[2]:
+            return None
+        holder = next((each for each in derivation.model.nodes if each.name == wire[2]), None)
+        if holder is None or holder.kind != "runnable" or not holder.loc:
+            return None
+        if holder.source_file and Path(holder.source_file).resolve() != self.path.resolve():
+            return None
+        return holder
+
+    def _add_in_slot(self, class_path: str, params: Dict[str, Any], holder: Node, slot: str) -> str:
+        """:meth:`add_node` into the slot ``slot`` of the runnable ``holder``: ``<slot>: !class:<class_path> {…}``
+        written INSIDE it as ONE edit (the user's request 2026-12-03: "how do I create a DatasetProcessor with an
+        engine?" — a Stream added as a card of its own and read by ``!ref:`` is never the runnable's box). A holder
+        written in braces on one line is opened into a block mapping first (:meth:`_open_for_steps`), so what goes
+        into the new card later has lines of its own; what the slot held is replaced. Refused, unwritten, when the
+        card's output does not fit the slot."""
+        name = f"{holder.name}.{slot}"
+        _file, line, col = _split_loc(holder.loc)
+        text = self._open_for_steps(YamlText(self.text), YamlText(self.text).node_at(line, col), slot)
+        spelled = f"!class:{class_path} {spell_mapping(params)}"
+        marker = text.node_at(line, col)
+        if isinstance(marker, yaml.MappingNode) and not marker.flow_style and text.pair(marker, slot) is None:
+            written = text.apply([text.append_pair_edit(marker, slot, spelled)])  # after the slots it spells
+        else:
+            written = text.set_marker(line, col, slot, spelled)
+
+        def fits(derivation: _Derivation) -> None:
+            if not any(
+                wire.source == name and wire.target == holder.name and wire.target_socket == slot
+                for wire in derivation.model.wires
+            ):
+                raise ValueError(f"{class_path.rsplit('.', 1)[-1]} does not fit {holder.name}.{slot}")
+
+        self._commit({self.path.resolve(): written}, f"add {class_path} into {name}", holder.loc, verify=fits)
         return name
 
     def _card_root(self, text: YamlText) -> Optional[yaml.MappingNode]:
@@ -3395,6 +4620,11 @@ class Document:
             after = None
         cls = _resolve(class_path)
         kind = _kind_of(cls) if cls is not None else None
+        if kind == "runnable":
+            member = self._op_member(after) if after is not None else None
+            target = member[0] if member is not None else (into if after is None else None)
+            if target is not None and derivation.model.sequence(target) is not None:
+                return self._add_member(after, into, class_path, params)
         if kind is not None and kind not in _STEP_KINDS:
             if after is not None and SEPARATOR in after:
                 raise ValueError(CARD_INSIDE_A_SUBGRAPH.format(article=_a(kind), kind=kind))
@@ -3432,6 +4662,9 @@ class Document:
         node = derivation.model.node(name)
         if node.kind == "host":
             raise ValueError(HOST_NOT_A_NODE.format(name=name))
+        if self._is_card(node, derivation):
+            self._remove_card(node, derivation)
+            return
         level, local = self._level_of_step(node, derivation)
         step = level.step(name)
         text = level.text
@@ -3484,6 +4717,85 @@ class Document:
         with self._one_edit():
             for name in sorted(removed, key=order.index, reverse=True):
                 self.remove_step(name)
+
+    @staticmethod
+    def _is_card(node: Node, derivation: _Derivation) -> bool:
+        """Is ``node`` a CARD of the main level — a top-level key (``stream_2``) or a card written in another card's
+        slot (``runnable.sink``) — rather than a flow step, a list member or anything inside a subgraph?"""
+        if SEPARATOR in node.name or "[" in node.name or node.kind in ("boundary", "host"):
+            return False
+        steps = [step.name for step in derivation.flow.steps] if derivation.flow is not None else []
+        return node.name not in steps
+
+    def _remove_card(self, node: Node, derivation: _Derivation) -> None:
+        """:meth:`remove_step` for a CARD (:meth:`_is_card`; the user's request 2026-12-03 — before, Delete refused a
+        card the editor had added: "'stream_2' is not a flow step"): a top-level key's lines go, or a card written in a
+        slot leaves that slot; every ``!ref:`` that reads the whole card goes with it — its pair, or its list item —
+        so what read it is left unwired, its required input open (allowed). Refused, changing nothing: the graph's
+        root, a card of another file, and a card a text reads another way (``"${ref:<card>}"`` inside a value,
+        ``_ref_: <card>``) — that line is the person's to change first. (confluid reads no key of a card, so nothing
+        reads one in part.)"""
+        name = node.name
+        if node.source_file and Path(node.source_file).resolve() != self.path.resolve():
+            raise ValueError(f"{name} comes from {node.source_file}; remove it in that file")
+        if derivation.contract is not None and name == _head(derivation.contract):
+            raise ValueError(
+                f"{name} is the graph's root — it says what the graph takes and gives; it can't be removed"
+            )
+        text = YamlText(self.text)
+        root = text.root
+        if not isinstance(root, yaml.MappingNode) or not node.loc:
+            raise ValueError(f"{name!r} has no location in the document — it cannot be removed")
+        _file, line, col = _split_loc(node.loc)
+        marker = text.node_at(line, col)
+        edits: List[Edit] = []
+        held = _holder_of(root, marker)
+        if held is None:  # pragma: no cover - a card the model names is a value of some mapping
+            raise ValueError(f"{node.loc}: {name} is not a value of a mapping — remove it in the text")
+        mapping, key = held
+        edits.append(
+            text.drop_pair_edit(mapping, key) if mapping is not root else text.remove_pair_edit(*_pair_of(root, key))
+        )
+        tag = f"!ref:{name}"
+        for parent, place, value in _with_parents(root):
+            spelled = str(value.tag)
+            where = f"{self.path.resolve()}:{value.start_mark.line + 1}:{value.start_mark.column + 1}"
+            if isinstance(value, yaml.ScalarNode) and not spelled.startswith("!") and f"${{ref:{name}}}" in value.value:
+                raise ValueError(f"{where} reads {name} inside its text — change that line first, then remove {name}")
+            if isinstance(parent, yaml.MappingNode) and isinstance(place, str) and place == _REF_KEY:
+                if any(scalar.value == name for scalar in _scalars(value)):
+                    raise ValueError(f"{where} names {name} — change that line first, then remove {name}")
+            if spelled != tag or _inside(value, marker):
+                continue
+            if isinstance(parent, yaml.MappingNode) and isinstance(place, str):
+                edits.append(text.drop_pair_edit(parent, place))
+            elif isinstance(parent, yaml.SequenceNode) and isinstance(place, int):
+                edits.append(self._drop_item_edit(text, parent, place))
+        allow = []
+        for wire in derivation.model.wires:
+            if wire.source == name and wire.kind in ("ref", "delivered", "list"):
+                taker = derivation.model.node(wire.target)
+                socket = taker.input(wire.target_socket)
+                if socket is not None and socket.required:
+                    allow.append(_unwired(taker, socket))
+        self._commit({self.path.resolve(): text.apply(edits)}, f"remove {name}", node.loc, allow=allow)
+
+    def _drop_item_edit(self, text: YamlText, sequence: yaml.SequenceNode, index: int) -> Edit:
+        """The edit taking item ``index`` out of ``sequence``: its lines in a block list (from its ``-``), its text and
+        ONE separating comma in a flow list."""
+        items = sequence.value
+        item = items[index]
+        if not sequence.flow_style:
+            return (
+                text.line_start(self._dash_line(text, item)),
+                text.line_start(text.item_stop_line(sequence, index)),
+                "",
+            )
+        if index > 0:
+            return (items[index - 1].end_mark.index, item.end_mark.index, "")
+        if len(items) > 1:
+            return (item.start_mark.index, items[1].start_mark.index, "")
+        return (item.start_mark.index, item.end_mark.index, "")
 
     @_structural
     def rename_node(self, old: str, new: str) -> None:
@@ -3676,17 +4988,20 @@ class Document:
     def undo(self) -> bool:
         """Step back one edit; ``False`` when there is none. Undoing a rename renames the node's
         position and its group memberships back; undoing a removal of list members puts each member back at its
-        place and into the groups it was in (:class:`_Dropped`)."""
+        place and into the groups it was in (:class:`_Dropped`); undoing a reorder moves what the sidecar holds of
+        the members back with them."""
         self._stepped = ()
         if not self._history:
             return False
         entry = self._history.pop()
         texts = dict(self._texts)
         self._texts = dict(entry.texts)
+        for owner, order in reversed(entry.orders):
+            self._reorder_members(owner, sorted(range(len(order)), key=order.__getitem__))  # the way back
         for old, new in reversed(entry.renames):
             self._rekey(new, old)
         applied: List[_MemberShift] = []
-        undone: List[_Dropped] = [_Dropped({}, {})] * len(entry.members)
+        undone: List[_Dropped] = [_Dropped({}, {}, {}, {})] * len(entry.members)
         for index in reversed(range(len(entry.members))):
             owner, first, shift = entry.members[index]
             inverse: _MemberShift = (owner, first + shift, -shift)
@@ -3694,7 +5009,7 @@ class Document:
             if index < len(entry.dropped):
                 self._restore_dropped(entry.dropped[index])
             applied.append(inverse)
-        self._redo.append(_Entry(texts, entry.renames, entry.members, tuple(undone)))
+        self._redo.append(_Entry(texts, entry.renames, entry.members, tuple(undone), entry.orders))
         self._stepped = tuple(applied)
         return True
 
@@ -3714,7 +5029,9 @@ class Document:
             redone.append(self._shift_members(*shift))
             if index < len(entry.dropped):
                 self._restore_dropped(entry.dropped[index])
-        self._history.append(_Entry(texts, entry.renames, entry.members, tuple(redone)))
+        for owner, order in entry.orders:
+            self._reorder_members(owner, order)
+        self._history.append(_Entry(texts, entry.renames, entry.members, tuple(redone), entry.orders))
         self._stepped = tuple(entry.members)
         return True
 
@@ -3741,6 +5058,7 @@ class Document:
         self._history.clear()
         self._redo.clear()
         self._cache = (self._key(), derivation, after)
+        self._note_spanned(derivation)
 
     def save_settings(self) -> List[Path]:
         """Write the graph's SETTINGS file alone — what a settings sheet saves after each change (``?only=settings``):
@@ -3786,10 +5104,12 @@ class Document:
                 self._write(key, pending[key])
                 self._saved[key] = pending[key]
                 written.append(key)
-        if self._positions is not None or self._groups is not None:
+        if self._layout_held():
             layout = _layout()
             kept = self.positions if self._positions is not None else layout.read_sidecar(self.sidecar_path)
-            layout.write_sidecar(self.sidecar_path, kept, groups=self.groups)
+            layout.write_sidecar(
+                self.sidecar_path, kept, groups=self.groups, sides=self.sides, directions=self.directions
+            )
         self._layout_dirty = False
         return written
 
@@ -3845,22 +5165,22 @@ class Document:
 
         held = moved(self._texts)
         old_sidecar, new_sidecar = self.sidecar_path, target.with_suffix(".layout.yaml")
-        blocks = (self.positions, self.groups) if self._positions is not None or self._groups is not None else None
+        blocks = (self.positions, self.groups, self.sides, self.directions) if self._layout_held() else None
         for key, text in others.items():  # the included files first: a write cut short never leaves a graph naming them
             self._write(key, text)
         if new_settings in held:
             self._write(new_settings, held[new_settings])
         self._write(target, held[new_main])
         if blocks is not None:
-            _layout().write_sidecar(new_sidecar, blocks[0], groups=blocks[1])
+            _layout().write_sidecar(new_sidecar, blocks[0], groups=blocks[1], sides=blocks[2], directions=blocks[3])
         elif old_sidecar.is_file():
             new_sidecar.write_bytes(old_sidecar.read_bytes())
         self._texts = held
         kept = {k: t for k, t in self._saved.items() if k not in (old_main, old_settings)}
         carried = {new_settings: held[new_settings]} if new_settings in held else {}
         self._saved = {**kept, **others, **carried, new_main: held[new_main]}
-        self._history = [_Entry(moved(entry.texts), entry.renames, entry.members) for entry in self._history]
-        self._redo = [_Entry(moved(entry.texts), entry.renames, entry.members) for entry in self._redo]
+        self._history = [_Entry(moved(e.texts), e.renames, e.members, orders=e.orders) for e in self._history]
+        self._redo = [_Entry(moved(e.texts), e.renames, e.members, orders=e.orders) for e in self._redo]
         self.path = target
         self._cache = None
         self._layout_dirty = False
@@ -3999,10 +5319,15 @@ class Document:
         laid out — each subgraph's inside on its own, by the same layered rule, so a first open of a subgraph
         is arranged; positions set on this document (not yet saved) win. Once the held positions are WHOLE (a
         list's members shifted, :meth:`_shift_members`) they are the only places kept: a name they lack is laid out."""
+        return self.positions_of(self.model)
+
+    def positions_of(self, model: Model) -> Dict[str, Tuple[float, float]]:
+        """:attr:`positions` for the nodes of ``model`` — the document's own drawing, or one :meth:`under` scopes,
+        whose added nodes the sidecar does not place and are laid out."""
         laid: Dict[str, Tuple[float, float]] = {}
         kept = self._positions if self._positions_whole else None
-        for level in self.model.levels():
-            laid.update(_layout().positions(level, self.sidecar_path, kept=kept))
+        for level in model.levels():
+            laid.update(_layout().positions(level, self.sidecar_path, kept=kept, directions=self.directions))
         if self._positions and not self._positions_whole:
             for name, xy in self._positions.items():
                 if name in laid:
@@ -4037,6 +5362,40 @@ class Document:
         """Replace every group; written to the sidecar by :meth:`save`, never to the document."""
         self._groups = [group for group in groups]
         self._layout_dirty = True
+
+    # -- connector sides ---------------------------------------------------------------------
+
+    @property
+    def sides(self) -> Dict[str, "Sides"]:
+        """The side of its card each node's connectors were put on (``streamstudio.layout.Sides``), for the nodes
+        someone chose them for: the ones set on this document, else the sidecar's."""
+        if self._sides is not None:
+            return dict(self._sides)
+        return dict(_layout().read_sides(self.sidecar_path))
+
+    def set_sides(self, sides: Mapping[str, "Sides"]) -> None:
+        """Replace every node's connector sides; written to the sidecar by :meth:`save`, never to the document."""
+        self._sides = dict(sides)
+        self._layout_dirty = True
+
+    # -- box directions ----------------------------------------------------------------------
+
+    @property
+    def directions(self) -> Dict[str, str]:
+        """Which way the boxes someone turned run (``streamstudio.layout.DIRECTIONS``), by the box's holder: the ones
+        set on this document, else the sidecar's."""
+        if self._directions is not None:
+            return dict(self._directions)
+        return dict(_layout().read_directions(self.sidecar_path))
+
+    def set_directions(self, directions: Mapping[str, str]) -> None:
+        """Replace every box's direction; written to the sidecar by :meth:`save`, never to the document."""
+        self._directions = dict(directions)
+        self._layout_dirty = True
+
+    def _layout_held(self) -> bool:
+        """Whether any block of the sidecar was set on this document."""
+        return any(block is not None for block in (self._positions, self._groups, self._sides, self._directions))
 
     # -- internals ---------------------------------------------------------------------------
 
@@ -4260,17 +5619,19 @@ class Document:
 
     # -- op lists: members added and removed -----------------------------------------------------
 
-    @staticmethod
-    def _op_member(name: str) -> Optional[Tuple[str, int]]:
+    def _op_member(self, name: str) -> Optional[Tuple[str, int]]:
         """``(the list, the index)`` when ``name`` is a member of an op list — ``stream.ops[1]`` → ``("stream.ops",
-        1)``, also inside a subgraph (``prep/pipe.transforms[0]``) — else ``None``. The list must be a SLOT of a node
-        (``<node>.ops``): a top-level ``ops:`` key is a list of the document, not of a Stream."""
+        1)``, also inside a subgraph (``prep/pipe.transforms[0]``) — or of a sequence (``runnable.steps[2]``,
+        :class:`RunnableList`), else ``None``. The list must be a SLOT of a node (``<node>.ops``): a top-level ``ops:``
+        key is a list of the document, not of a Stream."""
         match = _LIST_MEMBER.match(name)
         if match is None:
             return None
         owner_path = match.group("owner")
         owner, dot, slot = owner_path.rpartition(".")
-        if not dot or not owner or slot not in OP_LISTS or SEPARATOR in slot:
+        if not dot or not owner or SEPARATOR in slot:
+            return None
+        if slot not in OP_LISTS and self._derivation().model.sequence(owner_path) is None:
             return None
         return owner_path, int(match.group("index"))
 
@@ -4281,14 +5642,15 @@ class Document:
         list ``owner_path`` (``stream.ops``), its key and the list — refused, naming why, when that is not an op list
         of a node the main file spells, or not a list."""
         owner, dot, slot = owner_path.rpartition(".")
-        if not dot or not owner or slot not in OP_LISTS:
+        if not dot or not owner or (slot not in OP_LISTS and derivation.model.sequence(owner_path) is None):
             lists = ", ".join(f"'<node>.{each}'" for each in OP_LISTS)
             raise ValueError(
                 f"{owner_path!r} is not an op list — a class is added to the ops of a Stream or the transforms of a "
                 f"Pipeline ({lists})"
             )
         node = derivation.model.node(owner)
-        if not any(socket.name.startswith(f"{slot}[") for socket in node.inputs):
+        sequence = derivation.model.sequence(owner_path)
+        if sequence is None and not any(socket.name.startswith(f"{slot}[") for socket in node.inputs):
             raise ValueError(f"{owner} ({node.class_path or node.kind}) takes no {slot} list")
         if node.source_file and Path(node.source_file).resolve() != self.path.resolve():
             raise ValueError(f"{owner_path} comes from {node.source_file}; edit that list there")
@@ -4297,6 +5659,10 @@ class Document:
         _file, line, col = _split_loc(node.loc)
         text = YamlText(self.text)
         marker = text.node_at(line, col)
+        empty_box = any(box.name == owner_path and not box.members for box in derivation.model.streams)
+        if create and ((sequence is not None and not sequence.members) or empty_box):
+            text = self._open_for_steps(text, marker, slot)
+            marker = text.node_at(line, col)
         found = text.pair(marker, slot) if isinstance(marker, yaml.MappingNode) else None
         if found is None and create:
             text = YamlText(text.set_kwarg(line, col, slot, []))
@@ -4317,6 +5683,41 @@ class Document:
                 "it as a block list (one '- ' item per line) to add to it or remove from it"
             )
         return text, marker, key, value
+
+    @staticmethod
+    def _open_for_steps(text: YamlText, marker: yaml.Node, slot: str) -> YamlText:
+        """The text made ready for the FIRST member of a sequence (:data:`RUNNABLE_LISTS`): a holder written on one line
+        in braces (``sequence: !class:…Sequence {title: t}``, as a card added from the sidebar is) becomes a block
+        mapping — each pair as written, one per line, then ``steps: []`` when it spells none — so its steps are a
+        block list, one runnable per line, not a line growing to the right; a ``steps:`` holding nothing becomes
+        ``steps: []``. Anything else is left as it is."""
+        if isinstance(marker, yaml.MappingNode) and marker.flow_style:
+            if marker.start_mark.line != marker.end_mark.line:
+                return text
+            brace = text.text.index("{", marker.start_mark.index)
+            if brace >= marker.end_mark.index:
+                return text
+            line_start = text.line_start(int(marker.start_mark.line))
+            first = text.text[line_start:]
+            content = len(first) - len(first.lstrip(" -"))  # a list item's keys line up under its value
+            indent = " " * (content if first.lstrip(" ").startswith("-") else content + 2)
+            pairs = [text.text[key.start_mark.index : value.end_mark.index] for key, value in marker.value]
+            if not any(key.value == slot for key, _value in marker.value):
+                pairs.append(f"{slot}: []")
+            rest = text.text[marker.end_mark.index :]
+            stop = rest.find("\n")
+            tail = (rest if stop < 0 else rest[:stop]).rstrip()  # a comment after the braces stays on the holder's line
+            head = text.text[:brace].rstrip(" ")
+            block = (tail if tail.strip() else "") + "".join(f"\n{indent}{pair}" for pair in pairs)
+            end = marker.end_mark.index + (len(rest) if stop < 0 else stop)
+            return YamlText(head + block + text.text[end:])
+        if isinstance(marker, yaml.MappingNode):
+            found = text.pair(marker, slot)
+            if found is not None:
+                key, value = found
+                if isinstance(value, yaml.ScalarNode) and value.tag == "tag:yaml.org,2002:null" and value.value == "":
+                    return YamlText(text.apply([text.replace_value_edit(key, value, "[]")]))
+        return text
 
     @staticmethod
     def _dash_line(text: YamlText, item: yaml.Node) -> int:
@@ -4384,6 +5785,7 @@ class Document:
             owner_path, position, loc = member[0], member[1] + 1, anchor.loc
             if into is not None and into != owner_path:
                 raise ValueError(f"{after!r} is a member of {owner_path}, not of {into}")
+        self._refuse_misfit(owner_path, class_path, derivation)
         text, marker, key, sequence = self._op_list(owner_path, derivation, create=after is None)
         items = sequence.value
         position = len(items) if position < 0 else position
@@ -4418,6 +5820,90 @@ class Document:
             members=shift,
         )
         return f"{owner_path}[{position}]"
+
+    @staticmethod
+    def _refuse_misfit(owner_path: str, class_path: str, derivation: _Derivation) -> None:
+        """A sequence takes runnables and an op list takes ops: a class of the other kind is refused, naming both."""
+        cls = _resolve(class_path)
+        kind = _kind_of(cls) if cls is not None else None
+        runs = derivation.model.sequence(owner_path) is not None
+        short = class_path.rsplit(".", 1)[-1]
+        if runs and kind is not None and kind != "runnable":
+            raise ValueError(
+                f"{owner_path} is a sequence of runnables — {short} is {_a(kind)} {kind}; pick a runnable, or select "
+                "a node outside the sequence"
+            )
+        if not runs and kind == "runnable":
+            raise ValueError(f"{owner_path} is a list of ops — {short} is a runnable")
+
+    @_structural
+    def move_member(self, name: str, index: int) -> str:
+        """Move the list member ``name`` (``runnable.steps[3]``) to place ``index`` of its list — its lines, with the
+        comment lines written above it, cut and put in front of the member now at ``index`` (moving up) or after it
+        (moving down); every other line stays byte for byte. ONE edit; answers its new name (``runnable.steps[1]``).
+        :meth:`move_members` with one member."""
+        return self.move_members([name], index)[0]
+
+    @_structural
+    def move_members(self, names: Sequence[str], index: int) -> List[str]:
+        """Move several members of ONE list together (the cards dragged at once) so that, in their list order and
+        side by side, the first of them is at place ``index`` of the list they make — the members left between them
+        close up. Each member's lines move with the comment lines written above it (:meth:`_member_start`), every
+        other line stays byte for byte. ONE edit; answers their new names, in list order. A member is named by its
+        position, so the others take new names with them — and what the sidecar holds of each (a box's direction,
+        connector sides, a place, its groups) moves with it (:meth:`_reorder_members`), an undo moving it back.
+
+        Refused, unwritten: a node that is no list member, members of two lists, a place the list has not, a list
+        written on one line."""
+        if not names:
+            raise ValueError("no member to move — name one or more members of a list")
+        derivation = self._derivation()
+        places: List[Tuple[str, int]] = []
+        for name in names:
+            member = self._op_member(name)
+            if member is None:
+                raise ValueError(f"{name!r} is not a member of a list — only a list's members move")
+            places.append(member)
+        owners = sorted({owner for owner, _at in places})
+        if len(owners) > 1:
+            raise ValueError(
+                f"{', '.join(names)} are members of {len(owners)} lists ({', '.join(owners)}) — members move together "
+                "only within one list"
+            )
+        owner_path = owners[0]
+        group = sorted({at for _owner, at in places})
+        text, _marker, _key, sequence = self._op_list(owner_path, derivation, create=False)
+        count = len(sequence.value)
+        if not 0 <= index <= count - len(group):
+            if len(group) == 1:
+                raise ValueError(f"{owner_path} has {count} members — [{index}] is no place in it")
+            raise ValueError(
+                f"{owner_path} has {count} members — {len(group)} moved together start at "
+                f"[0] … [{count - len(group)}], not at [{index}]"
+            )
+        rest = [at for at in range(count) if at not in group]
+        order = rest[:index] + group + rest[index:]
+        moved = [f"{owner_path}[{index + offset}]" for offset in range(len(group))]
+        if order == list(range(count)):
+            return moved
+        if sequence.flow_style:
+            raise ValueError(
+                f"{_at(self.path.resolve(), sequence)}: {owner_path} is written on one line ([…]) — spell it as a "
+                "block list (one '- ' item per line) to move its members"
+            )
+        body = text.text if text.text.endswith("\n") else text.text + "\n"
+        lines = body.splitlines(keepends=True)
+        # the list's members are one run of lines: each starts where the one before it stops
+        starts = [self._member_start(text, sequence, at) for at in range(count)]
+        stops = [self._member_stop(text, sequence, at) for at in range(count)]
+        blocks = [lines[starts[at] : stops[at]] for at in range(count)]
+        moved_text = "".join(lines[: starts[0]] + [line for at in order for line in blocks[at]] + lines[stops[-1] :])
+        node = derivation.model.node(names[0])
+        what = repr(names[0]) if len(names) == 1 else f"{len(group)} members of {owner_path}"
+        self._commit(
+            {self.path.resolve(): moved_text}, f"move {what} to [{index}]", node.loc, order=(owner_path, tuple(order))
+        )
+        return moved
 
     def _remove_member(self, name: str) -> None:
         """:meth:`remove_step` for a member of an op list: its lines (or its text and one comma in a one-line
@@ -4911,6 +6397,14 @@ class Document:
             self._groups = list(_layout().read_groups(self.sidecar_path))
         if self._groups:
             self._groups = _layout().rename_member(self._groups, old, new)
+        if self._sides is None and self.sidecar_path.exists():
+            self._sides = layout.read_sides(self.sidecar_path)
+        if self._sides is not None:
+            self._sides = {layout.rename_key(name, old, new): entry for name, entry in self._sides.items()}
+        if self._directions is None and self.sidecar_path.exists():
+            self._directions = layout.read_directions(self.sidecar_path)
+        if self._directions is not None:
+            self._directions = {layout.rename_key(name, old, new): way for name, way in self._directions.items()}
 
     def _shift_members(self, owner: str, first: int, shift: int) -> _Dropped:
         """Re-key the positions and group memberships of the members of the list ``owner`` after its length
@@ -4936,8 +6430,31 @@ class Document:
                 return None if first + shift <= index else name
             return f"{owner}[{index + shift}]{name[found.end():]}"
 
+        return self._rename_members(moved)
+
+    def _reorder_members(self, owner: str, order: Sequence[int]) -> None:
+        """Move what the sidecar holds of the members of the list ``owner`` with them after a reorder: the member now
+        ``owner[i]`` was ``owner[order[i]]``, with every name under it. A member's name IS its place, so without this
+        the step that took a name took its box's direction, connector sides, place and groups too (measured
+        2026-12-03: a turned box dragged to the second place ran left to right again)."""
+        member = re.compile(rf"^{re.escape(owner)}\[(\d+)\](?=$|[./\[])")
+        now = {was: at for at, was in enumerate(order)}
+
+        def moved(name: str) -> str:
+            found = member.match(name)
+            if found is None:
+                return name
+            index = int(found.group(1))
+            return f"{owner}[{now.get(index, index)}]{name[found.end():]}"
+
+        self._rename_members(moved)
+
+    def _rename_members(self, moved: Callable[[str], Optional[str]]) -> _Dropped:
+        """Pass every name the sidecar holds through ``moved`` — a new name, the same one, or ``None`` for a member
+        that is gone: its entries are dropped, and answered (:class:`_Dropped`). All names change at once. In memory,
+        written by :meth:`save`; the sidecar's positions are taken in under the held ones first, and are then whole."""
         layout = _layout()
-        dropped = _Dropped({}, {})
+        dropped = _Dropped({}, {}, {}, {})
         if not self._positions_whole and self.sidecar_path.exists():
             self._positions = {**layout.read_sidecar(self.sidecar_path), **(self._positions or {})}
         if self._positions is not None:
@@ -4957,10 +6474,25 @@ class Document:
                 if gone:
                     dropped.groups[str(group.get("id"))] = gone
             self._groups = layout.map_members(self._groups, moved)
+        if self._sides is None and self.sidecar_path.exists():
+            self._sides = layout.read_sides(self.sidecar_path)
+        if self._sides is not None:
+            dropped.sides.update({name: entry for name, entry in self._sides.items() if moved(name) is None})
+            self._sides = {new: entry for name, entry in self._sides.items() if (new := moved(name)) is not None}
+        if self._directions is None and self.sidecar_path.exists():
+            self._directions = layout.read_directions(self.sidecar_path)
+        if self._directions is not None:
+            dropped.directions.update({name: way for name, way in self._directions.items() if moved(name) is None})
+            self._directions = {new: way for name, way in self._directions.items() if (new := moved(name)) is not None}
         return dropped
 
     def _restore_dropped(self, dropped: _Dropped) -> None:
-        """Put back what a shift dropped: each name's place, and each name into its group at the index it had."""
+        """Put back what a shift dropped: each name's place, connector sides and box direction, and each name into its
+        group at the index it had."""
+        if dropped.directions:
+            self._directions = {**(self._directions or {}), **dropped.directions}
+        if dropped.sides:
+            self._sides = {**(self._sides or {}), **dropped.sides}
         if dropped.positions:
             self._positions = {**(self._positions or {}), **dropped.positions}
         if dropped.groups and self._groups:
@@ -4986,6 +6518,7 @@ class Document:
         *,
         rename: Optional[Tuple[str, str]] = None,
         members: Optional[_MemberShift] = None,
+        order: Optional[_MemberOrder] = None,
         allow: Collection[str] = (),
         verify: Optional[Callable[[_Derivation], None]] = None,
     ) -> None:
@@ -5027,17 +6560,22 @@ class Document:
         # the later members' names follow the edit (their places and groups) — and what the shift drops (a removed
         # member's) is kept with the edit, for the undo that brings the member back
         dropped = tuple(self._shift_members(*shift) for shift in shifts)
+        orders: Tuple[_MemberOrder, ...] = () if order is None else (order,)
+        for each in orders:
+            self._reorder_members(*each)
         renames: Tuple[Tuple[str, str], ...] = () if rename is None else (rename,)
         if self._joining:
             self._joined_shifts.extend(shifts)
             self._joined_dropped.extend(dropped)
+            self._joined_orders.extend(orders)
             self._joined_renames.extend(renames)
         else:
-            self._history.append(_Entry({**self._texts, **first_held}, renames, shifts, dropped))
+            self._history.append(_Entry({**self._texts, **first_held}, renames, shifts, dropped, orders))
             del self._history[: -self.history_depth]
             self._redo.clear()
         self._texts = candidate
         self._cache = (self._key(), derivation, after)
+        self._note_spanned(derivation)
 
     def _refuse_locked(self, changes: Mapping[Path, str]) -> None:
         """Refuse every change but the settings file's of a graph that offers its settings only
@@ -5065,16 +6603,17 @@ class Document:
         back too."""
         texts, saved, cache = dict(self._texts), dict(self._saved), self._cache
         history, redo = list(self._history), list(self._redo)
-        layout_held = (self._positions, self._positions_whole, self._groups)
+        layout_held = (self._positions, self._positions_whole, self._groups, self._sides, self._directions)
         self._joining = True
         self._joined_shifts = []
         self._joined_dropped = []
+        self._joined_orders = []
         self._joined_renames = []
         try:
             yield
         except BaseException:
             self._texts, self._saved, self._history, self._redo, self._cache = texts, saved, history, redo, cache
-            self._positions, self._positions_whole, self._groups = layout_held
+            self._positions, self._positions_whole, self._groups, self._sides, self._directions = layout_held
             raise
         finally:
             self._joining = False
@@ -5088,6 +6627,7 @@ class Document:
                 tuple(self._joined_renames),
                 tuple(self._joined_shifts),
                 tuple(self._joined_dropped),
+                tuple(self._joined_orders),
             )
         )
         del self._history[: -self.history_depth]

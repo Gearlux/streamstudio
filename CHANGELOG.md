@@ -15,6 +15,84 @@ All notable changes to this project are documented here. The format follows
   `settings_path`, `SettingsError` and the rest are imported from `recordstream.flow.settings`, so a program runs a
   graph with its settings without installing the editor. The editor's behaviour is unchanged. Needs
   `recordstream>=0.1.0a5`.
+- **A node tab in the side panel.** It shows the selected card with the values a run is handed: every reference and
+  `${…}` resolved, a card wired in written out in full, the settings and the ticked scopes applied, and every
+  parameter written — a default marked `# default`. `editor_link(tab="node")` and `?tab=node` open it. New route:
+  `POST /api/graphs/<name>/resolved`.
+- **Delete removes a card of its own.** A top-level card the editor added (or any written in another card's slot)
+  is removed with every `!ref:` that reads it whole — its pair, or its list item — in one edit. Before, Delete refused
+  every card that was neither a flow step nor a list member.
+- **A card picked from a wire dragged out of a runnable's slot goes inside the runnable.** Drag out of a
+  `DatasetProcessor`'s `stream` input and pick `Stream`: it is written under the runnable and drawn as its stream box —
+  a box with no op yet, the first op added out of the Stream's `ops[0]` input.
+- **A sequence's or a stream's box can run top to bottom.** Right-click its title bar ▸ **Box runs ▸** *Top to
+  bottom*: the steps (or ops) stack under one another with the wires running down, and the cards written inside a step
+  stand beside it. The box keeps its corner, and cards, boxes and groups it would cover move out of its way in the
+  same gesture. Chosen per box, saved in the layout sidecar's new `directions:` block (an earlier streamstudio
+  refuses a sidecar that has one) and undone like a move. New route: `PUT /api/graphs/<name>/directions`; the graph
+  answer carries `directions`.
+- **The side panel on the right collapses.** View ▸ Side panel, `P`, the bar's **Panel** button or the **»** beside
+  its tabs hide it and give the canvas its room; the browser remembers it. Run, Step, Run to here, Run all… and a
+  host's request for a tab open it again.
+- **A stream is drawn as a box from source to sink.** A `Stream` is one box, left to right the way its records flow:
+  the runnable holding it (a `DatasetProcessor`) with the Stream's card under it, then the source, each op in list
+  order (badged `op 1`, `op 2`, …) and the sink, joined by the records' wires. The sink is no longer drawn as an input
+  of the runnable, nor the ops as inputs of the Stream. Drag an op to another place in the box to move it in `ops:`.
+  The model lists the boxes (`streams`), and its wires carry a new kind, `feed` (source → first op, last op → sink),
+  which is never saved: removing one is refused.
+- **What a top-level key hands a setting by its name is drawn.** A card at the top of the graph that reaches a
+  same-named setting its card leaves out (`sets: [...]` beside a file selection) is wired into it, dashed; a value that
+  does (`pattern: [...]`) is shown on the card in place of the class's default, under a ticked scope too. Both are
+  read-only there and changed at the key; removing such a wire is refused. A key that reads another one
+  (`sets: [!ref:folder]`, a scope's spelling) is shown with the value: `[!ref:folder] = [""]`. The model's parameters
+  carry `by_name`, `by_name_cards` and `by_name_spelled`, and its wires a new kind, `named`.
+- **A node's connectors can be put on any side of its card.** Right-click a node ▸ **Inputs on ▸** / **Outputs on ▸**:
+  Left, Right, Top, Bottom or Automatic; on a selection, every selected node moves. A subgraph's `<in>` and `<out>`
+  pills take a side the same way. Saved in the layout sidecar's new `sides:` block (an earlier streamstudio refuses a
+  sidecar that has one). New route: `PUT /api/graphs/<name>/sides`; the graph answer carries `sides`.
+- **Open in VS Code** — view or edit a graph's YAML there: File ▸ Open in VS Code and the button on the text tab open
+  the graph's file; a card's right-click menu opens the file that spells it, at its line. Unsaved changes are asked
+  about first, and coming back to the page reads a graph whose files changed again. VS Code starts on the editor's
+  machine (`code` on the `PATH`, or a macOS installation). New route: `POST /api/graphs/<name>/vscode`; the graph
+  answer carries `disk_changed` while a file changed under unsaved work.
+- **A config opened from a workflow step shows the step's settings on its cards.** Every value they set is marked in
+  its own colour, with the settings tab, and is read-only there — over a ticked scope too, where the step's value wins
+  as in a run. **without the step** in the strip draws and runs the file alone. `GET /api/graphs/<name>/scoped` takes
+  `passed`.
+- **A read-only value its card cuts off is shown whole while the pointer is on its row** — a long path a scope or a
+  step sets, say.
+- **The canvas shows the graph under the ticked scope.** The values a scope sets are marked on their cards and in the
+  settings tab (read-only there), the cards it adds or replaces are dashed, those it leaves out are named in a strip
+  above the canvas, which covers no card, with the top-level values no card shows; the other values are edited as usual, and cards and wires
+  are changed with **scope: none**. New route: `GET /api/graphs/<name>/scoped`.
+- **A block of values at the top of the graph is a card.** A top-level mapping of plain values (`standardize: {only:
+  [], workers: auto}`) is drawn as ONE card with a row per key: the key's field and, on the right, its output. Every
+  setting that reads a key (`only: !ref:standardize.only`) is wired from that output and shows
+  `standardize.only = []`; a value that spells the key inside it (`"${standardize.workers}"`) is wired dotted. Such a
+  reference was a problem before (`names no node`). Changing a field on the card changes the key for every setting
+  that reads it; a wire drawn from the card is saved as `!ref:<card>.<key>` — onto a map setting (`settings`) it asks for the entry's name and writes
+  `<entry>: "${<card>.<key>}"` in the map, drawn dotted; renaming the card renames every
+  `!ref:<card>.…` and `${<card>.…}`. A single value at the top (`limit: 3`) stays a field, as before.
+- **A right-click on a wire opens its menu:** Delete wire, and Edit <map>… for a wire into a map setting. A dotted
+  `${…}` wire can be deleted too: the value it read is written in its place.
+- **The map editor.** A map setting (a `RunConfig`'s `settings`) shows **edit…** on its card: its entries as rows of a
+  name and a value as the graph spells it, added, changed and removed as one edit. New routes:
+  `GET /api/graphs/<name>/map`, `POST /api/graphs/<name>/map`.
+
+### Fixed
+- **A runnable that reads its Stream and sink by `!ref:` holds their stream box.** `{stream: !ref:stream_2 , sink:
+  !ref:sink}` — the shape a graph built on the canvas had — drew the Stream as a box of its own with no sink, and the
+  sink had no `record` input, so a wire from the last op to it was refused. The runnable now holds the box and the
+  sink ends it, as when both are written inside it.
+- **What you chose for a step moves with it when you reorder.** A turned box dragged to another place inside its
+  box ran left to right again, and a step's connector sides and groups stayed with the place it left. They now
+  move with the step, and undo moves them back.
+- **A steps file saved in another editor is read again.** A graph holding nothing unsaved is re-read when an included
+  file it had not edited changed on disk — as it already was for the graph's own file.
+- **A plain value read from a list, a map or a chain of keys is no problem.** `sets: [!ref:folder]`,
+  `lr: !ref:learning_rate` inside a settings map, and `class_names: !ref:label_names` where `label_names:` is itself a
+  `!ref:` to a list were reported as "names the top-level value … and a card is wired here" (or "names no node") on
+  graphs that run; they are values, as they are in a run.
 
 ## [0.1.0a2] — 2026-11-27
 

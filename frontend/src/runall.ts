@@ -50,11 +50,6 @@ export function firstRunning(jobs: readonly Job[]): Job | undefined {
   return jobs.find((job) => job.running);
 }
 
-/** The scopes to send: the ticked ones, in the order the graph declares them. */
-export function tickedScopes(declared: readonly string[], ticked: ReadonlySet<string>): string[] {
-  return declared.filter((scope) => ticked.has(scope));
-}
-
 /** A job's title beside its count: the graph, and the scopes it runs under. */
 export function jobTitle(job: Pick<Job, "detail">): string {
   const scopes = job.detail.scopes ?? [];

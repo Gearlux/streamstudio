@@ -42,7 +42,7 @@ The calls a host makes, all from `streamstudio.app` (`studio` is what `mount_edi
 | call | does |
 | --- | --- |
 | `mount_editor(app, host, prefix="/studio")` | registers the editor's API (`editor_blueprint`) and its page (`page_blueprint`) under one prefix and answers the editor (`studio_of(app)`). A host that wants the API alone registers `editor_blueprint` itself. |
-| `editor_link(graph, tab="", only="", prefix="/studio")` | the link the host's page frames the editor by, RELATIVE to that page so it holds behind a path proxy. `tab` is `text`, `settings` or `run`; `only="settings"` shows the settings form and nothing else. Any other word is a `ValueError` naming the ones the page knows. |
+| `editor_link(graph, tab="", only="", prefix="/studio")` | the link the host's page frames the editor by, RELATIVE to that page so it holds behind a path proxy. `tab` is `text`, `node`, `settings` or `run`; `only="settings"` shows the settings form and nothing else. Any other word is a `ValueError` naming the ones the page knows. |
 | `keep_unsaved_edits(app)` | on the host's way out: the unsaved work goes into the folder's recovery file. Answers the graph files kept; `[]` when nothing was unsaved or no editor is mounted. |
 | `studio.settings(graph)` | the graph's settings as the editor holds them, `{key: value}` — what a host shows in a surface of its own. |
 | `studio.set_settings(graph, {key: value, …})` | one gesture of the host that changes settings (a knob of its page, a remembered run): every named setting set and the settings file saved, in one turn of the editor. A key the graph does not declare is a `ValueError` naming its settings, and nothing is set. A save the editor refuses undoes every setting it set: saved, or nothing left held. |

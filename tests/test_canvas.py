@@ -38,6 +38,7 @@ streamstudio/frontend && npm install && npm run build``.
 """
 
 import json
+import math
 import re
 import shutil
 import threading
@@ -55,7 +56,7 @@ from recordstream import Algorithm, Image, Input, Label, Output, Record
 from werkzeug.serving import make_server
 
 import streamstudio
-from streamstudio import layout
+from streamstudio import layout, vscode
 from streamstudio.app import (
     EXTENSION,
     PLACE_VARIABLES,
@@ -428,7 +429,8 @@ def open_graph(browser: Any, server: str) -> Iterator[Callable[[str], Opened]]:
     pages: List[Any] = []
 
     def _open(name: str) -> Opened:
-        page = browser.new_page(viewport={"width": 1400, "height": 900})
+        # wide enough for a stream's box at zoom 1 (a source and three ops, left to right, are 1,700 px)
+        page = browser.new_page(viewport={"width": 2200, "height": 900})
         errors: List[str] = []
         page.on("pageerror", lambda exc: errors.append(f"pageerror: {exc}"))
         page.on("console", lambda msg: errors.append(f"console.error: {msg.text}") if msg.type == "error" else None)
@@ -562,10 +564,19 @@ class TestLoading:
             assert node["class_path"].rsplit(".", 1)[-1] in element.inner_text()  # the class short name
         assert opened.errors == []
 
-    def test_every_wire_of_the_model_is_an_edge(self, open_graph: Callable[[str], Opened], server: str) -> None:
+    def test_every_wire_of_the_model_is_an_edge_but_what_a_stream_box_holds(
+        self, open_graph: Callable[[str], Opened], server: str
+    ) -> None:
+        # a Stream is a box (`sequences.boxShape`): the wires that only say what holds what — the source into
+        # `source`, each op into `ops[…]` — are the box, so the records' path is what is drawn
         opened = open_graph("pets")
         model = api_get(server, "api/graphs/pets")["model"]
-        assert edge_count(opened.page) == len(model["wires"]) == 6
+        held = [wire for wire in model["wires"] if wire["kind"] in ("ref", "list") and wire["target"] == "stream"]
+        flowing = [wire for wire in model["wires"] if wire["kind"] in ("record", "feed")]
+        assert len(model["wires"]) == 7 and len(held) == 4 and len(flowing) == 3
+        wait_edges(opened.page, len(model["wires"]) - len(held))
+        assert opened.page.locator(".react-flow__edge.wire-feed").count() == 1
+        assert opened.errors == []
 
     def test_a_handles_data_type_is_the_sockets_type_from_the_model(
         self, open_graph: Callable[[str], Opened], server: str
@@ -613,8 +624,11 @@ def edge(page: Any, source: str, source_socket: str, target: str, target_socket:
     return page.locator(f'.react-flow__edge[data-id="wire:{source}.{source_socket}->{target}.{target_socket}"]')
 
 
-def click_wire(page: Any, source: str, source_socket: str, target: str, target_socket: str) -> None:
-    """Click ON the wire: a point of its path that no card covers (a wire may run under a card), found in the page."""
+def click_wire(
+    page: Any, source: str, source_socket: str, target: str, target_socket: str, button: str = "left"
+) -> None:
+    """Click ON the wire: a point of its path that no card covers (a wire may run under a card), found in the page. A
+    right-click selects it too, and opens its menu."""
     wanted = f"wire:{source}.{source_socket}->{target}.{target_socket}"
     point = page.evaluate(
         """(id) => {
@@ -634,8 +648,10 @@ def click_wire(page: Any, source: str, source_socket: str, target: str, target_s
         wanted,
     )
     assert point is not None, f"no point of {wanted} is uncovered"
-    page.mouse.click(*point)
-    page.wait_for_selector(f'.react-flow__edge.selected[data-id="{wanted}"]')
+    page.mouse.click(*point, button=button)
+    # attached, not visible: a level wire's group has a zero-height client rect (Chromium leaves the stroke out), which
+    # Playwright reads as hidden though it is drawn — the stream box's first layout puts a source level with its host
+    page.wait_for_selector(f'.react-flow__edge.selected[data-id="{wanted}"]', state="attached")
 
 
 def warning(page: Any) -> str:
@@ -791,7 +807,8 @@ class TestWiringTheSourceGraph:
         outputs = opened.page.locator('.react-flow__handle[data-node="stream.source"][data-kind="out"]').evaluate_all(
             "hs => hs.map(h => [h.dataset.socket, h.dataset.type])"
         )
-        assert outputs == [["stream", "Source"], ["image", "Image"], ["class", "Label"], ["class_names", "List[str]"]]
+        # in its stream box the source's `stream` output is the box's own (not drawn), and its records feed the first op
+        assert outputs == [["image", "Image"], ["class", "Label"], ["class_names", "List[str]"], ["record", "Record"]]
         assert opened.errors == []
 
     def test_a_record_entry_read_from_a_key_no_card_writes_shows_the_key_on_its_row(
@@ -1354,13 +1371,14 @@ class TestUndoRedo:
     ) -> None:
         """The split, pinned: the MOVE is the page's (the editor gets its old position back, the document is not
         touched), the EDIT is the server's (the text comes back from the document's own history, the positions are
-        not touched) — and one Ctrl+Z reverses whichever came last. Nothing reaches the disk without Save."""
+        not touched) — and one Ctrl+Z reverses whichever came last. Nothing reaches the disk without Save. The card
+        moved is the Stream's, its box's holder: the one card of the box whose place is the sidecar's."""
         opened = open_graph("pets")
         page = opened.page
 
         def served() -> Tuple[str, Tuple[float, float]]:
             body = api_get(server, "api/graphs/pets")
-            x, y = body["positions"]["stream.ops[2]"]
+            x, y = body["positions"]["stream"]
             return body["text"], (x, y)
 
         widget = page.locator(f'{node_root("stream.ops[1]")} input[data-param="low_level"]')
@@ -1369,7 +1387,7 @@ class TestUndoRedo:
         wait_saves(page, 1)
         edited, before = served()
         assert "low_level: 0.9}   # the mask" in edited
-        start = centre(page.locator(f'{node_root("stream.ops[2]")} .title').bounding_box())
+        start = centre(page.locator(f'{node_root("stream")} .title').bounding_box())
         drag(page, start, (start[0] + DRAG[0], start[1] + DRAG[1]))
         wait_saves(page, 2)
         moved = (before[0] + DRAG[0], before[1] + DRAG[1])
@@ -1378,7 +1396,7 @@ class TestUndoRedo:
         page.keyboard.press("Control+z")  # the move came last: the page writes the old position back
         wait_saves(page, 3)
         assert served() == (edited, before)
-        assert node_translate(page, "stream.ops[2]") == before
+        assert node_translate(page, "stream") == before
 
         page.keyboard.press("Control+z")  # then the edit: the server's history gives the old text back
         wait_saves(page, 4)
@@ -1392,7 +1410,7 @@ class TestUndoRedo:
         page.keyboard.press("Control+Shift+z")
         wait_saves(page, 6)
         assert served() == (edited, moved)
-        assert node_translate(page, "stream.ops[2]") == moved
+        assert node_translate(page, "stream") == moved
         assert (graph_dir / "pets.yaml").read_text() == PETS_TEXT and not (graph_dir / "pets.layout.yaml").exists()
         assert opened.errors == []
 
@@ -3353,7 +3371,7 @@ class TestToastsKeepClearOfTheTabs:
         toast = page.locator("[data-toast]").first.bounding_box()
         bar = page.locator("header.bar").bounding_box()
         assert toast["y"] >= bar["y"] + bar["height"]
-        for tab in ("text", "settings", "run"):
+        for tab in ("text", "node", "settings", "run"):
             tab_box = page.locator(f'[data-tab="{tab}"]').bounding_box()
             assert not rects_overlap(toast, tab_box), tab
             hit = page.evaluate(
@@ -3736,7 +3754,15 @@ class TestOpListsAreEditable:
         for index in (2, 3, 4):
             assert positions[f"stream.ops[{index + 1}]"] == before[f"stream.ops[{index}]"], index
         assert positions["stream.ops[2]"] not in [before[f"stream.ops[{index}]"] for index in range(5)]
-        assert node_translate(page, "stream.ops[3]") == tuple(before["stream.ops[2]"])
+        # in the stream's box the canvas draws the members in list order, the new one between its neighbours
+        page.wait_for_function(
+            """() => {
+                const x = (n) => document.querySelector(`.react-flow__node[data-id="stream.ops[${n}]"]`)
+                    ?.getBoundingClientRect().x ?? NaN;
+                const xs = [0, 1, 2, 3, 4, 5].map(x);
+                return xs.every((v, i) => i === 0 || v > xs[i - 1]);
+            }"""
+        )
         assert (graph_dir / "demo.yaml").read_text() == demo  # held by the editor until Save
 
         # 2. two members selected, Delete: ONE request, and one undo brings both back
@@ -4191,7 +4217,8 @@ class TestShiftHeldWhileDragging:
 class TestAnUndoDrawsTheMembersWhereTheEditorHoldsThem:
     """Found while re-running the review's page scripts: an undo that renamed members (an add undone) left a card drawn
     at the place of the member that had held its name, and the next plain click wrote that stale place back — a
-    Threshold card moved onto the undone member's spot. Every member is drawn where the answer puts it."""
+    Threshold card moved onto the undone member's spot. Every member is drawn where the answer puts it — in the
+    stream's box, at its place in the list: left to right in list order, the sidecar's places untouched by the click."""
 
     def test_after_an_add_is_undone_every_card_is_at_its_answered_place(
         self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
@@ -4213,12 +4240,16 @@ class TestAnUndoDrawsTheMembersWhereTheEditorHoldsThem:
         answered = api_get(server, "api/graphs/demo")["positions"]
         members = [f"stream.ops[{index}]" for index in range(5)]
         page.wait_for_function(
-            """places => Object.entries(places).every(([n, [x, y]]) => {
-                const style = document.querySelector(`.react-flow__node[data-id="${n}"]`)?.getAttribute("style") ?? "";
-                return style.includes(`translate(${x}px, ${y}px)`);
-            })""",
-            arg={name: answered[name] for name in members},
+            """names => {
+                const xs = names.map((n) => document.querySelector(`.react-flow__node[data-id="${n}"]`)
+                    ?.getBoundingClientRect().x ?? NaN);
+                return xs.every((x, i) => i === 0 || x > xs[i - 1]);
+            }""",
+            arg=members,
         )
+        page.locator(f'{node_root("stream.ops[2]")} .title .cls').click()  # a plain click writes no place
+        page.wait_for_selector('.app[data-selection="stream.ops[2]"]')
+        assert api_get(server, "api/graphs/demo")["positions"] == answered
         assert opened.errors == []
 
 
@@ -5758,12 +5789,11 @@ class TestTheFilesGraphsHostCard:
         (graph_dir / "files.yaml").write_text(FILES_GRAPH_TEXT)
         opened = open_graph("files")
         page = opened.page
-        wait_edges(page, 5)
+        wait_edges(page, 4)
         assert sorted(page.locator(".react-flow__edge").evaluate_all("es => es.map(e => e.dataset.id)")) == sorted(
             [
                 "wire:<host>.files->file_source.files",
                 "wire:file_source.stream->stream.source",
-                "wire:stream.ops[0].op->stream.ops[0]",
                 "wire:stream.stream->contract.stream",
                 "wire:stream.ops[0].image->contract.input",
             ]
@@ -5792,12 +5822,12 @@ class TestTheFilesGraphsHostCard:
         (graph_dir / "files.yaml").write_text(FILES_GRAPH_TEXT)
         opened = open_graph("files")
         page = opened.page
-        wait_edges(page, 5)
+        wait_edges(page, 4)
         click_wire(page, *FILES_HOST_WIRE)
         page.keyboard.press("Delete")
         assert warning(page) == "The host fills this when it runs the graph — it isn't a wire you can remove."
         assert edge(page, *FILES_HOST_WIRE).count() == 1
-        assert edge_count(page) == 5
+        assert edge_count(page) == 4
         body = api_get(server, "api/graphs/files")
         assert body["text"] == FILES_GRAPH_TEXT and body["dirty"] is False
         assert page.locator(".app").get_attribute("data-dirty") == "false"
@@ -5831,8 +5861,8 @@ FILES_PLACES = {
     "<host>": (40.0, 40.0),
     "file_source": (40.0, 200.0),
     "stream": (380.0, 40.0),
-    "stream.ops[0]": (380.0, 300.0),
-    "contract": (720.0, 40.0),
+    "stream.ops[0]": (380.0, 300.0),  # placed by the stream's box, right of the Stream's card
+    "contract": (380.0, 330.0),  # under the stream's box
 }
 
 
@@ -5866,7 +5896,7 @@ class TestACardOfItsOwn:
         (graph_dir / "files.yaml").write_text(FILES_TEMPLATE_TEXT)
         layout.write_sidecar(graph_dir / "files.layout.yaml", FILES_PLACES)
         opened = open_graph("files")
-        wait_edges(opened.page, 5)
+        wait_edges(opened.page, 4)
         return opened
 
     def _add_node(self, page: Any, point: Tuple[float, float], class_path: str, search: str) -> None:
@@ -5925,7 +5955,7 @@ class TestACardOfItsOwn:
         page.locator("[data-palette-search]").fill("ClassNamesOutput")
         page.locator(f'[data-palette-list] [data-class="{NAMES_CLASS}"]').click()
         wait_saves(page, 1)
-        wait_edges(page, 6)
+        wait_edges(page, 5)
         assert edge(page, "class_names_output", "class_names", "contract", "classes").count() == 1
         body = api_get(server, "api/graphs/files")
         wired = with_card_above_the_root(FILES_TEMPLATE_TEXT, f"class_names_output: !class:{NAMES_CLASS} {{}}")
@@ -5935,7 +5965,7 @@ class TestACardOfItsOwn:
         assert page.locator("[data-toast]").count() == 0
         page.keyboard.press("Control+z")  # ONE undo takes the card and its wire
         wait_saves(page, 2)
-        wait_edges(page, 5)
+        wait_edges(page, 4)
         assert api_get(server, "api/graphs/files")["text"] == FILES_TEMPLATE_TEXT
         assert opened.errors == []
 
@@ -5968,6 +5998,135 @@ class TestAValueReadFromATopLevelKey:
         page.wait_for_selector('[data-settings][data-settings-mode="all"]')
         assert page.locator('[data-form-node="mask"] code[data-param="low_level"]').inner_text() == "level = 0.25"
         assert api_get(server, "api/graphs/knob")["model"]["problems"] == []
+        assert opened.errors == []
+
+
+BLOCK_TEXT = """\
+knobs:
+  level: 0.25
+  workers: auto
+mask: !class:recordstream.ops.numpy.Threshold
+  low_level: !ref:knobs.level
+run: !class:recordstream.workflow.RunConfig
+  config: other.yaml
+  settings:
+    runnable.workers: "${knobs.workers}"
+"""
+
+
+class TestAValuesCard:
+    """A top-level mapping of plain values is ONE card, a row per key — its field, and on the right the output every
+    reader of the key is wired from; a value spelling ``${knobs.workers}`` is wired dotted. Measured before: no card,
+    no wire, and ``names no node`` for each reference."""
+
+    def test_each_key_is_a_row_with_its_field_and_its_output_and_the_readers_are_wired(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        (graph_dir / "block.yaml").write_text(BLOCK_TEXT)
+        opened = open_graph("block")
+        page = opened.page
+        card = page.locator('.react-flow__node[data-id="knobs"]')
+        assert card.locator(".gnode").get_attribute("data-kind") == "values"
+        assert card.locator(".row.param").count() == 2
+        assert card.locator(".row.out").count() == 0  # the outputs ride the rows of their keys
+        assert card.locator('.react-flow__handle[data-kind="out"]').evaluate_all(
+            "hs => hs.map(h => h.dataset.socket)"
+        ) == [
+            "level",
+            "workers",
+        ]
+        assert card.locator('.react-flow__handle[data-kind="in"]').count() == 0
+        edge(page, "knobs", "level", "mask", "low_level").wait_for()
+        dotted = edge(page, "knobs", "workers", "run", "settings")
+        dotted.wait_for()
+        assert "wire-text" in (dotted.get_attribute("class") or "")
+        on_card = page.locator('.react-flow__node[data-id="mask"] code[data-param="low_level"]')
+        assert on_card.inner_text() == "knobs.level = 0.25"
+        assert on_card.get_attribute("title") == "set by knobs.level — change level on the knobs card"
+        assert api_get(server, "api/graphs/block")["model"]["problems"] == []
+        assert opened.errors == []
+
+    def test_a_right_click_on_a_wire_offers_delete_and_the_wire_goes(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        (graph_dir / "block.yaml").write_text(BLOCK_TEXT)
+        opened = open_graph("block")
+        page = opened.page
+        click_wire(page, "knobs", "level", "mask", "low_level", button="right")
+        page.locator('[data-command="delete-wire"]').click()
+        edge(page, "knobs", "level", "mask", "low_level").wait_for(state="detached")
+        assert "!ref:knobs.level" not in api_get(server, "api/graphs/block")["text"]
+        assert opened.errors == []
+
+    def test_a_dotted_wire_is_deleted_and_the_value_it_read_is_written_in_its_place(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        (graph_dir / "block.yaml").write_text(BLOCK_TEXT)
+        opened = open_graph("block")
+        page = opened.page
+        click_wire(page, "knobs", "workers", "run", "settings", button="right")
+        assert page.locator('[data-command="edit-map"]').inner_text().startswith("Edit settings…")
+        page.locator('[data-command="delete-wire"]').click()
+        edge(page, "knobs", "workers", "run", "settings").wait_for(state="detached")
+        assert "    runnable.workers: auto\n" in api_get(server, "api/graphs/block")["text"]
+        assert opened.errors == []
+
+    def test_the_map_editor_adds_an_entry_and_keeps_the_reference_beside_it(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        (graph_dir / "block.yaml").write_text(BLOCK_TEXT)
+        opened = open_graph("block")
+        page = opened.page
+        page.locator('.react-flow__node[data-id="run"] [data-edit-map="settings"]').click()
+        dialog = page.locator('[data-dialog="map"]')
+        dialog.locator('[data-map-rows="1"]').wait_for()
+        assert dialog.locator('[data-map-value="0"]').input_value() == '"${knobs.workers}"'
+        dialog.locator("[data-map-add]").click()
+        dialog.locator('[data-map-key="1"]').fill("store_root")
+        dialog.locator('[data-map-value="1"]').fill("/elsewhere")
+        dialog.locator("[data-map-ok]").click()
+        dialog.wait_for(state="detached")
+        text = api_get(server, "api/graphs/block")["text"]
+        assert '    runnable.workers: "${knobs.workers}"\n    store_root: /elsewhere\n' in text
+        edge(page, "knobs", "workers", "run", "settings").wait_for()
+        assert opened.errors == []
+
+    def test_a_map_the_editor_cannot_write_is_said_in_the_dialog(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        (graph_dir / "block.yaml").write_text(BLOCK_TEXT)
+        opened = open_graph("block")
+        page = opened.page
+        page.locator('.react-flow__node[data-id="run"] [data-edit-map="settings"]').click()
+        dialog = page.locator('[data-dialog="map"]')
+        dialog.locator('[data-map-rows="1"]').wait_for()
+        dialog.locator("[data-map-add]").click()
+        dialog.locator('[data-map-key="1"]').fill("broken")
+        dialog.locator('[data-map-value="1"]').fill("[1, 2")
+        dialog.locator("[data-map-ok]").click()
+        assert "is no YAML value" in dialog.locator("[data-map-problem]").inner_text()
+        assert api_get(server, "api/graphs/block")["text"] == BLOCK_TEXT
+        assert opened.errors == [REFUSED_400]
+
+    def test_a_key_dropped_on_a_map_asks_for_the_entry_and_wires_it(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        """A map's entries take any value, so the drop meets no type: it asks the entry's name (measured before: the
+        drop was refused while dragging, nothing said)."""
+        (graph_dir / "block.yaml").write_text(BLOCK_TEXT)
+        opened = open_graph("block")
+        page = opened.page
+        drag_wire(page, "knobs", "level", "run", "settings")
+        dialog = page.locator('[data-dialog="ask"]')
+        assert "It holds runnable.workers" in dialog.inner_text()
+        assert dialog.locator("[data-ask-input]").input_value() == "level"
+        dialog.locator("[data-ask-input]").fill("runnable.level")
+        dialog.locator("[data-ask-confirm]").click()
+        dotted = edge(page, "knobs", "level", "run", "settings")
+        dotted.wait_for()
+        assert "wire-text" in (dotted.get_attribute("class") or "")  # into the map, as its other entries read the card
+        text = api_get(server, "api/graphs/block")["text"]
+        assert '    runnable.workers: "${knobs.workers}"\n    runnable.level: "${knobs.level}"\n' in text
         assert opened.errors == []
 
 
@@ -6130,7 +6289,7 @@ class TestTheSidebarsAreSizable:
         self._drag(page, "nodes", 120)
         self._drag(page, "side", -200)
         assert (self._width(page, "[data-nodes-sidebar]"), self._width(page, "aside.side")) == (420, 580)
-        assert self._width(page, ".canvas") == 1400 - 420 - 580  # the canvas takes the rest
+        assert self._width(page, ".canvas") == page.viewport_size["width"] - 420 - 580  # the canvas takes the rest
 
         page.reload()
         page.locator('.app[data-ready="true"]').wait_for()
@@ -6148,8 +6307,8 @@ class TestTheSidebarsAreSizable:
         page = opened.page
         self._drag(page, "side", 350)  # narrower than a sidebar may be
         assert self._width(page, "aside.side") == 200
-        self._drag(page, "side", -1300)  # wider than the canvas allows
-        assert self._width(page, "aside.side") == 1400 - 240
+        self._drag(page, "side", -page.viewport_size["width"])  # wider than the canvas allows
+        assert self._width(page, "aside.side") == page.viewport_size["width"] - 240
         assert self._width(page, ".canvas") == 240
         assert opened.errors == []
 
@@ -6157,6 +6316,53 @@ class TestTheSidebarsAreSizable:
         opened = open_hosted(browser, hosted, "graph=pane&embed=1&only=settings")
         opened.page.wait_for_selector('.app[data-graph="pane"][data-ready="true"] [data-settings]')
         assert opened.page.locator("[data-size-edge]").count() == 0
+        assert opened.errors == []
+
+
+class TestTheSidePanelCollapses:
+    """The right panel collapses and the canvas takes its room; the browser remembers it, and what shows a tab opens
+    it again (user request 2026-12-03)."""
+
+    @staticmethod
+    def _canvas_width(page: Any) -> int:
+        return int(round(page.locator(".canvas").bounding_box()["width"]))
+
+    def test_the_button_the_key_and_the_panels_own_arrow_collapse_it_and_a_reload_keeps_it(
+        self, open_graph: Callable[[str], Opened]
+    ) -> None:
+        opened = open_graph("pets")
+        page = opened.page
+        side, button = page.locator("aside.side"), page.locator('button[data-command="toggle-side"]')
+        full = page.viewport_size["width"]
+        assert side.is_visible() and button.get_attribute("aria-pressed") == "true"
+
+        page.locator("[data-side-collapse]").click()
+        side.wait_for(state="hidden")
+        assert self._canvas_width(page) == full
+        assert page.locator('[data-size-edge="side"]').count() == 0
+        assert button.get_attribute("aria-pressed") == "false"
+
+        page.reload()
+        page.locator('.app[data-ready="true"]').wait_for()
+        assert not side.is_visible() and self._canvas_width(page) == full
+
+        button.click()
+        side.wait_for()
+        assert self._canvas_width(page) == full - 380
+        page.keyboard.press("p")
+        side.wait_for(state="hidden")
+        page.keyboard.press("p")
+        side.wait_for()
+        assert opened.errors == []
+
+    def test_a_run_opens_the_collapsed_panel_on_the_run_tab(self, open_graph: Callable[[str], Opened]) -> None:
+        opened = open_graph("pets")
+        page = opened.page
+        page.keyboard.press("p")
+        page.locator("aside.side").wait_for(state="hidden")
+        page.locator('button[data-command="run"]').click()
+        page.locator("aside.side").wait_for()
+        assert page.locator('button[data-tab="run"]').get_attribute("aria-selected") == "true"
         assert opened.errors == []
 
 
@@ -6338,4 +6544,719 @@ class TestTheFullRun:
         assert page.locator('button[data-command="run-all"]').is_disabled()
         assert page.locator('button[data-command="run-all"]').get_attribute("title") == why
         assert page.locator(".run-all-why").inner_text() == why
+        assert opened.errors == []
+
+
+def _under_a_scope_text() -> str:
+    return f"""\
+knobs:
+  stop: 5
+  top: 1.0
+
+quick: !scope:quick
+  knobs:
+    stop: 2
+
+longer: !scope:longer
+  max_rows: 3
+
+runnable: !class:recordstream.processing.DatasetProcessor
+  stop: !ref:knobs.stop
+  stream: !class:recordstream.core.stream.Stream
+    source: !class:{MOD}.TinyRows {{}}
+    ops:
+      - !class:recordstream.ops.numpy.Scale
+        target_max: !ref:knobs.top
+  sink: !class:{MOD}.TinyGatedSink {{gated: false}}
+"""
+
+
+class TestTheCanvasUnderAScope:
+    """With a scope ticked the canvas draws the graph as it reads under it (user request 2026-12-03): the values it
+    sets, marked and read-only; the graph's cards and wires are changed with ``scope: none``."""
+
+    @staticmethod
+    def _tick(page: Any, scope: str, on: bool = True) -> None:
+        page.locator("[data-scope-chooser]").click()
+        box = page.locator(f'[data-scope-option="{scope}"]')
+        box.check() if on else box.uncheck()
+        page.locator("[data-scope-chooser]").click()
+
+    def test_the_cards_show_what_the_scope_sets_and_the_rest_is_still_edited(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path
+    ) -> None:
+        (graph_dir / "scoped.yaml").write_text(_under_a_scope_text())
+        opened = open_graph("scoped")
+        page = opened.page
+        stop = f'{node_root("knobs")} input[data-param="stop"]'
+        top = f'{node_root("knobs")} input[data-param="top"]'
+        assert page.locator(stop).input_value() == "5"
+        self._tick(page, "quick")
+        page.locator("[data-scope-line][data-scope-read]").wait_for()
+        assert "2 values set" in page.locator("[data-scope-line]").inner_text()
+        assert page.locator(stop).input_value() == "2"
+        assert page.locator(stop).is_disabled()
+        assert page.locator(f'{node_root("knobs")} [data-scope-set="stop"]').count() == 1
+        assert page.locator(node_root("knobs")).get_attribute("data-scope-mark") == "changed"
+        assert page.locator(node_root("runnable")).get_attribute("data-scope-mark") == "changed"
+        assert page.locator(top).is_enabled()
+        set_widget(page, node_root("knobs"), "top", "4")  # a value the scope leaves alone is an edit of the graph
+        wait_saves(page, 1)
+        assert page.locator(top).input_value() == "4"
+        assert page.locator(stop).input_value() == "2"
+        self._tick(page, "quick", on=False)
+        page.locator("[data-scope-line]").wait_for(state="detached")
+        assert page.locator(stop).input_value() == "5"
+        assert page.locator(stop).is_enabled()
+        assert page.locator(top).input_value() == "4"
+        assert page.locator("[data-scope-mark]").count() == 0
+        assert opened.errors == []
+
+    def test_a_card_is_not_removed_under_a_scope_and_a_value_it_hands_down_is_listed(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path
+    ) -> None:
+        (graph_dir / "scoped.yaml").write_text(_under_a_scope_text())
+        opened = open_graph("scoped")
+        page = opened.page
+        self._tick(page, "longer")
+        page.locator("[data-scope-line][data-scope-read]").wait_for()
+        assert page.locator('[data-scope-value="max_rows"]').inner_text() == "max_rows = 3"
+        op = "runnable.stream.ops[0]"
+        page.locator(f"{node_root(op)} .title .cls").click()
+        page.keyboard.press("Delete")
+        page.locator("[data-toast]", has_text="choose scope: none to add, remove, rename or wire cards").wait_for()
+        assert page.locator(node_root(op)).count() == 1
+        assert page.locator(".app").get_attribute("data-saves") == "0"
+        assert opened.errors == []
+
+
+_STEP_PARENT = """\
+runnable: !class:recordstream.workflow.Sequence()
+  steps:
+    - !class:recordstream.workflow.RunConfig()
+      name: the_child
+      config: child.yaml
+      settings:
+        knobs.stop: 9
+"""
+
+
+class TestTheCanvasOfAConfigAStepOpened:
+    """A config opened from a step is drawn with the settings the step hands it (user request 2026-12-03): marked as
+    the step's and read-only, over a ticked scope too, until ``without the step`` draws the file alone."""
+
+    LONG = "/data/collections/first/exports/in/a/folder/no/row/of/a/card/can/hold"
+
+    def _opened(self, open_graph: Callable[[str], Opened], graph_dir: Path) -> Opened:
+        """The child opened from a step that hands it a long folder beside a short number."""
+        child = _under_a_scope_text().replace("  top: 1.0\n", "  top: 1.0\n  folder: /data\n")
+        (graph_dir / "child.yaml").write_text(child)
+        (graph_dir / "parent.yaml").write_text(_STEP_PARENT + f"        knobs.folder: {self.LONG}\n")
+        opened = open_graph("parent")
+        opened.page.locator('[data-open-config="runnable.steps[0]"]').click()
+        opened.page.locator("[data-scope-line][data-scope-step][data-scope-read]").wait_for()
+        return opened
+
+    def test_a_value_its_row_cuts_off_is_shown_whole_while_the_row_is_hovered(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path
+    ) -> None:
+        opened = self._opened(open_graph, graph_dir)
+        page = opened.page
+        row = page.locator(f'{node_root("knobs")} [data-scope-set="folder"]')
+        full = page.locator(f'{node_root("knobs")} [data-full-value="folder"]')
+        assert full.text_content() == self.LONG
+        assert not full.is_visible()
+        row.hover()
+        full.wait_for()
+        box, held = full.bounding_box(), row.bounding_box()
+        assert box is not None and held is not None
+        assert box["y"] + box["height"] <= held["y"] + 1  # above the row: its title stays readable under the pointer
+        assert full.evaluate("element => element.scrollWidth <= element.clientWidth")
+        # a value the row shows whole, and a value that can be typed in, have no box
+        assert page.locator(f'{node_root("knobs")} [data-full-value="stop"]').count() == 0
+        assert page.locator(f'{node_root("knobs")} [data-full-value="top"]').count() == 0
+        assert opened.errors == []
+
+    def test_the_strip_above_the_drawing_covers_none_of_it_however_many_lines_it_takes(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path
+    ) -> None:
+        opened = self._opened(open_graph, graph_dir)
+        page = opened.page
+        strip, drawing = page.locator(".origin-strip"), page.locator(".canvas .react-flow")
+        heights = []
+        for width in (2200, 1000):
+            page.set_viewport_size({"width": width, "height": 900})
+            above, below = strip.bounding_box(), drawing.bounding_box()
+            assert above is not None and below is not None
+            assert above["y"] + above["height"] <= below["y"]
+            heights.append(above["height"])
+        assert heights[1] > heights[0]  # the narrow page wraps it to more lines
+        assert opened.errors == []
+
+    def test_the_cards_show_what_the_step_sets_until_the_step_is_left(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path
+    ) -> None:
+        (graph_dir / "child.yaml").write_text(_under_a_scope_text())
+        (graph_dir / "parent.yaml").write_text(_STEP_PARENT)
+        opened = open_graph("parent")
+        page = opened.page
+        page.locator('[data-open-config="runnable.steps[0]"]').click()
+        page.locator("[data-scope-line][data-scope-step][data-scope-read]").wait_for()
+        stop = f'{node_root("knobs")} input[data-param="stop"]'
+        top = f'{node_root("knobs")} input[data-param="top"]'
+        row = f'{node_root("knobs")} [data-scope-set="stop"]'
+        assert (
+            page.locator("[data-scope-line]")
+            .inner_text()
+            .startswith("drawn with the step's settings: 2 values set by the step")
+        )
+        assert "add, remove and wire" not in page.locator("[data-scope-line]").inner_text()
+        assert page.locator(stop).input_value() == "9"
+        assert page.locator(stop).is_disabled()
+        assert page.locator(row).get_attribute("data-set-by") == "step"
+        assert page.locator(top).is_enabled()
+        set_widget(page, node_root("knobs"), "top", "4")  # a value the step leaves alone is an edit of the config
+        wait_saves(page, 1)
+        assert page.locator(top).input_value() == "4"
+        TestTheCanvasUnderAScope._tick(page, "quick")
+        page.locator('[data-scope-line="quick"][data-scope-read]').wait_for()
+        assert page.locator(stop).input_value() == "9"  # the step's value wins over the scope's, as in a run
+        assert page.locator(row).get_attribute("data-set-by") == "step"
+        TestTheCanvasUnderAScope._tick(page, "quick", on=False)
+        page.locator('[data-action="origin-leave"]').click()
+        page.locator("[data-scope-line]").wait_for(state="detached")
+        assert page.locator(stop).input_value() == "5"
+        assert page.locator(stop).is_enabled()
+        assert page.locator("[data-scope-mark]").count() == 0
+        assert opened.errors == []
+
+
+class TestOpenInVsCode:
+    """View or edit a graph's YAML in VS Code, and read it again once back at the page. VS Code is never started:
+    what it would be asked is recorded."""
+
+    @pytest.fixture
+    def launched(self, monkeypatch: pytest.MonkeyPatch) -> List[Any]:
+        asked: List[Any] = []
+        monkeypatch.setattr(vscode, "open_file", lambda path, line=0, column=0: asked.append((Path(path), line)))
+        return asked
+
+    def test_the_file_menu_and_the_text_tab_open_the_graphs_file(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path, launched: List[Any]
+    ) -> None:
+        opened = open_graph("wires")
+        page = opened.page
+        wires = (graph_dir / "wires.yaml").resolve()
+        menu_command(page, "file", "open-vscode")
+        page.locator('[data-toast="info"]', has_text=f"opened {wires} in VS Code").wait_for()
+        page.locator('[data-tab="text"]').click()
+        with page.expect_response(lambda response: response.url.endswith("/vscode")):
+            page.locator("[data-open-vscode]").click()
+        assert launched == [(wires, 0), (wires, 0)]
+        assert opened.errors == []
+
+    def test_a_cards_menu_opens_at_its_line(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path, launched: List[Any]
+    ) -> None:
+        opened = open_graph("wires")
+        page = opened.page
+        page.locator(f'{node_root("boost")} .title .cls').click(button="right")
+        page.locator('[data-command="vscode-node"]').click()
+        page.locator('[data-toast="info"]', has_text="in VS Code").wait_for()
+        ((path, line),) = launched
+        assert path == (graph_dir / "wires.yaml").resolve()
+        assert "gain: 3.0" in WIRES_TEXT.splitlines()[line - 1]
+        assert opened.errors == []
+
+    def test_back_at_the_page_the_file_saved_elsewhere_is_drawn(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path
+    ) -> None:
+        opened = open_graph("wires")
+        page = opened.page
+        page.locator('[data-tab="text"]').click()
+        (graph_dir / "wires.yaml").write_text(WIRES_TEXT.replace("gain: 3.0", "gain: 7.5"))
+        page.evaluate("() => window.dispatchEvent(new Event('focus'))")
+        page.wait_for_function("() => document.querySelector('[data-yaml]').textContent.includes('gain: 7.5')")
+        page.locator('[data-toast="info"]', has_text="wires.yaml changed — read again").wait_for()
+        assert opened.errors == []
+
+    def test_unsaved_work_is_asked_about_first(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path, launched: List[Any]
+    ) -> None:
+        api_post(server, "api/graphs/wires/param", {"node": "boost", "param": "gain", "value": 4.0})
+        opened = open_graph("wires")
+        page = opened.page
+        menu_command(page, "file", "open-vscode")
+        page.locator("[data-ask-cancel]").click()
+        assert launched == []
+        menu_command(page, "file", "open-vscode")
+        page.locator("[data-ask-other]").click()  # open the saved file: nothing is written
+        page.locator('[data-toast="info"]', has_text="in VS Code").wait_for()
+        assert len(launched) == 1 and (graph_dir / "wires.yaml").read_text() == WIRES_TEXT
+        (graph_dir / "wires.yaml").write_text(WIRES_TEXT + "# saved elsewhere\n")
+        page.evaluate("() => window.dispatchEvent(new Event('focus'))")
+        page.locator('[data-toast="warning"]', has_text="Revert to load the file").wait_for()
+        assert api_get(server, "api/graphs/wires")["dirty"] is True
+        assert opened.errors == []
+
+    def test_save_and_open_writes_first(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path, launched: List[Any]
+    ) -> None:
+        api_post(server, "api/graphs/wires/param", {"node": "boost", "param": "gain", "value": 4.0})
+        opened = open_graph("wires")
+        page = opened.page
+        menu_command(page, "file", "open-vscode")
+        page.locator("[data-ask-confirm]").click()
+        page.locator('[data-toast="info"]', has_text="in VS Code").wait_for()
+        assert len(launched) == 1 and "gain: 4.0" in (graph_dir / "wires.yaml").read_text()
+        page.wait_for_selector('.app[data-dirty="false"]')
+        assert opened.errors == []
+
+
+class TestConnectorSides:
+    """User request 2026-12-03: "it must be possible to put the connectors to the top/bottom/left/right of an
+    individual node" — Inputs on ▸ / Outputs on ▸ in a node's menu, kept in the sidecar (`sides:`)."""
+
+    @staticmethod
+    def choose(page: Any, node: str, which: str, side: str) -> None:
+        page.locator(f"{node_root(node)} .title").click(button="right")
+        page.locator(f'[data-submenu="{which}-side"]').hover()
+        page.locator(f'[data-command="{which}-side"][data-side="{side}"]').click()
+
+    @staticmethod
+    def sits_on(page: Any, node: str, socket: str, kind: str) -> str:
+        """The edge of the card the socket's centre lies on."""
+        card = page.locator(node_root(node)).bounding_box()
+        x, y = centre(handle(page, node, socket, kind).bounding_box())
+        away = {
+            "left": abs(x - card["x"]),
+            "right": abs(x - card["x"] - card["width"]),
+            "top": abs(y - card["y"]),
+            "bottom": abs(y - card["y"] - card["height"]),
+        }
+        side = min(away, key=lambda name: away[name])
+        assert away[side] < 4, (node, socket, away)
+        return side
+
+    @staticmethod
+    def wire_end(page: Any, node: str, socket: str, kind: str) -> float:
+        """How far, in screen pixels, the nearest drawn wire's end is from the socket's centre."""
+        at = centre(handle(page, node, socket, kind).bounding_box())
+        ends = page.locator(".react-flow__edge-path").evaluate_all(
+            """paths => paths.flatMap(path => [0, path.getTotalLength()].map(length => {
+                const point = path.getPointAtLength(length).matrixTransform(path.getScreenCTM());
+                return [point.x, point.y];
+            }))"""
+        )
+        return min(math.hypot(x - at[0], y - at[1]) for x, y in ends)
+
+    def test_one_nodes_connectors_move_to_each_side_with_their_wires_and_are_saved(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        opened = open_graph("wires")
+        page = opened.page
+        node = api_get(server, "api/graphs/wires")["model"]["wires"][0]
+        source, out, target = node["source"], node["source_socket"], node["target"]
+        assert self.sits_on(page, source, out, "out") == "right"
+        edges = edge_count(page)
+        saves = 0
+        for side in ("top", "bottom", "left", "right"):
+            self.choose(page, source, "outputs", side)
+            saves += 1
+            page.wait_for_selector(f'.app[data-saves="{saves}"]')
+            page.wait_for_selector(f'{node_root(source)}[data-outputs-side="{side}"]')
+            assert self.sits_on(page, source, out, "out") == side
+            page.wait_for_function("() => new Promise(done => requestAnimationFrame(() => done(true)))")
+            assert self.wire_end(page, source, out, "out") < 12, side
+            assert edge_count(page) == edges
+        # only that node moved its connectors
+        assert page.locator(node_root(target)).get_attribute("data-outputs-side") == "right"
+        self.choose(page, source, "outputs", "bottom")
+        page.wait_for_selector(f'.app[data-saves="{saves + 1}"]')
+        assert api_get(server, "api/graphs/wires")["sides"] == {source: {"outputs": "bottom"}}
+        assert not (graph_dir / "wires.layout.yaml").exists()  # held by the editor until Save
+        save_file(page, saves + 2)
+        assert layout.read_sides(graph_dir / "wires.layout.yaml") == {source: {"outputs": "bottom"}}
+        assert (graph_dir / "wires.yaml").read_text() == WIRES_TEXT
+        page.reload()
+        wait_ready(page, "wires")
+        assert self.sits_on(page, source, out, "out") == "bottom"
+        assert opened.errors == []
+
+    def test_a_subgraphs_in_and_out_pills_take_a_side_and_it_is_saved(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        """A subgraph's ``<in>`` / ``<out>`` is no step, so its menu has no commands — but it has connectors."""
+        (graph_dir / "pills.yaml").write_text(SUB_TEXT)
+        opened = open_graph("pills")
+        page = opened.page
+        enter_subgraph(page, "prep")
+        offered = '.context-menu [data-submenu$="-side"]'
+        page.locator(f'{node_root("prep/<in>")} .title').click(button="right")
+        page.wait_for_selector('[data-submenu="outputs-side"]')
+        assert page.locator(offered).evaluate_all("ms => ms.map(m => m.dataset.submenu)") == ["outputs-side"]
+        page.keyboard.press("Escape")
+        self.choose(page, "prep/<in>", "outputs", "bottom")
+        page.wait_for_selector('.app[data-saves="1"]')
+        page.wait_for_selector(f'{node_root("prep/<in>")}[data-outputs-side="bottom"]')
+        assert self.sits_on(page, "prep/<in>", "record", "out") == "bottom"
+        page.wait_for_function("() => new Promise(done => requestAnimationFrame(() => done(true)))")
+        assert self.wire_end(page, "prep/<in>", "record", "out") < 12
+        self.choose(page, "prep/<out>", "inputs", "top")
+        page.wait_for_selector('.app[data-saves="2"]')
+        page.wait_for_selector(f'{node_root("prep/<out>")}[data-inputs-side="top"]')
+        assert self.sits_on(page, "prep/<out>", "record", "in") == "top"
+        chosen = {"prep/<in>": {"outputs": "bottom"}, "prep/<out>": {"inputs": "top"}}
+        assert api_get(server, "api/graphs/pills")["sides"] == chosen
+        page.keyboard.press("ControlOrMeta+z")
+        page.wait_for_selector(f'{node_root("prep/<out>")}[data-inputs-side="left"]')
+        page.keyboard.press("ControlOrMeta+Shift+z")
+        page.wait_for_selector(f'{node_root("prep/<out>")}[data-inputs-side="top"]')
+        save_file(page, 5)
+        assert layout.read_sides(graph_dir / "pills.layout.yaml") == chosen
+        assert (graph_dir / "pills.yaml").read_text() == SUB_TEXT
+        page.reload()  # the address keeps the level: the reload is inside ``prep`` again
+        wait_ready(page, "pills")
+        page.wait_for_selector(node_root("prep/<out>"))
+        assert self.sits_on(page, "prep/<in>", "record", "out") == "bottom"
+        assert self.sits_on(page, "prep/<out>", "record", "in") == "top"
+        assert opened.errors == []
+
+    def test_a_pill_selected_with_a_step_moves_its_connectors_with_the_selection(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        (graph_dir / "pills.yaml").write_text(SUB_TEXT)
+        opened = open_graph("pills")
+        page = opened.page
+        enter_subgraph(page, "prep")
+        box_select(page, "prep/<in>", "prep/grey")
+        assert selected_nodes(page) == ["prep/<in>", "prep/grey"]
+        page.locator(".react-flow__nodesselection-rect").click(button="right")
+        # the step's menu, not the pill's heading: a selection's commands stay reachable
+        page.wait_for_selector('.context-menu [data-submenu="inputs-side"]')
+        page.locator('[data-submenu="outputs-side"]').hover()
+        page.locator('[data-command="outputs-side"][data-side="bottom"]').click()
+        page.wait_for_selector('.app[data-saves="1"]')
+        chosen = {"prep/<in>": {"outputs": "bottom"}, "prep/grey": {"outputs": "bottom"}}
+        assert api_get(server, "api/graphs/pills")["sides"] == chosen
+        assert opened.errors == []
+
+    def test_a_selection_moves_together_and_one_undo_takes_it_back(
+        self, open_graph: Callable[[str], Opened], server: str
+    ) -> None:
+        opened = open_graph("wires")
+        page = opened.page
+        box_select(page, "decode", "gain")
+        page.locator(".react-flow__nodesselection-rect").click(button="right")
+        page.locator('[data-submenu="inputs-side"]').hover()
+        page.locator('[data-command="inputs-side"][data-side="top"]').click()
+        page.wait_for_selector('.app[data-saves="1"]')
+        chosen = {"decode": {"inputs": "top"}, "gain": {"inputs": "top"}}
+        assert api_get(server, "api/graphs/wires")["sides"] == chosen
+        page.keyboard.press("ControlOrMeta+z")
+        page.wait_for_selector(f'{node_root("gain")}[data-inputs-side="left"]')
+        assert api_get(server, "api/graphs/wires")["sides"] == {}
+        page.keyboard.press("ControlOrMeta+Shift+z")
+        page.wait_for_selector(f'{node_root("gain")}[data-inputs-side="top"]')
+        assert api_get(server, "api/graphs/wires")["sides"] == chosen
+        page.locator(".react-flow__pane").click(position={"x": 5, "y": 400})  # drop the selection
+        self.choose(page, "gain", "inputs", "auto")
+        page.wait_for_selector(f'{node_root("gain")}[data-inputs-side="left"]')
+        assert opened.errors == []
+
+
+TURNED_SEQUENCE_TEXT = """\
+# a workflow: three runnables in a row
+runnable: !class:recordstream.workflow.Sequence
+  steps:
+    - !class:recordstream.workflow.Require
+      title: home is set
+      condition: !class:recordstream.workflow.EnvSet {name: HOME}
+    - !class:recordstream.workflow.Require
+      title: path is set
+      condition: !class:recordstream.workflow.EnvSet {name: PATH}
+    - !class:recordstream.workflow.Require
+      title: shell is set
+      condition: !class:recordstream.workflow.EnvSet {name: SHELL}
+"""
+
+TURNED_STREAM_TEXT = """\
+stream: !class:recordstream.core.stream.Stream
+  source: !class:recordstream.sources.files.FilesSource {files: []}
+  ops:
+    - !class:recordstream.ops.debug.PrintRecordOp {label: a}
+    - !class:recordstream.ops.debug.PrintRecordOp {label: b}
+"""
+
+
+NESTED_TURNED_TEXT = """\
+runnable: !class:recordstream.workflow.Sequence
+  steps:
+    - !class:recordstream.workflow.Sequence
+      steps:
+        - !class:recordstream.workflow.Require
+          title: inner
+          condition: !class:recordstream.workflow.EnvSet {name: HOME}
+    - !class:recordstream.workflow.Require
+      title: other
+      condition: !class:recordstream.workflow.EnvSet {name: PATH}
+"""
+
+
+class TestBoxDirections:
+    """User request 2026-12-03 ("Build it now"): right-click a box's title bar and choose left to right or top to
+    bottom — the steps stacked, the order wires running down, the cards of a step beside it — kept in the sidecar."""
+
+    STEPS = [f"runnable.steps[{index}]" for index in range(3)]
+
+    @staticmethod
+    def turn(page: Any, box: str, direction: str) -> None:
+        page.locator(f'[data-sequence="{box}"] .seq-title').click(button="right", position={"x": 60, "y": 12})
+        page.locator('[data-submenu="box-direction"]').hover()
+        page.locator(f'[data-command="box-direction"][data-direction="{direction}"]').click()
+        page.wait_for_selector(f'[data-sequence="{box}"][data-direction="{direction}"]')
+
+    @staticmethod
+    def settled(page: Any, node: str, socket: str, kind: str) -> None:
+        """Wait until a drawn wire ends on the socket: React Flow measures a moved handle a frame or two later."""
+        deadline = time.monotonic() + 10
+        while TestConnectorSides.wire_end(page, node, socket, kind) >= 12:
+            assert time.monotonic() < deadline, (
+                node,
+                socket,
+                kind,
+                TestConnectorSides.wire_end(page, node, socket, kind),
+            )
+            page.wait_for_function("() => new Promise(done => requestAnimationFrame(() => done(true)))")
+
+    @staticmethod
+    def apart(one: Dict[str, float], other: Dict[str, float]) -> bool:
+        """Two drawn rectangles share no point."""
+        return (
+            one["x"] + one["width"] <= other["x"]
+            or other["x"] + other["width"] <= one["x"]
+            or one["y"] + one["height"] <= other["y"]
+            or other["y"] + other["height"] <= one["y"]
+        )
+
+    def test_a_turned_box_moves_a_card_placed_under_it_out_of_its_way_and_one_undo_takes_both_back(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        """A turned box keeps its corner and grows down: a card placed just under it moves down with the turn."""
+        (graph_dir / "turned.yaml").write_text(TURNED_SEQUENCE_TEXT + "user: !class:recordstream.workflow.EnvSet {name: USER}\n")
+        layout.write_sidecar(graph_dir / "turned.layout.yaml", {"runnable": (40.0, 40.0), "user": (40.0, 3000.0)})
+        opened = open_graph("turned")
+        page = opened.page
+        box = '[data-sequence="runnable.steps"]'
+        # the box's height in canvas units (its style), and the card placed just under it there
+        height = page.locator(".react-flow__node", has=page.locator(box)).evaluate("n => parseFloat(n.style.height)")
+        under = 40.0 - 58.0 + height + 40.0
+        api_put(server, "api/graphs/turned/positions", {"positions": {"user": [40.0, under]}})
+        page.reload()
+        wait_ready(page, "turned")
+        assert self.apart(page.locator(box).bounding_box(), node_boxes(page, "user")["user"])
+        self.turn(page, "runnable.steps", "top-to-bottom")
+        page.wait_for_selector('.app[data-saves="1"]')  # the turn and the move: one write the page counts
+        page.wait_for_function(
+            "([b, u]) => { const r = document.querySelector(b).getBoundingClientRect();"
+            " const c = document.querySelector(u).getBoundingClientRect(); return c.top >= r.bottom; }",
+            arg=[box, node_root("user")],
+        )
+        turned = page.locator(box).bounding_box()
+        card = node_boxes(page, "user")["user"]
+        assert self.apart(turned, card) and card["y"] >= turned["y"] + turned["height"]
+        moved = api_get(server, "api/graphs/turned")["positions"]["user"]
+        assert moved[0] == 40.0 and moved[1] > under
+        page.keyboard.press("ControlOrMeta+z")
+        page.wait_for_selector(f'{box}[data-direction="left-to-right"]')
+        page.wait_for_function(
+            "([server, at]) => fetch(server + '/api/graphs/turned').then(r => r.json()).then(g => g.positions.user[1] === at)",
+            arg=[server, under],
+        )
+        assert api_get(server, "api/graphs/turned")["directions"] == {}
+        page.keyboard.press("ControlOrMeta+Shift+z")
+        page.wait_for_selector(f'{box}[data-direction="top-to-bottom"]')
+        page.wait_for_function(
+            "([server, at]) => fetch(server + '/api/graphs/turned').then(r => r.json()).then(g => g.positions.user[1] === at)",
+            arg=[server, moved[1]],
+        )
+        assert opened.errors == []
+
+    def test_a_sequences_box_turned_downwards_stacks_its_steps_and_is_saved(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        (graph_dir / "turned.yaml").write_text(TURNED_SEQUENCE_TEXT)
+        opened = open_graph("turned")
+        page = opened.page
+        first, second, third = self.STEPS
+        edges = edge_count(page)
+        sits = TestConnectorSides.sits_on
+        assert sits(page, first, "then", "out") == "right"
+        self.turn(page, "runnable.steps", "top-to-bottom")
+        page.wait_for_selector('.app[data-saves="1"]')
+        for node, socket, kind, side in (
+            (first, "then", "out", "bottom"),
+            (second, "after", "in", "top"),
+            (second, "condition", "in", "right"),
+            (f"{second}.condition", "object", "out", "left"),
+        ):
+            self.settled(page, node, socket, kind)
+            assert sits(page, node, socket, kind) == side, (node, socket)
+        drawn = node_boxes(page, "runnable", *self.STEPS, *(f"{step}.condition" for step in self.STEPS))
+        assert len({round(drawn[step]["x"]) for step in self.STEPS}) == 1
+        assert drawn["runnable"]["x"] + drawn["runnable"]["width"] < drawn[first]["x"]
+        for above, below in ((first, second), (second, third)):
+            assert drawn[above]["y"] + drawn[above]["height"] < drawn[below]["y"]
+            # the order wire runs straight down: its two ends share their x
+            out = centre(handle(page, above, "then", "out").bounding_box())
+            into = centre(handle(page, below, "after", "in").bounding_box())
+            assert abs(out[0] - into[0]) < 2 and out[1] < into[1]
+        for step in self.STEPS:
+            condition = drawn[f"{step}.condition"]
+            assert condition["x"] > drawn[step]["x"] + drawn[step]["width"]
+            assert abs(condition["y"] - drawn[step]["y"]) < 2
+        box = page.locator('[data-sequence="runnable.steps"]').bounding_box()
+        for each in drawn.values():
+            assert each["x"] >= box["x"] and each["x"] + each["width"] <= box["x"] + box["width"] + 1
+            assert each["y"] >= box["y"] and each["y"] + each["height"] <= box["y"] + box["height"] + 1
+        assert edge_count(page) == edges
+        assert api_get(server, "api/graphs/turned")["directions"] == {"runnable": "top-to-bottom"}
+        assert not (graph_dir / "turned.layout.yaml").exists()  # held by the editor until Save
+        save_file(page, 2)
+        assert layout.read_directions(graph_dir / "turned.layout.yaml") == {"runnable": "top-to-bottom"}
+        assert (graph_dir / "turned.yaml").read_text() == TURNED_SEQUENCE_TEXT
+        page.reload()
+        wait_ready(page, "turned")
+        page.wait_for_selector('[data-sequence="runnable.steps"][data-direction="top-to-bottom"]')
+        self.settled(page, first, "then", "out")
+        assert sits(page, first, "then", "out") == "bottom"
+        self.turn(page, "runnable.steps", "left-to-right")
+        self.settled(page, first, "then", "out")
+        assert sits(page, first, "then", "out") == "right"
+        assert api_get(server, "api/graphs/turned")["directions"] == {}
+        assert opened.errors == []
+
+    def test_a_step_dragged_down_moves_in_the_list_and_undo_takes_back_the_move_then_the_turn(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        (graph_dir / "turned.yaml").write_text(TURNED_SEQUENCE_TEXT)
+        opened = open_graph("turned")
+        page = opened.page
+        first, _, third = self.STEPS
+        self.turn(page, "runnable.steps", "top-to-bottom")
+        page.wait_for_selector('.app[data-saves="1"]')
+        self.settled(page, first, "then", "out")
+
+        def titles() -> List[str]:
+            nodes = {node["name"]: node for node in api_get(server, "api/graphs/turned")["model"]["nodes"]}
+            return [nodes[step]["params"]["title"]["value"] for step in self.STEPS]
+
+        grip = page.locator(f"{node_root(first)} .title .cls").bounding_box()
+        card, last = page.locator(node_root(first)).bounding_box(), page.locator(node_root(third)).bounding_box()
+        start = centre(grip)
+        drag(page, start, (start[0], start[1] + last["y"] - card["y"] + 40))
+        page.wait_for_selector(f'{node_root(third)} [data-step-label]:text-is("home is set")')
+        assert titles() == ["path is set", "shell is set", "home is set"]
+        page.keyboard.press("ControlOrMeta+z")
+        page.wait_for_selector(f'{node_root(first)} [data-step-label]:text-is("home is set")')
+        page.keyboard.press("ControlOrMeta+z")
+        page.wait_for_selector('[data-sequence="runnable.steps"][data-direction="left-to-right"]')
+        assert api_get(server, "api/graphs/turned")["directions"] == {}
+        page.keyboard.press("ControlOrMeta+Shift+z")
+        page.wait_for_selector('[data-sequence="runnable.steps"][data-direction="top-to-bottom"]')
+        assert opened.errors == []
+
+    def test_a_turned_box_dragged_to_another_place_in_its_box_stays_turned(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        """Measured before (2026-12-03): dragged below the other step it ran left to right again."""
+        (graph_dir / "turned.yaml").write_text(NESTED_TURNED_TEXT)
+        opened = open_graph("turned")
+        page = opened.page
+        self.turn(page, "runnable.steps", "top-to-bottom")
+        page.wait_for_selector('.app[data-saves="1"]')
+        self.turn(page, "runnable.steps[0].steps", "top-to-bottom")
+        page.wait_for_selector('.app[data-saves="2"]')
+        self.settled(page, "runnable.steps[1]", "after", "in")
+        inner = page.locator('[data-sequence="runnable.steps[0].steps"]').bounding_box()
+        other = page.locator(node_root("runnable.steps[1]")).bounding_box()
+        start = (inner["x"] + 60, inner["y"] + 12)  # its title bar
+        drag(page, start, (start[0], start[1] + other["y"] + other["height"] - inner["y"] + 40))
+        page.wait_for_selector('[data-sequence="runnable.steps[1].steps"][data-direction="top-to-bottom"]')
+        moved = {"runnable": "top-to-bottom", "runnable.steps[1]": "top-to-bottom"}
+        assert api_get(server, "api/graphs/turned")["directions"] == moved
+        page.keyboard.press("ControlOrMeta+z")
+        page.wait_for_selector('[data-sequence="runnable.steps[0].steps"][data-direction="top-to-bottom"]')
+        assert api_get(server, "api/graphs/turned")["directions"] == {
+            "runnable": "top-to-bottom",
+            "runnable.steps[0]": "top-to-bottom",
+        }
+        assert opened.errors == []
+
+    def test_a_streams_box_turns_too_its_records_running_down(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path
+    ) -> None:
+        (graph_dir / "flowing.yaml").write_text(TURNED_STREAM_TEXT)
+        opened = open_graph("flowing")
+        page = opened.page
+        edges = edge_count(page)
+        self.turn(page, "stream.ops", "top-to-bottom")
+        page.wait_for_selector('.app[data-saves="1"]')
+        sits = TestConnectorSides.sits_on
+        for node, kind, side in (
+            ("stream.source", "out", "bottom"),
+            ("stream.ops[0]", "in", "top"),
+            ("stream.ops[0]", "out", "bottom"),
+            ("stream.ops[1]", "in", "top"),
+        ):
+            self.settled(page, node, "record", kind)
+            assert sits(page, node, "record", kind) == side, (node, kind)
+        drawn = node_boxes(page, "stream.source", "stream.ops[0]", "stream.ops[1]")
+        assert len({round(each["x"]) for each in drawn.values()}) == 1
+        assert drawn["stream.source"]["y"] < drawn["stream.ops[0]"]["y"] < drawn["stream.ops[1]"]["y"]
+        assert edge_count(page) == edges
+        assert opened.errors == []
+
+
+class TestTheNodeTabDumpsTheSelectedNode:
+    """The node tab shows the selected node as confluid DELIVERS it to a run — every reference and placeholder
+    resolved, EVERY parameter written, a default marked — and the text tab stays the file alone (user requests
+    2026-12-03: "a full dump of the selected node with all the values/parameters set", in "a different tab", resolving
+    "all references and values so user can see the actual values")."""
+
+    def test_a_selected_op_shows_its_value_and_its_defaults_as_a_run_is_handed_them(
+        self, open_graph: Callable[[str], Opened]
+    ) -> None:
+        opened = open_graph("pets")
+        page = opened.page
+        dump = page.locator("pre[data-node-text]")
+        page.locator('[data-tab="node"]').click()
+        page.locator("[data-node-text-empty]").wait_for()
+        page.locator(f'{node_root("stream.ops[1]")} .title .cls').click()
+        page.wait_for_selector('.app[data-selection="stream.ops[1]"]')
+        page.wait_for_selector('pre[data-node-text][data-resolved="true"]')
+        lines = dump.inner_text().splitlines()
+        assert lines[0].startswith("# stream.ops[1] — op · pets.yaml:")
+        assert lines[1] == "stream.ops[1]: !class:recordstream.ops.numpy.Threshold"
+        assert "  low_level: 0.5" in lines  # the graph writes it: no note
+        assert any(line.endswith("# default") for line in lines)
+        page.locator('[data-tab="text"]').click()
+        assert dump.count() == 0 and "# the mask" in page.locator("pre[data-yaml]").inner_text()
+        page.locator('[data-tab="node"]').click()
+        page.mouse.click(*EMPTY)
+        page.wait_for_selector('.app[data-selection=""]')
+        page.locator("[data-node-text-empty]").wait_for()
+        assert opened.errors == []
+
+    def test_the_stream_shows_its_source_and_ops_written_in_full(self, open_graph: Callable[[str], Opened]) -> None:
+        opened = open_graph("pets")
+        page = opened.page
+        page.locator('[data-tab="node"]').click()
+        page.locator(f'{node_root("stream")} .title .cls').click()
+        page.wait_for_selector('.app[data-selection="stream"]')
+        page.wait_for_selector('pre[data-node-text][data-resolved="true"]')
+        lines = page.locator("pre[data-node-text]").inner_text().splitlines()
+        assert f"  source: !class:{MOD}.TinySource" in lines
+        assert "    size: 4" in lines
+        assert "    - !class:recordstream.ops.numpy.ConnectedComponents" in lines
         assert opened.errors == []
