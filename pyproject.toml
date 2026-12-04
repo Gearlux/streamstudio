@@ -98,6 +98,10 @@ streamstudio = "streamstudio.cli:main"
 [project.entry-points."liquifai.apps"]
 streamstudio = "streamstudio.cli:app"
 
+# portail's app registration: `portail list` finds this app's running servers by its AppSpec.
+[project.entry-points."portail.apps"]
+streamstudio = "streamstudio.cli:SPEC"
+
 # `node`/`npm` are for EDITING the canvas page: the built page is committed inside the package
 # (`streamstudio/canvas`, carried by package-data below), so a checkout and every install serve it without
 # Node. When the page's source (`frontend/`) changed since its committed build, a server's START rebuilds it
