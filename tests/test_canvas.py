@@ -6641,6 +6641,31 @@ runnable: !class:recordstream.workflow.Sequence()
 """
 
 
+_STEP_SHAPES_CHILD = f"""\
+shapes: !class:{MOD}.TinyShapes
+  shape: [3, 224, 224]
+  label_to_index: {{cat: 0, dog: 1}}
+
+runnable: !class:recordstream.processing.DatasetProcessor
+  stream: !class:recordstream.core.stream.Stream
+    source: !class:{MOD}.TinyRows {{}}
+    ops:
+      - !ref:shapes
+  sink: !class:{MOD}.TinyGatedSink {{gated: false}}
+"""
+
+_STEP_SHAPES_PARENT = """\
+runnable: !class:recordstream.workflow.Sequence()
+  steps:
+    - !class:recordstream.workflow.RunConfig()
+      name: the_child
+      config: child.yaml
+      settings:
+        shapes.shape: [1, 64, 64]
+        shapes.label_to_index: {bird: 7}
+"""
+
+
 class TestTheCanvasOfAConfigAStepOpened:
     """A config opened from a step is drawn with the settings the step hands it (user request 2026-12-03): marked as
     the step's and read-only, over a ticked scope too, until ``without the step`` draws the file alone."""
@@ -6728,6 +6753,31 @@ class TestTheCanvasOfAConfigAStepOpened:
         assert page.locator(stop).input_value() == "5"
         assert page.locator(stop).is_enabled()
         assert page.locator("[data-scope-mark]").count() == 0
+        assert opened.errors == []
+
+    def test_a_group_of_numbers_and_the_rows_read_the_files_values_as_soon_as_the_step_is_left(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path
+    ) -> None:
+        """Every field follows its value in the render that brings it: none shows the step's value a frame longer."""
+        (graph_dir / "child.yaml").write_text(_STEP_SHAPES_CHILD)
+        (graph_dir / "parent.yaml").write_text(_STEP_SHAPES_PARENT)
+        opened = open_graph("parent")
+        page = opened.page
+        page.locator('[data-open-config="runnable.steps[0]"]').click()
+        page.locator("[data-scope-line][data-scope-step][data-scope-read]").wait_for()
+        page.locator('[data-tab="settings"]').click()
+        page.locator("[data-settings-all]").check()
+        page.wait_for_selector('[data-settings][data-settings-mode="all"]')
+        form = '[data-form-node="shapes"]'
+        ends = [page.locator(f'{form} [data-param="shape"] [data-pair-end="{place}"]') for place in ("1", "2", "3")]
+        rows = page.locator(f'{form} [data-param="label_to_index"] [data-map-row]')
+        read = "rs => rs.map(r => [...r.querySelectorAll('input')].map(i => i.value))"
+        assert [end.input_value() for end in ends] == ["1", "64", "64"]
+        assert rows.evaluate_all(read) == [["cat", "0"], ["dog", "1"], ["bird", "7"]]  # a map is laid over the file's
+        page.locator('[data-action="origin-leave"]').click()
+        page.locator("[data-scope-line]").wait_for(state="detached")
+        assert [end.input_value() for end in ends] == ["3", "224", "224"]
+        assert rows.evaluate_all(read) == [["cat", "0"], ["dog", "1"]]
         assert opened.errors == []
 
 
