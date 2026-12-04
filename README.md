@@ -73,6 +73,12 @@ and the next start offers it back.
   `<graph>.settings.yaml` beside it, so the graph itself stays as it was shipped.
 - **Runs what it shows.** The run panel traces the graph as the editor holds it, unsaved values included: pause before
   a node, step, inspect each node's inputs and outputs, re-run one node with other values.
+- **Shows a step's pictures.** In the run tab an entry that is a picture — an image, a mask, a 2-D array such as a
+  spectrogram — is drawn with the record's boxes outlined on it; a click opens every pixel of it
+  ([docs/editor.md](docs/editor.md), "Inspecting a step"; the route is in [docs/api.md](docs/api.md)).
+- **Runs the whole graph.** A graph that holds a `runnable:` is also run over every record: **Run all…** shows the
+  plan of `recordstream run <graph>.yaml --dry_run` and what the run deletes, **Start run** runs it as one job with a
+  count and a **Stop** ([docs/editor.md](docs/editor.md), "Running the whole graph").
 - **Embeds in a host app.** A Flask app mounts the editor under a prefix of its own and hands it the record to run;
   the page talks to the host page through `postMessage`.
 
@@ -90,6 +96,9 @@ and the next start offers it back.
 A side panel holds three tabs: **text** (the YAML as the editor holds it), **settings** (a form of the nodes' parameters)
 and **run**. The address follows what you look at, so a link opens the same graph, subgraph level and tab:
 `/?graph=demo&level=prep&tab=settings`.
+
+The Nodes sidebar and the side panel are sized by dragging the edge that faces the canvas; a double-click on the edge
+puts the width back. The widths are kept in your browser, never in a graph's files ([docs/editor.md](docs/editor.md)).
 
 Three kinds of graph:
 
@@ -178,7 +187,7 @@ Shell completion comes from [liquifai](https://github.com/Gearlux/liquifai)'s in
 
 | page | what it covers |
 | --- | --- |
-| [docs/editor.md](docs/editor.md) | the editor, gesture by gesture: saving and recovery, the Nodes sidebar, op lists, cards, wiring, subgraphs, reuse, what it refuses and what is not there yet |
+| [docs/editor.md](docs/editor.md) | the editor, gesture by gesture: saving and recovery, the run tab and a full run, the sidebars, op lists, cards, wiring, subgraphs, reuse, what it refuses and what is not there yet |
 | [docs/settings.md](docs/settings.md) | a graph's `app:` fields, the settings file, graphs a host ships, pickers and plugin lists |
 | [docs/hosting.md](docs/hosting.md) | mounting the editor in a host app: the host's methods, the page in an `<iframe>`, its messages |
 | [docs/api.md](docs/api.md) | the document model, node names, every HTTP route, and which route each gesture calls |
