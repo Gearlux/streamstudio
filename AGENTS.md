@@ -8,9 +8,10 @@ pages `docs/editor.md`, `docs/settings.md`, `docs/hosting.md`, `docs/api.md`, `d
 ## Current state
 
 A graph editor for recordstream pipelines written as confluid YAML (bare `streamstudio <folder>`, port 8190): a Flask
-app (`app.py`) with a React Flow page (`frontend/`) over the YAML document (`document.py`, `_yamltext.py`), the class
-catalogue (`palette.py`, `catalogue.py`), the layout sidecar (`layout.py`), a graph's settings file (`settings.py`),
-plugin lists (`lookups.py`) and the page build (`page.py`). A host app can mount it (`editor_blueprint(host=…)`).
+app (`app.py`) with a React Flow page (`frontend/`) over the YAML document (`document.py`), the class
+catalogue (`palette.py`, `catalogue.py`), the layout sidecar (`layout.py`),
+plugin lists (`lookups.py`) and the page build (`page.py`). The YAML text patcher, a graph's settings file and the
+short-class-name lookup are recordstream's (`recordstream.flow.yamltext`, `.settings`, `.classes`). A host app can mount it (`editor_blueprint(host=…)`).
 
 Landed: phases 0–4 (`docs/rewrite.md`); the ComfyUI editor was deleted 2026-10-14, before the first release (user
 decision) — no module, test, command or document of it remains. Next: phase 5 (agent tools; root `TASKS.md`). Version
@@ -27,7 +28,7 @@ Invariants:
 ## The document
 
 - **Never re-dump a document.** `Document` derives its model from `confluid.load(path, until="document",
-  texts=…)`; every edit is a TEXT patch at the marker's location through `_yamltext.YamlText`. An edit that stops the
+  texts=…)`; every edit is a TEXT patch at the marker's location through recordstream's `flow.yamltext.YamlText`. An edit that stops the
   document loading, or adds a problem to `check()`, is refused with the located message and changes nothing.
   (`tests/test_document.py::TestSetParam::test_a_setting_goes_to_the_settings_file_and_a_parameter_patches_one_line`)
   arch: "The graph document is the truth".
@@ -57,11 +58,11 @@ Invariants:
   reference to a top-level plain value is that value".
 - Parameter help comes from the class's docstring `Args:`, choices from a `Literal`, bounds from an `Interval` mark —
   never restated in the editor. (`tests/test_palette.py::TestAlgorithm::test_interval_and_literal_marks_reach_the_schema`)
-- **A short class name resolves one entry point at a time** (`document._import_until`). Never call
+- **A short class name resolves one entry point at a time** (recordstream's `flow.classes.resolve_target`, which
+  `document._resolve` is). Never call
   `load_configurables()` from a document path, and never `palette(scan=True)` in the server — only the catalogue's
   helper process (`python -P -m streamstudio.catalogue`) imports everything. Never skip an entry point because its
-  module is in `sys.modules` (it may be half-imported by another thread). A test that counts imports resets
-  `_pending_entry_points`. (`tests/test_short_name_lookup.py`) arch: "A short class name is looked up one entry point
+  module is in `sys.modules` (it may be half-imported by another thread). The lookup's tests are recordstream's. arch: "A short class name is looked up one entry point
   at a time".
 
 ## Save, New, recovery
@@ -171,27 +172,33 @@ Invariants:
   only — a graph SHAPED like a domain's (`test_canvas.py`'s `PANE_SHAPED_TEXT`), never the domain's file; a domain's
   shipped graphs are pinned in that domain's own suite (user ruling 2026-10-08).
 
-## A graph's settings file (`settings.py`, user design 2026-10-05)
+## A graph's settings file (`recordstream.flow.settings`, user design 2026-10-05)
 
-arch: "A graph's settings live in a file of their own"; pins `tests/test_graph_settings.py`.
+arch: "A graph's settings live in a file of their own"; pins `tests/test_graph_settings.py`. The file's rules — the key
+spellings, the refusals, `load_graph` — are recordstream's module and pinned there; the editor's part is below.
+
+- **The editor's node list equals recordstream's** (`document._setting_nodes(model)` and
+  `recordstream.flow.settings.setting_nodes(graph)`): the same names, classes and parameters in the same order, or a
+  setting the editor writes is one a host refuses. A change to how a node is named, to `_NAMED_SLOTS` or to which
+  parameters are fields is made in both.
+  (`tests/test_graph_settings.py::test_the_cards_the_editor_draws_are_the_nodes_the_settings_are_read_by`)
 
 - **A SETTING (a field the `app:` block names) never goes into the graph:** `Document.set_param` writes it into
-  `<graph>.settings.yaml` (`settings.set_setting`: its line replaced, else appended; comments kept); every other
+  `<graph>.settings.yaml` (`set_setting`: its line replaced, else appended; comments kept); every other
   parameter is a graph edit. The model shows each setting on its node (`document._apply_settings` — confluid delivers
   a class line only at its `settled` stage, after the `document` stage the model is derived at); the text tab shows
   the graph.
 - **Composition is confluid's `include:` rule and nothing else** — the held, never-written document
-  `include: [<graph>, <settings>]` (`settings.composed`), loaded with `texts=`.
+  `include: [<graph>, <settings>]` (`composed`), loaded with `texts=`.
 - **A setting names its node:** a flow step `flow.<step>.op.<param>`, a top-level object `<key>.<param>`, any other
   node `<Class>.<param>` only while that class is the node's alone (user pick); and a parameter ONE node of the whole
   drawing has may be written BARE (`floor_db: -60.0`, user question 2026-10-14) — confluid's own broadcast of a bare
   key reaches exactly that node (measured on two review graphs), so `Declared.bare` maps it to its field and the
   editor sets a bare line in place. A declared parameter two or more nodes have is refused bare, naming the full keys
-  (`Declared.ambiguous`). Everything else is REFUSED at its `file:line:col` (`settings.read_settings`): a key that is
+  (`Declared.ambiguous`). Everything else is REFUSED at its `file:line:col` (`read_settings`): a key that is
   none of the graph's settings, a class two unnamed nodes share, a `flow:` block (confluid moves the step to the end of
-  the flow). Never fall back to confluid's warn-and-ignore. `settings.load_graph` is what a host runs: `SettingsError`
+  the flow). Never fall back to confluid's warn-and-ignore. `load_graph` is what a host runs: `SettingsError`
   for the settings file's problems only.
-  (`tests/test_graph_settings.py::TestLoadingAGraphWithItsSettings::test_a_parameter_one_node_alone_has_may_be_written_bare`)
 - **`app: {graph: settings-only}`** refuses every change but a setting: `@_structural` on each structural `Document`
   method refuses FIRST (before its own checks); `_commit` / `replace_text` refuse any other change of the graph
   (`_refuse_locked`). A new structural method gets `@_structural`. `GET …/app` answers `graph`.
@@ -250,7 +257,7 @@ arch: "A host mounts the editor through three methods"; pins `tests/test_host.py
   any count); names with a number or text each one ROW per name (`scalarMap` / `parseMapRows`, `MapField`), sent only
   while the rows ARE a map — a half-typed row waits (`data-map-waits`). A map's rows need more than one line, so a
   card passes `oneRow` and shows it read-only: never draw a field taller than one row on a card (`layout.card_height`).
-  A map's names stay in the order typed: `_yamltext.spell` and the routes' own `jsonify` (`app.py`) never sort —
+  A map's names stay in the order typed: recordstream's `flow.yamltext.spell` and the routes' own `jsonify` (`app.py`) never sort —
   Flask's `jsonify` would, by a setting that is the host's when the editor is mounted, so no route answers through it
   (`tests/test_host.py::TestTheMount::test_a_map_set_through_the_mounted_editor_keeps_the_order_it_was_sent_in`). No other container gets a field. The palette's search
   (`steps.searchMatches`) matches every word of the query. (`frontend/src/__tests__/pickers.test.ts`, `tests/test_canvas.py::TestContainersOfPlainValues`,

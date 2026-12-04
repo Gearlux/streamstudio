@@ -6,7 +6,7 @@ a YAML text, derives a :class:`Model` — nodes with typed sockets, wires, locat
 from ``confluid.load(path, until="document", texts=…)`` — the file, as the texts it holds spell
 it (markers kept, ``!ref`` kept, every marker stamped ``file:line:col``) — and every edit
 (``set_param``, ``add_step``, ``add_node``, ``remove_step``, ``rename_node``, ``add_wire``, ``remove_wires``)
-patches the TEXT through :mod:`streamstudio._yamltext`, re-derives, and is refused before anything is written when the
+patches the TEXT through ``recordstream.flow.yamltext``, re-derives, and is refused before anything is written when the
 document no longer loads or :meth:`Document.check` gains a problem. Measured against the
 alternative: a re-dump of the shipped Bluetooth pane loses its 148 comment lines and bakes
 ``$DATA_ROOT`` in; a patch changes one line.
@@ -63,7 +63,6 @@ import importlib.metadata
 import inspect
 import os
 import re
-import sys
 import threading
 from collections import Counter
 from contextlib import contextmanager
@@ -106,18 +105,13 @@ from confluid import (
     resolve_config_path,
 )
 from confluid.fluid import Fluid, Reference, Target
-from confluid.registry import resolve_class
 from confluid.scopes import discover_boolean_scopes
 from loggair import get_logger
 from recordstream.algorithm import Algorithm, algorithm_spec
+from recordstream.flow.classes import resolve_target as _resolve
 from recordstream.flow.graph import FlowGraph
-from recordstream.flow.steps import RESERVED_STEP_KEYS, SUBGRAPH_SEPARATOR
-from recordstream.flow.trace import Tracer
-from recordstream.items import get_item_type, item_type_names, item_types
-from recordstream.ops.contract import GRAPH_SLOT_KINDS, ChainContractError, ContractError, GraphContract
-
-from streamstudio._yamltext import Edit, YamlText, dedent, indent_lines, is_subgraph_marker, spell, spell_mapping
-from streamstudio.settings import (
+from recordstream.flow.settings import (
+    GATE_PARAM,
     LOCKED,
     SETTINGS_ONLY,
     Declared,
@@ -131,7 +125,12 @@ from streamstudio.settings import (
     read_settings,
     set_setting,
 )
-from streamstudio.settings import settings_path as settings_path_of
+from recordstream.flow.settings import settings_path as settings_path_of
+from recordstream.flow.steps import RESERVED_STEP_KEYS, SUBGRAPH_SEPARATOR
+from recordstream.flow.trace import Tracer
+from recordstream.flow.yamltext import Edit, YamlText, dedent, indent_lines, is_subgraph_marker, spell, spell_mapping
+from recordstream.items import get_item_type, item_type_names, item_types
+from recordstream.ops.contract import GRAPH_SLOT_KINDS, ChainContractError, ContractError, GraphContract
 
 if TYPE_CHECKING:  # the annotation only: layout is imported on first use (`_layout`), a separate concern
     from recordstream.flow.subgraph import Steps, Subgraph
@@ -191,8 +190,6 @@ BOUNDARY_OUT = "<out>"
 SUBGRAPH_CLASS = "recordstream.flow.subgraph.Subgraph"
 #: The suffix of a steps file — a bare steps mapping, what ``steps: {include: …}`` reads and a template is.
 STEPS_SUFFIX = ".steps.yaml"
-#: The constructor parameter that gates a step on a flag (``recordstream.ops.contract.check_chain`` reads it).
-GATE_PARAM = "requires"
 
 #: Python scalars → the JSON-schema words a parameter socket speaks.
 _SCALARS: Dict[type, SocketType] = {float: "number", int: "integer", str: "string", bool: "boolean"}
@@ -636,125 +633,6 @@ class _Declaration(NamedTuple):
 
 
 _NO_DECLARATION = _Declaration({}, {}, "", (), "", "")
-
-#: The entry-point group ``confluid.load_configurables`` reads (its default): every package's
-#: ``@configurable``-bearing modules.
-_CONFIGURABLES = "confluid.configurables"
-
-#: The ``_CONFIGURABLES`` entry points no short-name lookup has imported yet, in their listed order;
-#: ``None`` until the first miss reads the list (once per process). A lookup takes each one off the
-#: list as it imports it, so no entry point is imported twice and a later miss starts where the
-#: last one stopped.
-_pending_entry_points: Optional[List[importlib.metadata.EntryPoint]] = None
-_entry_points_lock = threading.Lock()
-
-
-def _resolve(target: Any) -> Optional[type]:  # a class object, a registry key or a dotted path
-    """The class a marker's target names, or ``None``.
-
-    A registry key (``Stream``) resolves only once the module defining it has been imported; on a
-    miss :func:`_import_until` imports the installed entry points one at a time until it does. A
-    dotted path is imported by ``resolve_class`` itself and walks no entry point.
-    """
-    if isinstance(target, type):
-        return target
-    if not isinstance(target, str):
-        return None
-    found = _registered(target)
-    if found is None and "." not in target:
-        found = _import_until(target)
-    return found if isinstance(found, type) else None
-
-
-def _import_until(name: str) -> Any:
-    """Import the ``confluid.configurables`` entry points ONE AT A TIME until ``name`` resolves.
-
-    Measured 2026-10-02: importing all of them on the first miss (``confluid.load_configurables``)
-    made the first graph list of an editor mounted in a fresh host app take 13.9 s (6.0 s on a warm
-    disk cache) — for one key, ``AnnotationUpdateSink``, whose module (a domain package's ``sinks``) was not
-    imported yet; the other entry points brought torch, transformers and the detection backends with
-    them. This walk finds it after 15 of the 127 and the list takes 1.1 s. So:
-
-    * the entry points of a package that is imported already go first (its dependencies are loaded,
-      so they are cheap — and the key usually lives there), then the rest; within each, the entry points whose
-      module's own name shares a word with the name go first, the most words first (``ExportMask`` →
-      ``….export_mask``, words compared by their stem), then the listed order (:func:`_shared_words`).
-      Measured 2026-11-10: the 48 graphs of a host's workspace type named ``ExportMask``,
-      ``MeasureRecordLevels`` and ``GeneratedSignals``, and in listed order the walk imported eight other
-      packages of the same imported top-level package first — 15.2 s and 8 600 modules to derive them all,
-      1.5 s and 140 modules with the ranking;
-    * each is loaded with ``EntryPoint.load()``, also when its module is in ``sys.modules`` already:
-      that costs nothing for a module that is imported, and it WAITS for one another thread is still
-      importing — Python lists a module in ``sys.modules`` before its body runs, and the catalogue
-      (``palette``) imports every entry point in its own request thread. Skipping such a module
-      answered "cannot resolve" for a class half a second from being registered;
-    * the walk stops at the first entry point after which ``name`` resolves;
-    * a failing entry point is skipped with the warning line ``confluid.load_configurables`` writes
-      for it, and is not tried again.
-
-    A name no entry point defines ends with every entry point imported, once per process; a later
-    miss then costs nothing. The walk holds a lock, and a request that waited for it looks the name
-    up again before walking on: the walk it waited for may have registered it (and taken the defining
-    entry point off the list), so walking on would answer "cannot resolve", or import an entry point
-    nobody needs.
-
-    Known limit: a name two entry points define (``FourierOp``: a package's ``fourier`` and
-    ``fourier_torch`` modules) resolves to the first one the walk imports, because the second is
-    not imported yet; once the catalogue has imported everything the name is ambiguous and resolves
-    to nothing, which is what a run (``strict``) refuses.
-
-    Returns:
-        Whatever ``resolve_class`` answers for ``name`` once found (a class, or a function a key
-        names), else ``None``.
-    """
-    global _pending_entry_points
-    with _entry_points_lock:
-        found = _registered(name)
-        if found is not None:
-            return found
-        if _pending_entry_points is None:
-            _pending_entry_points = list(importlib.metadata.entry_points(group=_CONFIGURABLES))
-        pending = _pending_entry_points
-        imported = [ep for ep in pending if ep.module.split(".")[0] in sys.modules]
-        others = [ep for ep in pending if ep.module.split(".")[0] not in sys.modules]
-        order = [ep for tier in (imported, others) for ep in sorted(tier, key=lambda ep: -_shared_words(name, ep))]
-        for ep in order:
-            pending.remove(ep)
-            try:
-                ep.load()
-            except Exception as exc:  # broad on purpose, as confluid.load_configurables: one broken package
-                logger.warning(f"load_configurables: entry point '{ep.name}' ({ep.value}) failed to import: {exc}")
-                continue
-            found = _registered(name)
-            if found is not None:
-                return found
-    return None
-
-
-def _shared_words(name: str, entry_point: importlib.metadata.EntryPoint) -> int:
-    """How many words of the class name ``name`` (``MeasureRecordLevels`` → measure, record, levels) the entry point's
-    module's own name holds (``package.record_levels`` → record, levels: 2), each compared by its stem
-    (``GeneratedSignals`` shares ``generat`` with ``package.generate``) — the walk's hint where a name lives, never a
-    rule: a module named otherwise is still reached in its turn."""
-    words = {_stem(word) for word in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+", name)}
-    return len(words & {_stem(word) for word in entry_point.module.rpartition(".")[2].split("_")})
-
-
-def _stem(word: str) -> str:
-    """``word`` in lower case without one ending ``-ing``, ``-ed``, ``-es``, ``-s`` or ``-e`` (files, file → fil)."""
-    word = word.lower()
-    for ending in ("ing", "ed", "es", "s", "e"):
-        if word.endswith(ending) and len(word) > len(ending) + 2:
-            return word[: -len(ending)]
-    return word
-
-
-def _registered(name: str) -> Any:
-    """``resolve_class(name)``, with a lookup that raises (a malformed selector, an ambiguous name) as ``None``."""
-    try:
-        return resolve_class(name)
-    except Exception:
-        return None
 
 
 def _dotted(cls: type) -> str:
@@ -2008,7 +1886,7 @@ def _mark_file(path: Path, mark: yaml.Mark, held: Collection[Path]) -> str:
 
 def _entry(path: Path, texts: Mapping[Path, str], settings: Optional[Path]) -> Tuple[Path, Mapping[Path, str]]:
     """What confluid loads for the graph ``path``: the graph itself, or — with its ``settings`` file among ``texts`` —
-    the HELD document that is the graph with the settings over it (:func:`streamstudio.settings.composed`), its text
+    the HELD document that is the graph with the settings over it (``flow.settings.composed``), its text
     added to the texts. Nothing is written either way."""
     if settings is None:
         return path, texts
@@ -2039,7 +1917,7 @@ def settings_declared(text: str, path: Path, model: Model) -> Declared:
 
 def _apply_settings(model: Model, path: Path, texts: Mapping[Path, str], settings: Path) -> None:
     """Show every setting of the ``settings`` file on its node, and add a located problem for each line that is none
-    of the graph's settings (:func:`streamstudio.settings.read_settings`).
+    of the graph's settings (``flow.settings.read_settings``).
 
     The model applies them ITSELF: confluid delivers a class line (``SetFloor.floor_db: -60.0``, a node with no name)
     only at its ``settled`` stage, after the ``document`` stage the model is derived at — measured 2026-10-05, the
@@ -2589,7 +2467,7 @@ _Method = TypeVar("_Method", bound=Callable[..., Any])
 def _structural(method: _Method) -> _Method:
     """Mark a :class:`Document` method that edits the graph ITSELF (a node, a wire, a step, the text): on a graph that
     offers its settings only (``app: {graph: settings-only}``) it is refused FIRST, before any check of its own —
-    :data:`streamstudio.settings.LOCKED`, whatever else would have been wrong with it. ``_commit`` refuses the same
+    ``flow.settings.LOCKED``, whatever else would have been wrong with it. ``_commit`` refuses the same
     for any other change of such a graph (a parameter that is not one of its settings)."""
 
     @functools.wraps(method)
@@ -2635,7 +2513,7 @@ class Document:
         shipped: The file a host SHIPS this graph in, while ``path`` is not written yet (:meth:`open_shipped`) —
             ``None`` for a graph that is its own file.
 
-    The graph's SETTINGS file (:attr:`settings_path`, ``streamstudio.settings``) is one more text it holds — read
+    The graph's SETTINGS file (:attr:`settings_path`, ``recordstream.flow.settings``) is one more text it holds — read
     with the graph when it is there, held from the first setting changed when it is not.
     """
 
@@ -2916,7 +2794,7 @@ class Document:
 
     @property
     def settings_path(self) -> Path:
-        """The graph's settings file — beside :attr:`path`, ``<graph>.settings.yaml`` (``streamstudio.settings``)."""
+        """The graph's settings file — beside :attr:`path`, ``<graph>.settings.yaml`` (``flow.settings``)."""
         return settings_path_of(self.path)
 
     @property
@@ -2971,7 +2849,7 @@ class Document:
         the file left it at its default. Comments and ``$VAR`` spellings elsewhere are untouched.
 
         A SETTING (a field the graph's ``app:`` block names) goes to the settings file, never the graph: its line
-        there is replaced, or one is appended (:func:`streamstudio.settings.set_setting`). One the block names but no
+        there is replaced, or one is appended (``flow.settings.set_setting``). One the block names but no
         setting can reach — two nodes with no name share its class — is refused, saying so."""
         found = self.model.node(node)
         if param not in found.params:
@@ -5163,7 +5041,7 @@ class Document:
 
     def _refuse_locked(self, changes: Mapping[Path, str]) -> None:
         """Refuse every change but the settings file's of a graph that offers its settings only
-        (``app: {graph: settings-only}``, :data:`streamstudio.settings.LOCKED`) — before anything is held."""
+        (``app: {graph: settings-only}``, ``flow.settings.LOCKED``) — before anything is held."""
         if self.mode != SETTINGS_ONLY:
             return
         settings = self.settings_path.resolve()

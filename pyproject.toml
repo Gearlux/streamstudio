@@ -43,12 +43,14 @@ dependencies = [
     # excludes every pre-release of 0.1.0, so it would refuse the only recordstream that
     # exists and resolve to nothing. 0.1.0a2 is the first release carrying the op-chain
     # contract this package imports (RecordContract, check_chain, ChainContractError).
-    "recordstream>=0.1.0a4",
+    # 0.1.0a5 carries a graph's settings file (recordstream.flow.settings), the YAML text patcher
+    # (recordstream.flow.yamltext) and the short-class-name lookup (recordstream.flow.classes) this package reads.
+    "recordstream>=0.1.0a5",
     # Imported lazily by the HuggingFace pickers (streamstudio/__init__.py: a dataset's columns and splits).
     "datasets",
     # The standalone server: serving, `stop` / `restart` / `list` by the server's identity (cli.py).
     "portail>=0.1.0a1",
-    # Imported at MODULE scope by document.py / _yamltext.py: the document model composes the YAML
+    # Imported at MODULE scope by document.py: the document model composes the YAML
     # text with PyYAML's own node tree (yaml.compose) to locate the line a marker came from, and
     # spells patched values with yaml.safe_dump. Already transitive via confluid; declared because
     # a module-scope import is a hard dependency whatever else happens to install it.

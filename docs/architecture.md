@@ -101,7 +101,7 @@ sockets, wires, located problems — from `confluid.load(text, until="document")
 stamped `file:line:col`) and the declarations that already exist: `recordstream.algorithm_spec`, an
 op's `consumes`/`produces`/`flags`/`reports`, `confluid.input_specs`/`output_specs`/`to_pydantic`,
 `GraphContract.inputs`/`outputs`, and the `recordstream.items` registry for socket types. Every edit is
-a patch of the TEXT at the marker's location through `_yamltext.YamlText`: PyYAML's composed tree
+a patch of the TEXT at the marker's location through recordstream's `flow.yamltext.YamlText`: PyYAML's composed tree
 (`yaml.compose` with the SafeLoader — any tag is tolerated, no constructor runs) has a start mark per
 node, and those marks coincide with confluid's stamps, so a marker's `file:line:col` names exactly one
 composed node and the edit is expressed against its spans (a kwarg's value, a step's lines, a `!ref:`
@@ -1106,7 +1106,7 @@ one graph lands in another. Pins:
 `::TestMountedInAHost`, `::TestTheHostsOpenKeepsEachEditInItsGraph`, `::TestTheEmbeddedPanelOpensFitted`,
 `frontend/src/__tests__/host.test.ts`, `link.test.ts`.
 
-## A short class name is looked up one entry point at a time, and the page asks for the catalogue on first need (`document._import_until`, `frontend/src/catalogue.ts`, 2026-10-02)
+## A short class name is looked up one entry point at a time, and the page asks for the catalogue on first need (`recordstream.flow.classes`, `frontend/src/catalogue.ts`, 2026-10-02)
 
 **Context.** A document may name a class by its registry key (`!class:AnnotationUpdateSink`), and a key resolves only
 once the module defining it has been imported. On a miss the editor imported EVERY `confluid.configurables` entry
@@ -1121,7 +1121,7 @@ it (1.2 s alone). A page opened to look at a graph or change a value paid for bo
 **Decision.** Two halves, because either alone leaves the wait.
 
 1. **Server.** A short-name miss imports the entry points ONE AT A TIME and stops at the first after which the name
-   resolves (`document._import_until`). Entry points of a package that is already imported go first — their
+   resolves (`recordstream.flow.classes._import_until`). Entry points of a package that is already imported go first — their
    dependencies are loaded, and the key usually lives there — then the rest in their listed order. An entry point
    whose module is already imported is loaded all the same: that costs nothing, and it WAITS when another thread is
    still running the module's body — Python lists a module in `sys.modules` before its body runs, and the catalogue
@@ -1177,7 +1177,7 @@ the process has already consumed part of the list.
 ```
 # a host app, its sink graph spelling !class:AnnotationUpdateSink, first GET /studio/api/graphs
 before:  confluid.load_configurables()          127 entry points imported      6.0 s
-after:   document._import_until("AnnotationUpdateSink")
+after:   recordstream.flow.classes._import_until("AnnotationUpdateSink")
            domain-lte, recordstream-ops-predict, …, domain-sinks  ->  found after 15     1.1 s
 
 # the page
@@ -1191,7 +1191,7 @@ index, say — is the open question for the standalone case), and which surfaces
 miss never imports an entry point twice in one process; an already-imported module's body never runs again; a lookup
 never answers "not found" for a name another request's import is about to register; the page
 asks for the catalogue at most once while an answer is on its way or has arrived, and never while it opens. Pins:
-`tests/test_short_name_lookup.py`, `tests/test_canvas.py::TestTheCatalogueIsAskedForOnFirstNeed`,
+recordstream's `tests/test_short_name_lookup.py`, `tests/test_canvas.py::TestTheCatalogueIsAskedForOnFirstNeed`,
 `frontend/src/__tests__/catalogue.test.ts`.
 
 ### Amended 2026-11-10: within each tier, a module named with the name's words goes first (`_shared_words`)
@@ -1210,7 +1210,7 @@ order would not reach.
 
 **Consequences.** The 48 graphs derive in 1.5 s, importing 140 modules, to the same nodes and problems as before (every
 graph compared). A key two entry points define still resolves to the first the walk imports, which may now be the one
-whose module carries the key's words. Pin: `tests/test_short_name_lookup.py::test_a_module_named_with_the_names_words_is_tried_first_within_its_tier`.
+whose module carries the key's words. Pin: recordstream's `tests/test_short_name_lookup.py::test_a_module_named_with_the_names_words_is_tried_first_within_its_tier`.
 
 ## The canvas page builds itself at a server's start when its source changed (`streamstudio.page.ensure_page_built`, 2026-10-02)
 
@@ -1597,7 +1597,7 @@ editor; one helper at a time per process. Pins: `tests/test_catalogue.py`,
 `tests/test_app.py::TestPaletteAndForm::test_the_palette_lists_at_least_recordstreams_own_classes`,
 `frontend/src/__tests__/catalogue.test.ts`.
 
-## A graph's settings live in a file of their own, joined to the graph by confluid's `include:` rule (`streamstudio.settings`, `EditorHost.shipped`, 2026-10-05)
+## A graph's settings live in a file of their own, joined to the graph by confluid's `include:` rule (`recordstream.flow.settings`, `EditorHost.shipped`, 2026-10-05)
 
 **Context.** A host copies every graph it offers into its own folder before the editor opens it — measured on a signal
 workspace (2026-10-05): opening the type copied 19 graphs into its `templates/`, the first draw of one pane copied
@@ -1649,7 +1649,7 @@ setting names is refused while the setting is there — the line would name noth
 **Example.**
 
 ```python
-from streamstudio.settings import load_graph
+from recordstream.flow.settings import load_graph
 
 # view_pane.settings.yaml (in the host's folder):   flow.second.op.level: 0.9
 built = load_graph(package / "pane_view.yaml", folder / "view_pane.settings.yaml")
@@ -1661,6 +1661,14 @@ rename could follow its node), and a gesture that drops a setting back to the gr
 never goes into the graph; the composition stays confluid's `include:` rule; a key that is none of the graph's
 settings is refused, never ignored; a shipped file is never written. Pins: `tests/test_graph_settings.py`,
 `tests/test_canvas.py::TestTheSettingsOnlyPage`.
+
+**Update 2026-12-04 — the settings file's rules are recordstream's.** The module that read the file (the key
+spellings, the refusals, `load_graph`) and the YAML text patcher moved to recordstream (`recordstream.flow.settings`,
+`recordstream.flow.yamltext`), so a program runs a graph with its settings without the editor. `load_graph` no longer
+derives the editor's model to learn the graph's nodes: recordstream lists them itself (`setting_nodes`). The editor
+keeps its own list (`document._setting_nodes`, read off the model it draws) and pins the two equal
+(`tests/test_graph_settings.py::test_the_cards_the_editor_draws_are_the_nodes_the_settings_are_read_by`). The
+short-class-name lookup moved with it (`recordstream.flow.classes`), one list of pending entry points per process.
 
 ## What a host hands a rooted graph is one HOST card, and where the host puts it is a derived dashed wire (`_Builder.root_host`, `_Builder.host_wires`, 2026-10-05)
 

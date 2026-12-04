@@ -113,11 +113,11 @@ a setting set and a reset all start from what the file holds. An unsaved change 
 its Save is refused instead, like any file changed on disk.
 
 **Loading them together.** The two are ONE confluid document by confluid's own `include:` rule: the graph first, the
-settings below it, so a setting wins over what the graph spells. A host runs it with `load_graph` — the settings file
+settings below it, so a setting wins over what the graph spells. A host runs it with recordstream's `load_graph` — the settings file
 may sit anywhere (a host keeps a shipped graph's in its own folder); nothing is written:
 
 ```python
-from streamstudio.settings import load_graph, settings_path
+from recordstream.flow.settings import load_graph, settings_path
 
 built = load_graph(package / "view_pane.yaml", state / "view_pane.settings.yaml")   # None, or a missing file: the graph alone
 built["flow"]["first"]["op"].level, built["flow"]["second"]["op"].level              # (0.25, 0.9)

@@ -674,7 +674,7 @@ class TestTheInsideReadsOnlyItsOwnSteps:
 
 
 class TestThePatcher:
-    """``_yamltext`` pieces the subgraph edits lean on, in both spellings."""
+    """``yamltext`` pieces the subgraph edits lean on, in both spellings."""
 
     @pytest.mark.parametrize(
         "text, key, after",
@@ -686,7 +686,7 @@ class TestThePatcher:
         ],
     )
     def test_drop_a_pair_in_either_spelling(self, text: str, key: str, after: str) -> None:
-        from streamstudio._yamltext import YamlText
+        from recordstream.flow.yamltext import YamlText
 
         patched = YamlText(text)
         mapping = patched.path("s")
@@ -694,7 +694,7 @@ class TestThePatcher:
         assert patched.apply([patched.drop_pair_edit(mapping, key)]) == after
 
     def test_a_top_level_rename_follows_a_ref_inside_a_subgraph_but_no_inner_from(self) -> None:
-        from streamstudio._yamltext import YamlText
+        from recordstream.flow.yamltext import YamlText
 
         text = (
             "thr: !class:X {}\n"

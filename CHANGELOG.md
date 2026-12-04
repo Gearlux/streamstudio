@@ -10,6 +10,12 @@ All notable changes to this project are documented here. The format follows
 - **A graph run from the editor follows its compute track**: the document's `compute:` key is handed to the engine
   with its flow (recordstream's compute backends).
 
+### Changed
+- **A graph's settings file is read by recordstream**: `streamstudio.settings` is gone; `load_graph`,
+  `settings_path`, `SettingsError` and the rest are imported from `recordstream.flow.settings`, so a program runs a
+  graph with its settings without installing the editor. The editor's behaviour is unchanged. Needs
+  `recordstream>=0.1.0a5`.
+
 ## [0.1.0a2] — 2026-11-27
 
 ### Added

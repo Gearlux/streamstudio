@@ -97,6 +97,8 @@ from loggair import get_logger
 from portail.jobs import Job, Jobs
 from recordstream.core.stream import Stream
 from recordstream.flow import FlowGraph, Tracer
+from recordstream.flow.settings import is_settings_file
+from recordstream.flow.yamltext import YamlText
 from recordstream.items import Record
 from recordstream.ops.contract import ChainContractError
 
@@ -106,7 +108,6 @@ from streamstudio import document as document_module
 from streamstudio import layout, lookups
 from streamstudio import page as page_module
 from streamstudio import palette
-from streamstudio._yamltext import YamlText
 from streamstudio.catalogue import CatalogueUnavailable
 from streamstudio.document import (
     ALREADY_EXISTS,
@@ -120,7 +121,6 @@ from streamstudio.document import (
     rebase_path,
 )
 from streamstudio.page import BUILD_COMMAND, PageCheck, ensure_page_built, page_check_environment
-from streamstudio.settings import is_settings_file
 
 if sys.platform != "win32":  # the folder lock between editors (:func:`_folder_lock`) is POSIX's flock
     import fcntl
@@ -330,7 +330,7 @@ def _file_entry(path: Path, kind: FileEntryKind) -> Dict[str, str]:
 
 def _is_graph_file(path: Path) -> bool:
     """A ``*.yaml`` file of a graph folder that is a graph: not hidden, not a sidecar, not a steps file, not a graph's
-    settings file (``streamstudio.settings``)."""
+    settings file (``flow.settings``)."""
     name = path.name
     return (
         path.is_file()
@@ -1603,7 +1603,7 @@ class Studio:
         a range written as its two halves — name the ONE field ``<param>``. ``form`` holds those fields in
         :meth:`form`'s shape. An entry naming no node, no parameter of its class, or the gate (``requires``, never a
         field) is a located problem in words — the block is read from the text the editor holds — and so is one
-        naming a class two nodes with no name share, which no setting can reach (``streamstudio.settings``): it gives
+        naming a class two nodes with no name share, which no setting can reach (``flow.settings``): it gives
         no field. ``graph`` is what the graph lets a person change (``editable``, or ``settings-only`` from an
         ``app: {graph: settings-only}`` line; a word it does not know is a problem). A graph with no ``app:`` inputs
         answers ``declared: false`` and no field."""

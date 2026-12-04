@@ -34,7 +34,6 @@ from flask import Flask
 from recordstream import Image, Record
 
 from streamstudio.app import EditorHost, HostRecord, create_app, editor_blueprint, studio_of
-from streamstudio.settings import SETTINGS_SUFFIX, SettingField, SettingsError, load_graph, set_setting, settings_path
 
 MOD = __name__
 PREFIX = "/studio"
@@ -211,10 +210,6 @@ def _yaml_files(folder: Path) -> List[str]:
 
 
 class TestTheSettingsFile:
-    def test_a_graphs_settings_sit_beside_it_under_its_name(self) -> None:
-        assert SETTINGS_SUFFIX == ".settings.yaml"
-        assert settings_path(Path("/w/view_bte.yaml")) == Path("/w/view_bte.settings.yaml")
-
     def test_a_settings_file_is_not_listed_as_a_graph(self, tmp_path: Path) -> None:
         _write(tmp_path, "pane.yaml", PANE_TEXT)
         _write(tmp_path, "pane.settings.yaml", "flow.first.op.level: 0.9\n")
@@ -224,126 +219,43 @@ class TestTheSettingsFile:
 
 
 # ================================================================================================
-# loading a graph with its settings — what a host runs
+# the editor's cards are the nodes recordstream reads the settings by
 # ================================================================================================
 
+#: A graph with a subgraph, a card the flow's step is wired from, and one object under two names.
+NESTED_TEXT = f"""\
+limit: 3
+knobs: !class:{MOD}.SetKnobs {{other: !ref:limit }}
+stream: !class:recordstream.core.stream.Stream
+  source: !class:recordstream.sources.range.RangeSource {{stop: !ref:limit }}
+  ops:
+    - !class:{MOD}.SetFloor {{}}
+    - !ref:knobs
+flow:
+  prep: !class:recordstream.flow.subgraph.Subgraph
+    steps:
+      knobs: !class:{MOD}.SetKnobs {{}}
+      floor: !class:{MOD}.SetFloor {{}}
+    result: floor
+  gain: !class:{MOD}.SetGain {{}}
+  joined: {{from: gain, merge_from: [prep]}}
+outputs: joined
+"""
 
-def test_the_editor_sets_a_bare_line_in_place() -> None:
-    """A settings file a person wrote with a bare name keeps that line when the editor sets the same field."""
-    field = SettingField("second", "floor_db", "flow.second.op.floor_db", "pane.yaml:12:5")
-    assert set_setting("# mine\nfloor_db: -60.0\n", field, -70.0) == "# mine\nfloor_db: -70.0\n"
-    assert set_setting("", field, -70.0) == "flow.second.op.floor_db: -70.0\n"
-    assert set_setting("flow.second.op.floor_db: -60.0\n", field, -70.0) == "flow.second.op.floor_db: -70.0\n"
 
+@pytest.mark.parametrize("text", ["PANE_TEXT", "CHAIN_TEXT", "TOP_TEXT", "LOCKED_TEXT", "NESTED_TEXT"])
+def test_the_cards_the_editor_draws_are_the_nodes_the_settings_are_read_by(text: str, tmp_path: Path) -> None:
+    """``recordstream.flow.settings.setting_nodes`` walks the document itself, where the editor reads the same nodes
+    off its model: the same names, classes and parameters, in the same order — or a setting the editor writes would be
+    one a host refuses."""
+    from recordstream.flow.settings import setting_nodes
 
-class TestLoadingAGraphWithItsSettings:
-    def test_a_setting_names_a_flow_step_so_two_nodes_of_one_class_are_set_apart(self, tmp_path: Path) -> None:
-        graph = _write(tmp_path, "pane.yaml", PANE_TEXT)
-        settings = _write(tmp_path, "pane.settings.yaml", "flow.third.op.level: 0.9\n")
-        built = load_graph(graph, settings)
-        assert built["flow"]["first"]["op"].level == 0.25, "what the graph spells, where no setting names the node"
-        assert built["flow"]["third"]["op"].level == 0.9, "the setting wins over the graph"
+    from streamstudio.document import _setting_nodes, derive
 
-    def test_a_setting_names_a_top_level_object_by_its_key(self, tmp_path: Path) -> None:
-        graph = _write(tmp_path, "top.yaml", TOP_TEXT)
-        settings = _write(tmp_path, "top.settings.yaml", "knobs.level: 0.9\n")
-        built = load_graph(graph, settings)
-        assert built["knobs"].level == 0.9
-        assert built["stream"].ops[0] is built["knobs"], "the reference still names the one object"
-
-    def test_a_node_with_no_name_is_set_through_its_class_while_the_class_is_used_once(self, tmp_path: Path) -> None:
-        graph = _write(tmp_path, "chain.yaml", CHAIN_TEXT)
-        for spelled in ("SetFloor.floor_db: -60.0\n", "SetFloor:\n  floor_db: -60.0\n"):
-            settings = _write(tmp_path, "chain.settings.yaml", spelled)
-            assert load_graph(graph, settings)["stream"].ops[0].floor_db == -60.0, spelled
-
-    def test_a_class_two_nodes_with_no_name_share_is_refused_naming_both(self, tmp_path: Path) -> None:
-        graph = _write(tmp_path, "chain.yaml", CHAIN_TEXT)
-        settings = _write(tmp_path, "chain.settings.yaml", "SetKnobs.level: 0.9\n")
-        with pytest.raises(SettingsError) as refused:
-            load_graph(graph, settings)
-        message = str(refused.value)
-        assert message.startswith(f"{settings}:1:1: "), message
-        assert "SetKnobs" in message and "stream.ops[1]" in message and "stream.ops[2]" in message, message
-
-    def test_a_parameter_one_node_alone_has_may_be_written_bare(self, tmp_path: Path) -> None:
-        """PRO: ``floor_db`` is SetFloor's alone in the pane and in the chain — ``floor_db: -60.0`` is the setting
-        ``flow.second.op.floor_db`` (confluid's own bare-key broadcast reaches that one node; measured 2026-10-14 on
-        a review graph: ``overrides: {…}`` built the package step with it in both graphs). CON: ``level`` is a
-        parameter of two nodes — a bare line would set both — refused naming the full keys to write."""
-        graph = _write(tmp_path, "pane.yaml", PANE_TEXT)
-        settings = _write(tmp_path, "pane.settings.yaml", "floor_db: -60.0\n")
-        assert load_graph(graph, settings)["flow"]["second"]["op"].floor_db == -60.0
-        settings = _write(tmp_path, "pane.settings.yaml", "level: 0.9\n")
-        with pytest.raises(SettingsError) as refused:
-            load_graph(graph, settings)
-        assert str(refused.value) == (
-            f"{settings}:1:1: level is a parameter of 2 nodes (first, third) — a bare line would set them all; "
-            "write flow.first.op.level or flow.third.op.level"
-        )
-        chain = _write(tmp_path, "chain.yaml", CHAIN_TEXT)
-        settings = _write(tmp_path, "chain.settings.yaml", "floor_db: -60.0\n")
-        assert load_graph(chain, settings)["stream"].ops[0].floor_db == -60.0
-        settings = _write(tmp_path, "chain.settings.yaml", "level: 0.9\n")
-        with pytest.raises(SettingsError, match="level is a parameter of 2 nodes"):
-            load_graph(chain, settings)
-
-    def test_an_unknown_bare_name_is_refused_and_the_message_names_the_bare_spellings(self, tmp_path: Path) -> None:
-        graph = _write(tmp_path, "pane.yaml", PANE_TEXT)
-        settings = _write(tmp_path, "pane.settings.yaml", "other: 3\n")  # SetKnobs has it; no app: entry names it
-        with pytest.raises(SettingsError) as refused:
-            load_graph(graph, settings)
-        message = str(refused.value)
-        assert message.startswith(f"{settings}:1:1: other is not a setting of pane — its settings are: "), message
-        assert message.endswith(" (a parameter one node alone has may be written bare: floor_db)"), message
-
-    def test_a_setting_that_is_none_of_the_graphs_settings_is_refused_where_it_is_written(self, tmp_path: Path) -> None:
-        """PRO: ``other`` is a parameter of SetKnobs, but no ``app:`` entry names it; ``fourth`` names no node.
-        CON: the line above them is a setting and alone would load."""
-        graph = _write(tmp_path, "pane.yaml", PANE_TEXT)
-        for line in ("flow.first.op.other: 3", "flow.fourth.op.level: 0.9", "flow.first.op.line_dbb: 0.9"):
-            settings = _write(tmp_path, "pane.settings.yaml", f"flow.first.op.level: 0.9\n{line}\n")
-            with pytest.raises(SettingsError) as refused:
-                load_graph(graph, settings)
-            message = str(refused.value)
-            key = line.split(":")[0]
-            assert message.startswith(f"{settings}:2:1: {key} is not a setting of pane — its settings are: "), message
-            assert all(setting in message for setting in PANE_SETTINGS), message
-        settings = _write(tmp_path, "pane.settings.yaml", "flow.first.op.level: 0.9\n")
-        assert load_graph(graph, settings)["flow"]["first"]["op"].level == 0.9
-
-    def test_a_flow_block_is_refused_naming_the_one_line_spelling(self, tmp_path: Path) -> None:
-        """Measured: confluid merges a ``flow:`` block by moving the step to the end, which breaks the schedule."""
-        graph = _write(tmp_path, "pane.yaml", PANE_TEXT)
-        settings = _write(tmp_path, "pane.settings.yaml", "flow:\n  first:\n    op:\n      level: 0.9\n")
-        with pytest.raises(SettingsError) as refused:
-            load_graph(graph, settings)
-        message = str(refused.value)
-        assert message.startswith(f"{settings}:1:1: "), message
-        assert "flow.first.op.level: 0.9" in message, message
-
-    def test_a_yaml_mistake_in_the_settings_file_names_the_settings_file(self, tmp_path: Path) -> None:
-        graph = _write(tmp_path, "pane.yaml", PANE_TEXT)
-        settings = _write(tmp_path, "pane.settings.yaml", "flow.first.op.level: [0.9\n")
-        with pytest.raises(Exception) as refused:
-            load_graph(graph, settings)
-        assert str(settings) in str(refused.value)
-
-    def test_no_settings_file_loads_the_graph_as_it_is(self, tmp_path: Path) -> None:
-        graph = _write(tmp_path, "pane.yaml", PANE_TEXT)
-        for settings in (None, tmp_path / "pane.settings.yaml"):
-            assert load_graph(graph, settings)["flow"]["first"]["op"].level == 0.25
-
-    def test_nothing_is_written_to_load_them_together(self, tmp_path: Path) -> None:
-        shipped = tmp_path / "package"
-        shipped.mkdir()
-        graph = _write(shipped, "pane_view.yaml", PANE_TEXT)
-        folder = tmp_path / "state"
-        folder.mkdir()
-        settings = _write(folder, "view_pane.settings.yaml", "flow.first.op.level: 0.9\n")
-        before = (sorted(p.name for p in shipped.iterdir()), sorted(p.name for p in folder.iterdir()))
-        assert load_graph(graph, settings)["flow"]["first"]["op"].level == 0.9
-        assert (sorted(p.name for p in shipped.iterdir()), sorted(p.name for p in folder.iterdir())) == before
+    graph = _write(tmp_path, "graph.yaml", globals()[text])
+    drawn = _setting_nodes(derive(graph, {}).model)
+    assert drawn, "the graph draws cards"
+    assert setting_nodes(graph) == drawn
 
 
 # ================================================================================================

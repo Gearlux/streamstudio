@@ -22,11 +22,11 @@ from annotated_types import Interval
 from confluid import configurable
 from pydantic import Field
 from recordstream import Algorithm, Image, Input, Label, Mask, Output, Param, Record, register_item
+from recordstream.flow.settings import settings_path
 
 import streamstudio
 from streamstudio.document import Document, Model, Problem, _gained, _include_names, _load_problem
 from streamstudio.layout import Group, read_groups, read_sidecar, write_sidecar
-from streamstudio.settings import settings_path
 
 MOD = __name__
 
@@ -1695,27 +1695,27 @@ class TestSave:
 
 class TestPatcher:
     def test_it_replaces_a_multi_line_block_value_with_one_line(self) -> None:
-        from streamstudio._yamltext import YamlText
+        from recordstream.flow.yamltext import YamlText
 
         text = "a: !class:x.Y\n  keys:\n    - one\n    - two\n  other: 1\n"
         patched = YamlText(text).set_kwarg(1, 4, "keys", ["three"])
         assert patched == "a: !class:x.Y\n  keys: [three]\n  other: 1\n"
 
     def test_it_appends_to_a_bare_tag(self) -> None:
-        from streamstudio._yamltext import YamlText
+        from recordstream.flow.yamltext import YamlText
 
         text = "flow:\n  w:\n    op: !class:x.Y   # bare\n    from: a\n"
         patched = YamlText(text).set_kwarg(3, 9, "gain", 2)
         assert patched == "flow:\n  w:\n    op: !class:x.Y {gain: 2}   # bare\n    from: a\n"
 
     def test_it_refuses_a_location_that_is_not_a_marker(self) -> None:
-        from streamstudio._yamltext import YamlText
+        from recordstream.flow.yamltext import YamlText
 
         with pytest.raises(ValueError, match="no YAML node starts at"):
             YamlText("a: 1\n").set_kwarg(7, 7, "x", 1)
 
     def test_a_text_holding_no_document_has_no_root_and_no_nodes(self) -> None:
-        from streamstudio._yamltext import YamlText
+        from recordstream.flow.yamltext import YamlText
 
         text = YamlText("# only a comment\n")
         assert text.root is None and text.nodes() == []
@@ -1723,7 +1723,7 @@ class TestPatcher:
             text.node_at(1, 1)
 
     def test_spellings(self) -> None:
-        from streamstudio._yamltext import spell
+        from recordstream.flow.yamltext import spell
 
         assert spell(30e6) == "30000000.0"
         assert spell("smooth") == "smooth"
