@@ -338,8 +338,14 @@ function NumberListField({
 function MapField({ param, kind, commit }: { param: Param; kind: MapKind; commit: (value: Json) => Promise<boolean> }) {
   const held = mapRows(param.value);
   const key = JSON.stringify(held);
-  const [rows, setRows] = useState<[string, string][]>(held);
-  useEffect(() => setRows(held), [key]); // `key` is `held`, spelled as one string
+  const [kept, setRows] = useState<[string, string][]>(held);
+  // the caller's rows are followed in the same render, as `useDraft` does (`key` is `held`, spelled as one string)
+  const [followed, setFollowed] = useState(key);
+  const rows = followed === key ? kept : held;
+  if (followed !== key) {
+    setFollowed(key);
+    setRows(held);
+  }
   const send = (next: [string, string][]) => {
     const map = parseMapRows(next, kind);
     if (map === undefined) return; // no map yet: the row being typed waits
@@ -630,14 +636,19 @@ function PairWidget({
   /** What each box is called: the two ends of a pair, else its place. */
   const called = (i: number): string => (ends.length === 2 ? (i === 0 ? "min" : "max") : String(i + 1));
   const key = truth.join("\u0000");
-  const [draft, setDraft] = useState<string[]>(truth);
+  const [typed, setDraft] = useState<string[]>(truth);
   /** The value the boxes were last brought up to — what tells a box the person changed from one they did not. */
+  const [before, setBefore] = useState<string[]>(truth);
+  // followed in the same render, as `useDraft` does (`key` is `truth`, spelled as one string)
+  const stale = before.join("\u0000") !== key;
+  const draft = stale ? followPair(typed, before, truth) : typed;
+  if (stale) {
+    setBefore(truth);
+    setDraft(draft);
+  }
+  /** The caller's value now, for a commit that answers later. */
   const followed = useRef<string[]>(truth);
-  useEffect(() => {
-    const before = followed.current;
-    followed.current = truth;
-    setDraft((now) => followPair(now, before, truth));
-  }, [key]); // `key` is `truth`, spelled as one string
+  followed.current = truth;
   /** The commits on their way, in order. */
   const sending = useRef<Promise<unknown>>(Promise.resolve());
   const leave = () => {
