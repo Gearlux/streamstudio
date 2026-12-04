@@ -1932,7 +1932,7 @@ def _host_graph(built: Any, model: Model, where: str) -> Tuple[Union[Stream, Flo
     ``flow:`` of a flow document (its steps keep their keys, ``""``), else the document's one ``Stream`` (its ops
     are ``<stream>.ops[i]``). Refused in words when there is neither, or several streams."""
     if isinstance(built, dict) and isinstance(built.get("flow"), dict):
-        return FlowGraph(flow=built["flow"], outputs=str(built.get("outputs") or "")), ""
+        return FlowGraph(flow=built["flow"], outputs=str(built.get("outputs") or ""), compute=built.get("compute")), ""
     engines = [node for node in model.nodes if node.kind == "engine"]
     if len(engines) > 1:
         names = [node.name for node in engines]
