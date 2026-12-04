@@ -33,7 +33,8 @@ def _client(tmp_path: Path, text: str = GRAPH) -> Any:  # flask.testing.FlaskCli
 def _resolved(client: Any, *nodes: str, **body: Any) -> Dict[str, Any]:  # the route's JSON
     response = client.post("/api/graphs/graph/resolved", json={"nodes": list(nodes), **body})
     assert response.status_code == 200, response.get_data(as_text=True)
-    return response.get_json()
+    answer: Dict[str, Any] = response.get_json()
+    return answer
 
 
 class TestTheValuesARunIsHanded:

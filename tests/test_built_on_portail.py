@@ -116,9 +116,10 @@ class TestTheCommands:
         assert inspect.signature(app._commands["restart"]).parameters["browser"].default == "never"
 
     def test_no_function_of_portails_serving_is_defined_again(self) -> None:
-        """Before the move ``cli.py`` held its own port probe, process scan, stop and signal handling."""
+        """Before the move ``cli.py`` held its own port probe, process scan, stop and signal handling. ``main`` is each
+        command's own entry: the ``portail`` command has one, and so has this app's."""
         portail = _names(_portail_file("portail.serving")) | _names(_portail_file("portail.cli"))
-        assert sorted((portail & _names(PACKAGE / "cli.py")) - {"init__", "open_", "restart", "stop"}) == []
+        assert sorted((portail & _names(PACKAGE / "cli.py")) - {"init__", "main", "open_", "restart", "stop"}) == []
         source = (PACKAGE / "cli.py").read_text(encoding="utf-8")
         for module in ("psutil", "socket", "signal"):
             assert f"import {module}" not in source
