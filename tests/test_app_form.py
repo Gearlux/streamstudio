@@ -1,7 +1,8 @@
 """The settings form: every parameter (``GET …/form``) or the graph's ``app:`` fields (``GET …/app``).
 
 A graph may declare which of its parameters are its SETTINGS — an ``app:`` block whose ``inputs`` list
-``[Class, param]`` pairs (written for the ComfyUI editor's App view, which showed only those). The settings tab
+``[Class, param]`` or ``[node, param]`` pairs (written for the ComfyUI editor's App view, which showed only those;
+the pair's rules are recordstream's, pinned there). The settings tab
 opens on that short form and offers "all parameters"; ``GET …/app`` answers it:
 
 * one field per (node, parameter) in the block's ORDER — a class used by two nodes gives a field on each;
@@ -173,7 +174,7 @@ class TestTheAppForm:
             },
             {
                 "message": f"{pane}:19:7: the app input [Missing, level] names no node of this graph "
-                "(its classes are: FormKnobs, FormOther)",
+                "(its named nodes are: first, second, third; its classes are: FormKnobs, FormOther)",
                 "loc": f"{pane}:19:7",
             },
         ]

@@ -4,7 +4,8 @@ Which parameters of a graph are its settings, where their values are kept, and w
 
 ## Settings: a graph's `app:` fields
 
-A graph may say which of its parameters are its SETTINGS — an `app:` block listing `[Class, param]` pairs.
+A graph may say which of its parameters are its SETTINGS — an `app:` block listing `[Class, param]` or
+`[node, param]` pairs.
 `GET …/app` answers them, for the settings tab to open on that short form:
 
 ```yaml
@@ -18,12 +19,14 @@ app:
 `GET …/form` lists every parameter of every node; `GET …/app` lists the two fields this block names (three entries,
 the range spelled as its two halves).
 
-A class may be named short (`Bandpass`) or dotted; a class used by two nodes gives a field on each. An
-entry that names no node, no parameter of its class, or `requires` (the gate a branch sets — never a field, here or
-in `GET …/form`) is a problem in words, at the entry's `file:line:col`:
+A class may be named short (`Bandpass`) or dotted; a class used by two nodes gives a field on each. A named node —
+a flow step or a top-level object — may be named instead, and only it gets the field: `[detector, level]`. An entry
+that names no node, no parameter of its node or class, a word that is both a node's name and a class, or `requires`
+(the gate a branch sets — never a field, here or in `GET …/form`) is a problem in words, at the entry's
+`file:line:col`:
 
 ```
-…/pane.yaml:19:7: the app input [Missing, level] names no node of this graph (its classes are: FormKnobs, FormOther)
+…/pane.yaml:19:7: the app input [Missing, level] names no node of this graph (its named nodes are: first, second, third; its classes are: FormKnobs, FormOther)
 ```
 
 The settings tab lists those fields until **all parameters** is ticked, which lists every parameter of the level the
