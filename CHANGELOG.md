@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **A host offers values under a setting**: the host message `choices` (`{graph, choices: {<parameter>: [{value,
+  label}]}}`) lists them under the field, the one the setting holds pressed. A pick is the value typed and committed
+  as any other; nothing is written by the offer. The field keeps its free text and its folder or file chooser.
 - **A graph run from the editor follows its compute track**: the document's `compute:` key is handed to the engine
   with its flow (recordstream's compute backends).
 

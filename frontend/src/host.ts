@@ -26,6 +26,7 @@
  *     {target: "streamstudio", type: "commit"}
  *     {target: "streamstudio", type: "values", graph: "view_detect", values: {rule: "cfar"}}
  *     {target: "streamstudio", type: "hints", graph: "export_wlan", hints: {level_db: "measured 14.6 dB"}}
+ *     {target: "streamstudio", type: "choices", graph: "rfuav", choices: {root: [{value: "/data/rfuav/1.0", label: "…"}]}}
  *     {target: "streamstudio", type: "style", font_size_px: 13, font_family: "-apple-system, sans-serif"}
  *
  * `open` shows that graph (and tab) without reloading the page — a reload of a page holding unsaved work asks
@@ -33,7 +34,10 @@
  * the graph with over its settings — a pane's knobs, which the host applies by name and never writes — so the
  * settings form grays out what that run does not read (`settings.offReason`): the knob's rule, not the graph's.
  * `hints` gives a line to show under a setting, by parameter name (what the host measured for it: an export's level in
- * the box) — shown, never written; the hints it sent last stand until it sends others. `style` hands the settings form
+ * the box) — shown, never written; the hints it sent last stand until it sends others. `choices` offers values under a
+ * setting, by parameter name (the folders a host knows of for it, each with its label): offered, never written — a pick
+ * is the value typed into the field, committed as any other; the field stays free text and keeps its picker; the
+ * choices it sent last stand until it sends others. `style` hands the settings form
  * the host page's font, so a panel inside the host reads at the host's size.
  *
  * When there is no page to show — not built, no Node at the server's start, a failed build — the server answers a
@@ -216,6 +220,22 @@ export interface HintsCommand {
   hints: Record<string, string>;
 }
 
+/** A value the host offers at a setting, and how it names it (the value itself when it sends no label). */
+export interface HostChoice {
+  value: string;
+  label: string;
+}
+
+/**
+ * The values the host offers under each of `graph`'s settings, by parameter name (`{root: [{value, label}]}`) — what
+ * it knows the setting may hold; `{}` offers none. Offered only, never written: a pick is committed as a typed value.
+ */
+export interface ChoicesCommand {
+  type: "choices";
+  graph: string;
+  choices: Record<string, HostChoice[]>;
+}
+
 /** The host page's font, which the settings form takes — each part optional, a part left out keeps the page's own. */
 export interface StyleCommand {
   type: "style";
@@ -223,7 +243,7 @@ export interface StyleCommand {
   fontFamily?: string;
 }
 
-export type HostCommand = OpenCommand | CommitCommand | ValuesCommand | HintsCommand | StyleCommand;
+export type HostCommand = OpenCommand | CommitCommand | ValuesCommand | HintsCommand | ChoicesCommand | StyleCommand;
 
 /**
  * The command in a message posted to the page, or `undefined` for anything else — another sender's message, a typo'd
@@ -241,6 +261,20 @@ export function parseHostCommand(data: unknown): HostCommand | undefined {
     const hints: Record<string, string> = {};
     for (const [name, line] of Object.entries(data.hints)) if (typeof line === "string" && line !== "") hints[name] = line;
     return { type: "hints", graph: data.graph.trim(), hints };
+  }
+  if (isObject(data) && data.target === MESSAGE_SOURCE && data.type === "choices") {
+    if (typeof data.graph !== "string" || data.graph.trim() === "" || !isObject(data.choices)) return undefined;
+    const choices: Record<string, HostChoice[]> = {};
+    for (const [name, listed] of Object.entries(data.choices)) {
+      if (!Array.isArray(listed)) continue;
+      const kept = listed.flatMap((entry): HostChoice[] =>
+        isObject(entry) && typeof entry.value === "string" && entry.value !== ""
+          ? [{ value: entry.value, label: typeof entry.label === "string" && entry.label !== "" ? entry.label : entry.value }]
+          : [],
+      );
+      if (kept.length) choices[name] = kept;
+    }
+    return { type: "choices", graph: data.graph.trim(), choices };
   }
   if (isObject(data) && data.target === MESSAGE_SOURCE && data.type === "style") {
     const command: StyleCommand = { type: "style" };

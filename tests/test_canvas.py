@@ -4306,6 +4306,35 @@ class PaneBand:
         return {**record, "band": [self.f0_hz, self.f1_hz]}
 
 
+@configurable(category="source", group="canvas-test")
+class TinyFolder:
+    """No record: a source that names the folder it would read — its field gets the folder chooser.
+
+    Args:
+        root: The folder read.
+    """
+
+    def __init__(self, root: str = "") -> None:
+        self.root = root
+
+    def __iter__(self) -> Iterator[Record]:
+        return iter([])
+
+
+#: A graph whose one setting is a folder: what a host offers values for (``choices``).
+FOLDER_GRAPH_TEXT = f"""\
+reader: !class:{MOD}.TinyFolder
+  root: /data/first
+flow:
+  gain:
+    op: !class:{MOD}.TinyGain {{gain: 2.0}}
+outputs: gain
+app:
+  inputs:
+    - [TinyFolder, root]
+"""
+
+
 @configurable(category="op", group="canvas-test")
 class TinyFileName:
     """Name the file a record carries — what a files source's record holds (``{"file": "<path>"}``).
@@ -5719,6 +5748,45 @@ class TestTheSettingsOnlyPage:
         )
         assert (size, widget) == ("15px", "15px")
         assert not (hosted.folder / "pane.settings.yaml").exists(), "a hint is never written"
+        assert opened.errors == []
+
+    def test_the_host_offers_values_at_a_setting_and_a_pick_is_saved_as_a_typed_one(
+        self, browser: Any, hosted: Hosted
+    ) -> None:
+        """``choices`` lists values under a setting, by parameter name, the one it holds pressed — offered, never
+        written; a pick is the value typed and saved at once. The field stays free text and keeps its chooser."""
+        (hosted.folder / "folder.yaml").write_text(FOLDER_GRAPH_TEXT)
+        opened = open_hosted(browser, hosted, "graph=folder&embed=1&only=settings")
+        page = opened.page
+        page.wait_for_selector('.app[data-graph="folder"][data-ready="true"] [data-settings]')
+        page.evaluate(
+            "() => window.postMessage({target: 'streamstudio', type: 'choices', graph: 'folder', choices: {"
+            " root: [{value: '/data/one/1.0', label: 'one 1.0 · global'}, {value: '/data/first', label: 'the first'}],"
+            " nowhere: [{value: '/x'}]}}, location.origin)"
+        )
+        field = '[data-form-node="reader"]'
+        choice = f'{field} [data-field-choices="root"] [data-field-choice]'
+        page.wait_for_selector(choice)
+        assert page.locator(choice).evaluate_all("bs => bs.map(b => [b.textContent, b.dataset.fieldChoice])") == [
+            ["one 1.0 · global", "/data/one/1.0"],
+            ["the first", "/data/first"],
+        ]
+        assert page.locator(f'{choice}[aria-pressed="true"]').get_attribute("data-field-choice") == "/data/first"
+        assert page.locator("[data-field-choices]").count() == 1  # a setting the form does not show offers nothing
+        assert page.locator(f'{field} [data-browse="root"]').count() == 1  # the chooser stays
+        assert not (hosted.folder / "folder.settings.yaml").exists(), "a choice is never written by being offered"
+
+        page.locator(f'{choice}[data-field-choice="/data/one/1.0"]').click()
+        wait_saves(page, 1)
+        assert (hosted.folder / "folder.settings.yaml").read_text() == "reader.root: /data/one/1.0\n"
+        assert (hosted.folder / "folder.yaml").read_text() == FOLDER_GRAPH_TEXT
+        page.wait_for_selector(f'{choice}[aria-pressed="true"][data-field-choice="/data/one/1.0"]')
+        assert page.locator(f'{field} input[data-param="root"]').input_value() == "/data/one/1.0"
+
+        set_widget(page, field, "root", "/data/typed")  # typed by hand: no offered value holds
+        wait_saves(page, 2)
+        assert (hosted.folder / "folder.settings.yaml").read_text() == "reader.root: /data/typed\n"
+        page.wait_for_function(f"""() => document.querySelectorAll('{choice}[aria-pressed="true"]').length === 0""")
         assert opened.errors == []
 
     def test_a_number_written_with_its_unit_is_typed_and_saved_as_written(self, browser: Any, hosted: Hosted) -> None:

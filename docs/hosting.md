@@ -220,6 +220,10 @@ listens to its own parent window only:
   // …or show a line under a setting (what the host measured for it), never written
   studio.contentWindow.postMessage({target: "streamstudio", type: "hints", graph: "view_scan",
                                     hints: {level_db: "measured 14.6 dB"}}, location.origin);
+  // …or offer values under a setting (the folders the host knows of for it); a pick is saved as a typed value
+  studio.contentWindow.postMessage({target: "streamstudio", type: "choices", graph: "reader",
+                                    choices: {root: [{value: "/data/rfuav/1.0", label: "rfuav 1.0"}]}},
+                                   location.origin);
   // …or hand the settings form the host page's font
   studio.contentWindow.postMessage({target: "streamstudio", type: "style", font_size_px: 13,
                                     font_family: "-apple-system, sans-serif"}, location.origin);
@@ -235,6 +239,11 @@ A host that saves a SETTING itself does it through the editor — `studio_of(app
 the editor staying the settings file's one writer — and
 posts `open` for the graph shown: the page shows the new value (an `open` of the graph shown re-presents it when its
 text or its model changed).
+
+`choices` changes nothing written either: the settings form shows the values under the setting of that parameter
+name, the one it holds pressed, and a click on one is the value typed into the field — committed as any other, so
+saved at once on a `?only=settings` sheet. The field stays free text and keeps its folder or file chooser; the
+choices sent last stand until others are sent, `{}` none.
 
 `values` changes nothing written: the settings form grays a field by the host's value of the parameter it depends on
 (below, [A field another parameter does not ask for is grayed](settings.md#a-field-another-parameter-does-not-ask-for-is-grayed))

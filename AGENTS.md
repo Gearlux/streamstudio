@@ -308,11 +308,12 @@ there. The editor's part (`tests/test_graph_settings.py`):
   (`tests/test_logflow_colorize_default.py`, `tests/test_lazy_package.py`)
 - **In a host's panel the page decides nothing the server decides.** `?embed=1` removes chrome, never a function.
   The messages (`state` with `asking`, `saved`, `unavailable`, `committed`; the commands `open`, `commit`,
-  `values`, `hints`, `style`) are a contract with the hosts: change them only together. A host switches graphs with
-  `open`, never by the iframe's `src`; a gesture belongs to the graph it began on; an unknown `?graph=` opens
-  nothing; `committed` is never posted before the writes land; `values` writes nothing, and a field it turns off
-  is grayed, never hidden or refused. (`tests/test_canvas.py::TestMountedInAHost`, `::TestTheHostHearsAndFollows`,
-  `::TestSetSourceInAHost`, `frontend/src/__tests__/host.test.ts`)
+  `values`, `hints`, `choices`, `style`) are a contract with the hosts: change them only together. A host switches
+  graphs with `open`, never by the iframe's `src`; a gesture belongs to the graph it began on; an unknown `?graph=`
+  opens nothing; `committed` is never posted before the writes land; `values` writes nothing, and a field it turns
+  off is grayed, never hidden or refused; `choices` writes nothing, a pick is the value typed, and the field keeps
+  its free text and its picker. (`tests/test_canvas.py::TestMountedInAHost`, `::TestTheHostHearsAndFollows`,
+  `::TestTheSettingsOnlyPage`, `::TestSetSourceInAHost`, `frontend/src/__tests__/host.test.ts`)
 
 ### The canvas page
 

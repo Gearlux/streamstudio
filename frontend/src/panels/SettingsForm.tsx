@@ -22,6 +22,11 @@
  * `fixed` (the page opened with `?only=settings`, a host's settings sheet): the `app:` fields and nothing else — no
  * "all parameters" box, so the sheet never offers a value that would change the graph itself.
  *
+ * The host may OFFER values at a setting (the `choices` host message, by parameter name): a row of them under the field,
+ * the one the setting holds pressed (`aria-pressed`); a pick is the value typed into the field and committed through the
+ * same write, an offer itself is never written. The field stays free text and keeps its picker. Hooks:
+ * `data-field-choices` (the row, its parameter's name) and `data-field-choice` (each value).
+ *
  * A field whose schema says which values of another parameter read it (`applies_when`) is GRAYED while that parameter
  * holds another — the host's value when it sends one (`hostValues`, what a pane runs), else the node's — and says why in
  * its title (`settings.offReason`); hook `data-param-off`. It keeps its value and can still be read; it is never hidden.
@@ -34,6 +39,7 @@ import { shortClass } from "../model";
 import { paramLock, setBy } from "../scopes";
 import { fieldCount, offReason, settingsEmpty, settingsMode, settingsSections } from "../settings";
 import { ParamWidget, valuesOf } from "../canvas/ParamWidget";
+import type { HostChoice } from "../host";
 
 export interface SettingsFormProps {
   graph: Graph;
@@ -47,9 +53,20 @@ export interface SettingsFormProps {
   hostValues?: Record<string, Json>;
   /** A line under a setting, by parameter name — what the host measured for it (the `hints` host message). */
   hints?: Record<string, string>;
+  /** The values the host offers under a setting, by parameter name (the `choices` host message) — a pick is typed. */
+  choices?: Record<string, HostChoice[]>;
 }
 
-export function SettingsForm({ graph, level = "", all: allTicked, onAll, fixed = false, hostValues, hints = {} }: SettingsFormProps) {
+export function SettingsForm({
+  graph,
+  level = "",
+  all: allTicked,
+  onAll,
+  fixed = false,
+  hostValues,
+  hints = {},
+  choices = {},
+}: SettingsFormProps) {
   const { form, scoped, setParam } = useEditor();
   /** The graph's `app:` answer (or why there is none); `undefined` until the first one arrives. */
   const [app, setApp] = useState<{ app: AppForm | null; error: string | null } | undefined>(undefined);
@@ -120,6 +137,27 @@ export function SettingsForm({ graph, level = "", all: allTicked, onAll, fixed =
                     </fieldset>
                   ) : (
                     <code className="ro">not in the model</code>
+                  )}
+                  {param && (choices[name] ?? []).length > 0 && (
+                    <span className="field-choices" role="group" aria-label={`values offered for ${name}`} data-field-choices={name}>
+                      {(choices[name] ?? []).map((choice) => (
+                        <button
+                          type="button"
+                          key={choice.value}
+                          className="field-choice"
+                          title={choice.value}
+                          aria-pressed={values[name] === choice.value}
+                          disabled={off !== "" || lock !== ""}
+                          data-field-choice={choice.value}
+                          onClick={(event) => {
+                            event.preventDefault(); // inside the field's label: the click is the pick, nothing else
+                            void setParam(node.name, name, choice.value);
+                          }}
+                        >
+                          {choice.label}
+                        </button>
+                      ))}
+                    </span>
                   )}
                   {hints[name] !== undefined && (
                     <small className="field-hint" data-field-hint={name}>

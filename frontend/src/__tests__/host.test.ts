@@ -242,6 +242,42 @@ describe("hints — a line the host shows under each setting (what it measured f
   });
 });
 
+describe("choices — values the host offers at a setting, picked like a typed value", () => {
+  it("names the graph and a list per setting, each value with its label — the value itself when it has none", () => {
+    expect(
+      parseHostCommand({
+        target: "streamstudio",
+        type: "choices",
+        graph: " reader ",
+        choices: { root: [{ value: "/data/one/1.0", label: "one 1.0 · global" }, { value: "/data/two" }] },
+      }),
+    ).toEqual({
+      type: "choices",
+      graph: "reader",
+      choices: { root: [{ value: "/data/one/1.0", label: "one 1.0 · global" }, { value: "/data/two", label: "/data/two" }] },
+    });
+    expect(parseHostCommand({ target: "streamstudio", type: "choices", graph: "g", choices: {} })).toEqual({ type: "choices", graph: "g", choices: {} });
+  });
+
+  it("drops what is no choice: an entry without a text value, a list that is no list, a setting left with none", () => {
+    expect(
+      parseHostCommand({
+        target: "streamstudio",
+        type: "choices",
+        graph: "g",
+        choices: { root: [{ value: "" }, { value: 3 }, "x", { value: "/kept", label: 4 }], folder: "/data", seed: [{ value: "" }] },
+      }),
+    ).toEqual({ type: "choices", graph: "g", choices: { root: [{ value: "/kept", label: "/kept" }] } });
+  });
+
+  it("CON: from anyone but a host, without a graph, or with choices that are no map — no command", () => {
+    expect(parseHostCommand({ source: "streamstudio", type: "choices", graph: "g", choices: {} })).toBeUndefined();
+    expect(parseHostCommand({ target: "streamstudio", type: "choices", graph: "", choices: {} })).toBeUndefined();
+    expect(parseHostCommand({ target: "streamstudio", type: "choices", graph: "g", choices: [["x"]] })).toBeUndefined();
+    expect(parseHostCommand({ target: "streamstudio", type: "choices", graph: "g" })).toBeUndefined();
+  });
+});
+
 describe("style — the host page's font, which the settings form takes", () => {
   it("takes a size in pixels and a family, each optional", () => {
     expect(parseHostCommand({ target: "streamstudio", type: "style", font_size_px: 13, font_family: "-apple-system, sans-serif" })).toEqual({

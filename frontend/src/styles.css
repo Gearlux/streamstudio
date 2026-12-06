@@ -552,6 +552,11 @@ code.ro.by-name { color: #90caf9; }
 .app.settings-only .settings .field select { font-size: inherit; font-family: inherit; }
 /* what the host measured for a setting (the `hints` host message), under its widget */
 .field .field-hint { grid-column: 2; color: var(--dim); font-size: .92em; margin-top: -1px; }
+/* values the host offers at a setting (`choices`): a row under the field, the one it holds pressed */
+.field .field-choices { grid-column: 2; display: flex; flex-wrap: wrap; gap: 4px; }
+.field .field-choice { padding: 1px 8px; background: var(--raised); color: var(--text); border: 1px solid var(--line-2); border-radius: 10px; font-size: .92em; cursor: pointer; }
+.field .field-choice:hover:not(:disabled) { background: #30304a; }
+.field .field-choice[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-strong); }
 /* a traced entry's picture: fitted to the panel under its summary row; every pixel of it in a dialog that scrolls */
 .summary .picture-toggle { padding: 0 6px; font-size: 11px; }
 .summary button.picture { display: block; width: 100%; padding: 0; border: 1px solid #2a2a36; background: #0d0d14; cursor: zoom-in; }

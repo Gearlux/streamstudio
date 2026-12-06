@@ -900,8 +900,9 @@ are. The rest is `postMessage`, same origin only, between the page and its OWN p
 - the page posts `state` (graph, dirty, every unsaved graph, tab, `asking`) on every change and `saved` (graph,
   path) after a Save;
 - the host sends `open` (graph, tab, level), plus `hints` (a line shown under each named setting, `[data-field-hint]`,
-  never written) and `style` (`font_size_px`, `font_family` of the settings form: `--host-font-size`,
-  `--host-font-family`);
+  never written), `choices` (values offered under each named setting, `[data-field-choices]`: never written by being
+  offered, a pick committed as a typed value) and `style` (`font_size_px`, `font_family` of the settings form:
+  `--host-font-size`, `--host-font-family`);
 - `commit` / `committed` and `values` are their own records ("A plugin supplies the list beside a field", "A field
   another parameter does not ask for is grayed").
 

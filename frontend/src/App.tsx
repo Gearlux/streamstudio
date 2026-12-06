@@ -167,6 +167,7 @@ import {
   runRecord,
   savedMessage,
   stateMessage,
+  type HostChoice,
   type HostInfo,
   type OpenCommand,
   type PageMessage,
@@ -358,6 +359,8 @@ function Editor() {
   const [hostValues, setHostValues] = useState<Record<string, Record<string, Json>>>({});
   // What the host measured for each setting, by graph (`hints`): a line under the field, never written.
   const [hostHints, setHostHints] = useState<Record<string, Record<string, string>>>({});
+  /** The values the host offers under each setting, by graph (`choices`): a pick is a typed value, an offer never written. */
+  const [hostChoices, setHostChoices] = useState<Record<string, Record<string, HostChoice[]>>>({});
   /** The tab the side panel shows: the settings, always, on a settings-only page. */
   const sideTab: SideTab = settingsOnly ? "settings" : tab;
   /**
@@ -1119,6 +1122,7 @@ function Editor() {
       if (command?.type === "commit") void commitAskedRef.current();
       else if (command?.type === "values") setHostValues((all) => ({ ...all, [command.graph]: command.values }));
       else if (command?.type === "hints") setHostHints((all) => ({ ...all, [command.graph]: command.hints }));
+      else if (command?.type === "choices") setHostChoices((all) => ({ ...all, [command.graph]: command.choices }));
       else if (command?.type === "style") {
         // the host page's font, as variables the settings form reads (styles.css `.app.settings-only`)
         const root = document.documentElement.style;
@@ -3217,6 +3221,7 @@ function Editor() {
                 fixed={settingsOnly}
                 hostValues={hostValues[graph.name]}
                 hints={hostHints[graph.name]}
+                choices={hostChoices[graph.name]}
               />
             )}
             {sideTab === "run" && graph !== null && (
