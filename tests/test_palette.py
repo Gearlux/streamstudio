@@ -285,7 +285,7 @@ class TestSocketRules:
     @pytest.mark.parametrize(
         "kind, expected",
         [("float", "number"), ("int", "integer"), ("str", "string"), ("bool", "boolean")]
-        + [(k, k) for k in ("Stream", "Source", "Sink", "Op", "Record", "List[str]", "Image")],
+        + [(k, k) for k in ("Stream", "Source", "Sink", "Op", "Record", "View", "List[str]", "Image")],
     )
     def test_a_contract_slot_kind_names_its_socket(self, kind: str, expected: str) -> None:
         assert slot_socket_type(kind) == expected
