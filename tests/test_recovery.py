@@ -535,6 +535,16 @@ class TestAPageOfAnEarlierSession:
         assert first.ok("get", "/api/workspace")["session"] == first.studio.session
         assert first.studio.session != second.studio.session
 
+    def test_a_page_that_failed_tells_the_log_even_from_another_session(
+        self, graph_dir: Path, tmp_path: Path, stopped: Dict[str, str], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        editor = _Editor(graph_dir, tmp_path)
+        body = {"kind": "render", "message": "TypeError: x is undefined", "stack": "at App", "page": "studio/?graph=demo"}
+        response = editor.client.post(
+            "/api/client-log", json=body, headers={app_module.SESSION_HEADER: "an-earlier-session"}
+        )
+        assert response.status_code == 204
+
     def test_a_request_of_another_session_is_refused_and_changes_nothing(
         self, graph_dir: Path, tmp_path: Path, stopped: Dict[str, str]
     ) -> None:

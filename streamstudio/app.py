@@ -2492,12 +2492,28 @@ def editor_blueprint(
     @blueprint.before_request
     def _same_session() -> Optional[Tuple[Response, int]]:
         """Refuse (``409``, :data:`RESTARTED`) a request of another editor's session — a tab left open across a
-        restart — before it changes anything. ``GET /api/workspace`` is always answered: it is how a page joins (again).
+        restart — before it changes anything. ``GET /api/workspace`` is always answered: it is how a page joins (again);
+        so is ``POST /api/client-log``, where a page says it failed.
         A request that names no session (a tool, a script) is served as ever."""
         given = request.headers.get(SESSION_HEADER)
-        if given is None or request.endpoint == f"{EXTENSION}.workspace" or given == _studio().session:
+        if (
+            given is None
+            or request.endpoint in (f"{EXTENSION}.workspace", f"{EXTENSION}.client_log")
+            or given == _studio().session
+        ):
             return None
+        logger.warning(f"refused {request.method} {request.path}: a page of another editor session ({given!r})")
         return _error(RESTARTED, 409)
+
+    @blueprint.post("/api/client-log")
+    def client_log() -> Tuple[str, int]:
+        """What the page could not show — a render error, an uncaught error or a refused promise — into the server's
+        log (``ERROR``), since a page that failed to draw is white and says nothing. Names no session: a page of an
+        earlier editor reports too."""
+        body = request.get_json(silent=True) or {}
+        what = {key: str(body.get(key, ""))[:2000] for key in ("kind", "message", "stack", "page")}
+        logger.error(f"the page failed ({what['kind']}) at {what['page']}: {what['message']}\n{what['stack']}")
+        return "", 204
 
     @blueprint.before_request
     def _follow_the_host() -> None:
