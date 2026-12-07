@@ -423,7 +423,10 @@ class Document(Graph):
     @property
     def dirty(self) -> bool:
         """Whether the editor holds something the files do not: a text that differs from what was last
-        read or written (undoing back to it is clean again), or positions / groups set since the last save."""
+        read or written (undoing back to it is clean again), or positions / groups set since the last save. Never
+        for a READ-ONLY graph (:attr:`read_only`): nothing of it is ever saved, so cards moved there are only seen."""
+        if self.read_only:
+            return False
         return self._layout_dirty or any(self._saved.get(key) != text for key, text in self._texts.items())
 
     def held(self) -> Dict[str, Any]:  # JSON: strings, lists, numbers, booleans

@@ -245,6 +245,10 @@ class EditorHost(Protocol):
     one of its settings writes only its settings file into the folder, and the first Save of a change to the graph
     itself writes the graph there — the folder's copy, which wins from then on. The shipped file is never written.
     A host that ships nothing answers ``{}``. Asked whenever the list is read, so it must be cheap.
+
+    A host MAY also have ``read_only``, a text: while it is not empty every graph it serves is READ-ONLY — drawn, run
+    and never changed (``recordstream``'s ``Graph.read_only``), its Save and Save As refused in those words (a type's
+    shipped pipeline a host shows as it is). No attribute is the same as ``""``.
     """
 
     name: str
@@ -495,18 +499,26 @@ def _plain(value: Any) -> Any:  # any Python value the model holds → what JSON
     return repr(value)
 
 
+def _refuse_read_only(document: Document) -> None:
+    """Refuse a Save or a Save As of a READ-ONLY graph (its host's ``read_only``) in its words: nothing is written."""
+    if document.read_only:
+        raise ValueError(f"{document.path.name} is read-only: {document.read_only}")
+
+
 def _model_dict(model: Model) -> Dict[str, Any]:
     """The model as plain dicts — nodes (with their params and sockets), wires, problems, outputs,
     ``inside``: per subgraph node of the level, the same shape for its inside (recursive), and ``sequences``: the
     level's runnable lists, ``{holder, slot, members}`` each (:class:`~streamstudio.document.RunnableList`), and
     ``streams``: its stream boxes, ``{holder, stream, slot, members, source, sink}`` each
-    (:class:`~streamstudio.document.StreamBox`)."""
+    (:class:`~streamstudio.document.StreamBox`), and ``read_only``: the file the level's steps are read from when they
+    are another file's (a pipeline used as one step), ``""`` for the graph's own."""
     return {
         "nodes": [_plain(asdict(node)) for node in model.nodes],
         "wires": [asdict(wire) for wire in model.wires],
         "problems": [asdict(problem) for problem in model.problems],
         "outputs": list(model.outputs),
         "inside": {name: _model_dict(inner) for name, inner in model.inside.items()},
+        "read_only": getattr(model, "read_only", ""),
         "sequences": [
             {"holder": each.holder, "slot": each.slot, "members": list(each.members)} for each in model.sequences
         ],
@@ -858,6 +870,7 @@ class Studio:
                 self._documents[name] = Document.open_shipped(path, shipped, history_depth=self.history_depth)
             else:
                 raise KeyError(f"no graph named {name!r}: its file {path} is gone (the graphs are: {self.names()})")
+        self._documents[name].read_only = str(getattr(self.host, "read_only", "") or "")
         return self._documents[name]
 
     def kind(self, name: str) -> GraphKind:
@@ -906,7 +919,7 @@ class Studio:
 
     def graph(self, name: str) -> Dict[str, Any]:
         """``{name, path, kind, text, model, positions, groups, sides, directions, history_depth, dirty, shipped,
-        scopes}`` of one
+        read_only, scopes}`` of one
         graph —
         ``path`` is where its Save writes (for a shipped graph: where its copy would go), ``scopes`` the scopes it
         declares (what the bar's scope chooser offers; none while the document does not load).
@@ -917,6 +930,7 @@ class Studio:
         answer = {
             "name": name,
             "shipped": document.is_shipped,
+            "read_only": document.read_only,
             "path": str(document.path),
             "kind": self.kind(name),
             "text": document.text,
@@ -1099,6 +1113,7 @@ class Studio:
         if only and only not in SAVE_ONLY:
             raise ValueError(f"only must be one of {', '.join(SAVE_ONLY)} — got {only!r}")
         document = self.document(name)
+        _refuse_read_only(document)
         written = document.save_settings() if only == "settings" else document.save()
         return self._tell_host(written, self.graph(name))
 
@@ -1123,6 +1138,7 @@ class Studio:
         folder's old file comes back on the next list as a graph of its own. A file another entry already
         is, is refused — saving over it would leave that entry holding a copy the disk no longer has.
         """
+        _refuse_read_only(self.document(name))
         document = self.document(name)
         target = self._absolute(path)
         if target.name.endswith(SIDECAR_SUFFIX):

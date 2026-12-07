@@ -172,6 +172,11 @@ export interface Model {
    * left to right (`sequences.ts`); absent on a server without them.
    */
   streams?: StreamList[];
+  /**
+   * The file the level's steps are read from when they are another file's — a pipeline used as one step: drawn, never
+   * changed from here (the server refuses every edit there); `""` or absent for the graph's own.
+   */
+  read_only?: string;
 }
 
 /**
@@ -226,6 +231,8 @@ export interface Graph extends GraphSummary {
   disk_changed?: boolean;
   /** The scopes the graph declares (`quick: !scope:quick`) — what the bar's scope chooser offers. */
   scopes?: string[];
+  /** Why the graph is READ-ONLY (its host shows a file it never changes); `""` or absent while it is not. */
+  read_only?: string;
 }
 
 /** `GET api/graphs/<name>/form`: per node, the JSON-schema `properties` of its constructor. */

@@ -939,3 +939,65 @@ class TestForget:
     def test_CON_a_graph_never_opened_is_forgotten_without_a_word(self, host: FakeHost, dist: Path) -> None:
         assert studio_of(host_app(host, dist)).forget("pane") is False
         assert studio_of(host_app(host, dist)).forget("no_such_graph") is False
+
+
+# ------------------------------------------------------------------------------------------------
+# read-only: a host's graphs, and a pipeline used as one step
+# ------------------------------------------------------------------------------------------------
+
+#: A pipeline file, and a graph using it as one step: its steps are drawn inside that step, read-only.
+PIPELINE_TEXT = """\
+# pipeline: masked — a threshold
+low: 0.5
+flow:
+  mask:
+    op: !class:recordstream.ops.numpy.Threshold
+      low_level: !ref:low
+"""
+
+
+class TestReadOnly:
+    """A host may serve its graphs READ-ONLY (``read_only``, its words): drawn, never changed, never saved — a
+    type's shipped pipeline shown as it is. A pipeline used as ONE step is drawn inside that step, read-only too
+    (2026-12-07: its inside held only ``<in>``/``<out>``, and an edit there was held as the pipeline file — a Save
+    would have written it)."""
+
+    def test_a_read_only_hosts_graph_is_drawn_and_every_change_and_save_is_refused(
+        self, host: FakeHost, client: Any, folder: Path
+    ) -> None:
+        host.read_only = "it ships with the type — copy it to change it"  # type: ignore[attr-defined]
+        graph = _ok(client.get(f"{PREFIX}/api/graphs/pane"))
+        assert graph["read_only"] == "it ships with the type — copy it to change it"
+        # the page lays it out on its first open: cards placed in a read-only graph are seen, never unsaved work
+        _ok(client.put(f"{PREFIX}/api/graphs/pane/positions", json={"positions": {"gain": [10, 20]}}))
+        assert _ok(client.get(f"{PREFIX}/api/graphs/pane"))["dirty"] is False
+        edit = client.post(f"{PREFIX}/api/graphs/pane/param", json={"node": "gain", "param": "gain", "value": 5.0})
+        assert edit.status_code == 400
+        assert _error(edit) == "pane.yaml is read-only: it ships with the type — copy it to change it"
+        for route, body in [("save", None), ("save-as", {"path": str(folder / "copy.yaml")})]:
+            refused = client.post(f"{PREFIX}/api/graphs/pane/{route}", json=body)
+            assert refused.status_code == 400, route
+            assert "pane.yaml is read-only" in _error(refused)
+        assert (folder / "pane.yaml").read_text() == PANE_TEXT
+        assert not (folder / "copy.yaml").exists()
+
+    def test_a_pipeline_step_shows_the_files_steps_inside_and_refuses_a_change_there(
+        self, client: Any, folder: Path, tmp_path: Path
+    ) -> None:
+        pipeline = tmp_path / "masked.yaml"
+        pipeline.write_text(PIPELINE_TEXT)
+        (folder / "uses.yaml").write_text(
+            f"flow:\n  masked:\n    op: !class:recordstream.flow.pipeline.PipelineFile {{file: {pipeline}}}\n"
+        )
+        graph = _ok(client.get(f"{PREFIX}/api/graphs/uses"))
+        assert graph["read_only"] == "" and graph["model"]["read_only"] == ""
+        inside = graph["model"]["inside"]["masked"]
+        assert [node["name"] for node in inside["nodes"]] == ["masked/<in>", "masked/mask", "masked/<out>"]
+        assert inside["read_only"] == str(pipeline)
+        edit = client.post(
+            f"{PREFIX}/api/graphs/uses/param", json={"node": "masked/mask", "param": "high_level", "value": 0.9}
+        )
+        assert edit.status_code == 400
+        assert "masked/mask is a step of the pipeline" in _error(edit)
+        assert _ok(client.get(f"{PREFIX}/api/graphs/uses"))["dirty"] is False
+        assert pipeline.read_text() == PIPELINE_TEXT

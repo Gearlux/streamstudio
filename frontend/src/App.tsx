@@ -569,6 +569,14 @@ function Editor() {
 
   // The level drawn: an undo, a delete or a rename elsewhere may have taken the asked-for one away.
   const shown = drawn === null ? "" : existingLevel(drawn.model, level);
+  // Why what is drawn cannot be changed: the graph is its host's read-only one, or the level is a pipeline's steps.
+  const shownLevel = drawn === null ? undefined : levelModel(drawn.model, shown);
+  const readOnly =
+    graph?.read_only
+      ? graph.read_only
+      : shownLevel?.read_only
+        ? `the steps of the pipeline ${shownLevel.read_only}, used here as one step: change its settings on the step, or the pipeline where it is kept`
+        : "";
   const levelRef = useRef(shown);
   levelRef.current = shown;
   useEffect(() => {
@@ -3119,6 +3127,12 @@ function Editor() {
                 ) : chosenScopes.length > 0 ? (
                   <div className="origin-strip">
                     <ScopeLine scopes={chosenScopes} step={false} view={scopedView} />
+                  </div>
+                ) : readOnly !== "" ? (
+                  <div className="origin-strip" data-read-only>
+                    <span>
+                      <b>read-only</b> — {readOnly}
+                    </span>
                   </div>
                 ) : undefined
               }

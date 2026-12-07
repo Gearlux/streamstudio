@@ -299,6 +299,11 @@ there. The editor's part (`tests/test_graph_settings.py`):
 - **`shipped()`** graphs are listed while the folder holds no file of that name and opened with
   `Document.open_shipped`, their relative includes rebased. The shipped file is NEVER written.
   (`tests/test_graph_settings.py::TestAShippedGraph`, `::TestAShippedGraphThatIncludesAFileShippedBesideIt`)
+- **A host's `read_only`** (an optional text attribute, not part of the Protocol's methods) makes every graph it serves
+  READ-ONLY: `Graph.read_only` refuses every edit, `Studio.save` / `save_as` refuse in those words, the graph answer
+  carries `read_only` and the page draws it as a strip. A level read from a pipeline file (`model.read_only`, a
+  `PipelineFile` step's inside) is drawn with the same strip; recordstream refuses its edits.
+  (`tests/test_host.py::TestReadOnly`)
 - **A host calls `streamstudio.app` and nothing lower:** `mount_editor`, `editor_link`, `keep_unsaved_edits`,
   `Studio.forget`, and `Studio.set_settings` / `reset_settings` for a gesture that changes settings, never its own
   `set_param` loop plus `save`, never `Studio._documents`. A host's own read-change-save holds `Studio.lock`.
