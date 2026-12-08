@@ -29,12 +29,13 @@
  */
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
-import type { Run, TraceNode } from "../api";
+import { viewsOf, type Run, type TraceNode, type ViewOffer } from "../api";
 import { ParamWidget, valuesOf } from "../canvas/ParamWidget";
 import { filledLines, ranOn, type HostInfo } from "../host";
 import { shortName } from "../levels";
 import type { Form, Json, ModelNode, Param } from "../model";
 import { Modal } from "../dialogs/Modal";
+import { isTree, type Popup } from "../popups";
 import {
   PANEL_PICTURE_WIDTH,
   hasPicture,
@@ -75,6 +76,8 @@ export interface RunPanelProps {
   onRerun: (node: string, params: Record<string, Json>) => void;
   /** The full run's part of the tab (`RunAll`), or `null` where a full run is not offered (a host's panel). */
   runAll: ReactNode;
+  /** Open a popup of an entry of the inspected node (`Popups`): drawn by a view, or a mapping as a tree. */
+  onPopOut: (popup: Omit<Popup, "id">) => void;
 }
 
 export function RunPanel(props: RunPanelProps) {
@@ -173,6 +176,7 @@ export function RunPanel(props: RunPanelProps) {
           form={props.form}
           busy={busy}
           onRerun={(params) => props.onRerun(traced.node, params)}
+          onPopOut={props.onPopOut}
         />
       )}
       {!run && !error && (
@@ -199,9 +203,12 @@ interface SummaryTableProps {
   run: string;
   generation: number | null | undefined;
   onEnlarge: (picture: Enlarged) => void;
+  /** The installed views that draw each entry of this side (`GET api/runs/<run>/views`), `{}` until they are known. */
+  views: Record<string, ViewOffer[]>;
+  onPopOut: (popup: Omit<Popup, "id">) => void;
 }
 
-function SummaryTable({ side, summaries, traced, run, generation, onEnlarge }: SummaryTableProps) {
+function SummaryTable({ side, summaries, traced, run, generation, onEnlarge, views, onPopOut }: SummaryTableProps) {
   // The entries whose picture the person opened or closed themselves; the rest follow `pictureOpen`.
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
   if (typeof summaries !== "object" || summaries === null) return null;
@@ -223,6 +230,26 @@ function SummaryTable({ side, summaries, traced, run, generation, onEnlarge }: S
               <td data-field="range">{cells.range}</td>
               {/* a raster has no value to print: its cell holds the picture's toggle, so the table gains no column */}
               <td data-field="value" title={pictured ? undefined : cells.value}>
+                {(views[entry]?.length ?? 0) > 0 && (
+                  <button
+                    className="popout"
+                    data-popout-view={entry}
+                    title={`draw ${entry} by ${views[entry][0].name} in a window that stays open from run to run`}
+                    onClick={() => onPopOut({ kind: "view", node: traced.node, side, entry, view: views[entry][0].name })}
+                  >
+                    view
+                  </button>
+                )}
+                {isTree(summary) && (
+                  <button
+                    className="popout"
+                    data-popout-tree={entry}
+                    title={`open ${entry} as a tree in a window that stays open from run to run`}
+                    onClick={() => onPopOut({ kind: "tree", node: traced.node, side, entry })}
+                  >
+                    ⤢
+                  </button>
+                )}
                 {pictured ? (
                   <button
                     className="picture-toggle"
@@ -270,6 +297,34 @@ function SummaryTable({ side, summaries, traced, run, generation, onEnlarge }: S
   );
 }
 
+const NO_VIEWS: Record<string, ViewOffer[]> = {};
+
+/**
+ * The installed views that draw each entry of a traced node's input and output, asked once per run and generation of
+ * the node (a side the node has not made yet, or a list that cannot be had, is none: the summary is still shown).
+ */
+function useViews(
+  run: string,
+  traced: TraceNode,
+  generation: number | null | undefined,
+): { input: Record<string, ViewOffer[]>; output: Record<string, ViewOffer[]> } {
+  const [views, setViews] = useState({ input: NO_VIEWS, output: NO_VIEWS });
+  const hasInput = typeof traced.input === "object" && traced.input !== null;
+  const hasOutput = typeof traced.output === "object" && traced.output !== null;
+  useEffect(() => {
+    let live = true;
+    const ask = (side: "input" | "output", has: boolean) =>
+      has ? viewsOf(run, traced.node, side).then((answer) => answer.entries, () => NO_VIEWS) : Promise.resolve(NO_VIEWS);
+    void Promise.all([ask("input", hasInput), ask("output", hasOutput)]).then(([input, output]) => {
+      if (live) setViews({ input, output });
+    });
+    return () => {
+      live = false;
+    };
+  }, [run, traced.node, generation, hasInput, hasOutput]);
+  return views;
+}
+
 const names = (value: unknown): string => (Array.isArray(value) ? value.join(", ") : "");
 
 const NOTHING_FILLED: Record<string, Json> = {};
@@ -283,6 +338,7 @@ function Inspector({
   form,
   busy,
   onRerun,
+  onPopOut,
 }: {
   /** The step's node of the drawing; `undefined` for a step the canvas draws no card for: its entry has no rerun form. */
   node: ModelNode | undefined;
@@ -295,8 +351,10 @@ function Inspector({
   form: Form;
   busy: boolean;
   onRerun: (params: Record<string, Json>) => void;
+  onPopOut: (popup: Omit<Popup, "id">) => void;
 }) {
   const [enlarged, setEnlarged] = useState<Enlarged | null>(null);
+  const views = useViews(run, traced, generation);
   return (
     <div className="inspect" data-inspect={traced.node}>
       <h3>
@@ -307,8 +365,8 @@ function Inspector({
         {traced.in_place === true ? " · edited its input IN PLACE" : ""}
       </div>
       {typeof traced.error === "string" && <pre className="run-error">{traced.error}</pre>}
-      <SummaryTable side="input" summaries={traced.input} traced={traced} run={run} generation={generation} onEnlarge={setEnlarged} />
-      <SummaryTable side="output" summaries={traced.output} traced={traced} run={run} generation={generation} onEnlarge={setEnlarged} />
+      <SummaryTable side="input" summaries={traced.input} traced={traced} run={run} generation={generation} onEnlarge={setEnlarged} views={views.input} onPopOut={onPopOut} />
+      <SummaryTable side="output" summaries={traced.output} traced={traced} run={run} generation={generation} onEnlarge={setEnlarged} views={views.output} onPopOut={onPopOut} />
       {enlarged && (
         <Modal
           title={enlarged.title}

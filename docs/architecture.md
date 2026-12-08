@@ -2078,6 +2078,28 @@ inspecting a step never moves the selection. Pins: `tests/test_run_picture.py`,
 `tests/test_canvas.py::TestThePicturesOfATracedNode`, `::TestARowOfTheRunTableInspectsItsStep`,
 `frontend/src/__tests__/run.test.ts`.
 
+## A traced entry a view draws is drawn by recordstream, in a popup that stays from run to run (`views.py`, `Popups.tsx`)
+
+**Context (2026-12-08).** A signal traced through a graph had a summary and no picture: `Tracer.picture` draws a
+raster only, and a signal's samples are complex numbers in one dimension. Its package's drawing view (registered under
+the category `view`) draws it as a spectrogram, with its regions and masks on it — rederai's data page showed it so,
+the run tab did not. Mappings (a capture's setup, its settings) showed as one cut-off line of JSON.
+
+**Decision.** `GET /api/runs/<run>/views` lists, per entry of a traced snapshot, the views recordstream's
+`views_for` offers; `POST /api/runs/<run>/view` draws one entry by one, at the size asked, with its settings — the PNG
+is recordstream's (`views.drawn_png`: `render`, `rgb`, `tinted`, `outlined`), read from the whole snapshot
+(`Tracer.snapshot`), so the editor still renders nothing and imports neither numpy nor Pillow for it. The views are
+the installed packages': the catalogue's list names each class under `view`, imported here by its path
+(`views.import_views`), never `load_configurables()`. A layer not switched is drawn as rederai draws it: a set of
+boxes on, a mask off (it covers the picture). The page opens an entry in a POPUP named by node, side and entry — never
+by a run — that lives outside the side panel and asks again when the run, the node's generation, a setting, a layer
+or its size changes (`popups.drawnKey`); a mapping or a list opens as a tree of the trace's own summary.
+
+**What you may change.** The popup's look, its default size, where it opens, what the tree folds. What must hold: the
+drawing is recordstream's; a popup follows the run shown and is never closed by a new run; a view setting typed in a
+popup is a trial, never written. Pins: `tests/test_run_views.py`, `frontend/src/__tests__/popups.test.ts`,
+recordstream's `tests/test_views.py::TestARecordDrawnAsAPng`, `tests/test_trace.py::TestSnapshots`.
+
 ## The user documentation is a short README and topic pages, and names only this package
 
 **Context.** The README is the page the package index shows. It had grown with every feature to about 1,700 lines,

@@ -109,6 +109,7 @@ from streamstudio import catalogue as catalogue_module
 from streamstudio import layout, lookups
 from streamstudio import page as page_module
 from streamstudio import palette, resolved, vscode
+from streamstudio import views as views_module
 from streamstudio.catalogue import CatalogueUnavailable
 from streamstudio.document import ALREADY_EXISTS, Document, rebase_path
 from streamstudio.page import BUILD_COMMAND, PageCheck, ensure_page_built, page_check_environment
@@ -1956,6 +1957,55 @@ class Studio:
         except RuntimeError as never_reached:  # the tracer's word for a side the run has not made (yet)
             raise ValueError(str(never_reached)) from never_reached
 
+    def views(self, run_id: str, node: str, side: str = "output") -> Dict[str, Any]:
+        """The installed drawing views that draw each entry of ``node``'s input or output in the run:
+        ``{entries: {entry: [{name, class_path, doc, settings}]}}`` (``views.views_of``) — the views the catalogue
+        lists imported first (``views.import_views``), outside the editor's turn. A catalogue that cannot answer leaves
+        the views this process already holds."""
+        if side not in ("input", "output"):
+            raise ValueError(f"'side' must be input or output, got {side!r}")
+        run = self.run(run_id)
+        try:
+            views_module.import_views(catalogue_module.CATALOGUE.entries)
+        except CatalogueUnavailable as unavailable:
+            logger.warning(f"the views of the installed packages are not listed: {unavailable}")
+        try:
+            record = run.tracer.snapshot(run.engine_name(node), "input" if side == "input" else "output")
+        except RuntimeError as never_reached:  # the tracer's word for a side the run has not made (yet)
+            raise ValueError(str(never_reached)) from never_reached
+        return {"entries": views_module.views_of(record)}
+
+    def view(
+        self,
+        run_id: str,
+        node: str,
+        entry: str,
+        view: str,
+        side: str = "output",
+        settings: Optional[Mapping[str, Any]] = None,
+        width: Optional[int] = None,
+        height: Optional[int] = None,
+        layers: Optional[Mapping[str, bool]] = None,
+    ) -> Dict[str, Any]:
+        """``entry`` of ``node``'s input or output in the run drawn by the installed view ``view`` built with
+        ``settings`` — recordstream's PNG with its axes and layers (``views.drawn``), read from the run's own objects
+        outside the editor's turn. Refused in words: a side, a view that does not draw the entry, a setting it
+        refuses."""
+        if side not in ("input", "output"):
+            raise ValueError(f"'side' must be input or output, got {side!r}")
+        run = self.run(run_id)
+        try:
+            views_module.import_views(catalogue_module.CATALOGUE.entries)
+        except CatalogueUnavailable as unavailable:
+            logger.warning(f"the views of the installed packages are not listed: {unavailable}")
+        try:
+            record = run.tracer.snapshot(run.engine_name(node), "input" if side == "input" else "output")
+        except RuntimeError as never_reached:
+            raise ValueError(str(never_reached)) from never_reached
+        if entry not in record:
+            raise KeyError(f"{run.where}: {node!r} has no {side} entry {entry!r} — it has {sorted(record)}")
+        return views_module.drawn(record, entry, view, settings=settings, width=width, height=height, layers=layers)
+
     # -- the full run ------------------------------------------------------------------------
 
     def _runnable(
@@ -2297,6 +2347,8 @@ TURN_FREE = frozenset(
         "trace",
         "rerun",
         "run_picture",
+        "run_views",
+        "run_view",
         "plan",
         "run_all",
         "jobs",
@@ -2884,6 +2936,40 @@ def editor_blueprint(
             run, node, entry, request.args.get("side", "output"), None if asked is None else int(asked)
         )
         return Response(png, mimetype="image/png", headers={"Cache-Control": "no-store"})
+
+    @blueprint.get("/api/runs/<run>/views")
+    def run_views(run: str) -> Response:
+        """``?node=[&side=input|output]`` → ``{entries: {entry: [view]}}``: the installed views that draw each entry."""
+        node = request.args.get("node", "")
+        if not node:
+            raise ValueError("'node' is required")
+        return jsonify(_studio().views(run, node, request.args.get("side", "output")))
+
+    @blueprint.post("/api/runs/<run>/view")
+    def run_view(run: str) -> Response:
+        """``{node, entry, view, side?, settings?, width?, height?, layers?}`` → the entry drawn by the view:
+        ``{png, x, y, layers, …}``."""
+        body = _body()
+        width, height = body.get("width"), body.get("height")
+        for name, value in (("width", width), ("height", height)):
+            if value is not None and (not isinstance(value, int) or isinstance(value, bool)):
+                raise ValueError(f"'{name}' must be a whole number of cells, got {value!r}")
+        layers = body.get("layers", {})
+        if not isinstance(layers, dict) or not all(isinstance(one, bool) for one in layers.values()):
+            raise ValueError(f"'layers' must be {{layer: true or false}}, got {layers!r}")
+        return jsonify(
+            _studio().view(
+                run,
+                str(_field(body, "node")),
+                str(_field(body, "entry")),
+                str(_field(body, "view")),
+                str(body.get("side", "output")),
+                _mapping(body, "settings") if "settings" in body else None,
+                width,
+                height,
+                layers,
+            )
+        )
 
     return blueprint
 

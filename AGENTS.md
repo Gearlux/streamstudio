@@ -22,6 +22,7 @@ app, `streamstudio.app` (`mount_editor`, `editor_blueprint`, `page_blueprint`). 
 | `streamstudio/palette.py` | a class's node spec: kind, sockets, settings schema, pickers |
 | `streamstudio/catalogue.py` | the helper process that lists every installed class (`python -P -m streamstudio.catalogue`) |
 | `streamstudio/layout.py` | the sidecar `<graph>.layout.yaml` (positions, groups, directions, sides) and the first layout |
+| `streamstudio/views.py` | a traced entry drawn by an installed drawing view: which views draw each entry, the drawing (recordstream's PNG), its axes and layers |
 | `streamstudio/resolved.py` | a node as confluid delivers it: the node tab's text |
 | `streamstudio/vscode.py` | a file of the graph opened in VS Code on the editor's machine |
 | `streamstudio/lookups.py` | plugin lists (`streamstudio.plugins` entry points) |
@@ -61,7 +62,8 @@ Each is a record of `docs/architecture.md`; its heading starts with the words qu
   beside the package" · "The canvas page builds itself at a server's start" · "The built page is committed inside
   the package" · "Undo is two histories" · "A group lives in the layout sidecar only" · "A card's sockets follow
   the drawing" · "A sidebar's width is the person's" · "The catalogue is built by a helper process".
-- **Runs:** "A full run is one of portail's jobs" · "A traced entry's picture is recordstream's".
+- **Runs:** "A full run is one of portail's jobs" · "A traced entry's picture is recordstream's" · "A traced entry a
+  view draws is drawn by recordstream, in a popup".
 - **Scopes and opened configs:** "A top-level mapping of plain values is one card" · "A step that runs a config
   opens it, and the bar holds the scope" · "The canvas shows the graph under the ticked scope" · "A config a step
   opened is drawn with the step's settings" · "The strip takes a row of its own".
@@ -427,6 +429,11 @@ there. The editor's part (`tests/test_graph_settings.py`):
 - **A traced entry's picture is recordstream's** (`Tracer.picture` through `Studio.picture`): the editor never
   renders one or imports numpy or Pillow for it. It is shown in the run tab, never on a card; inspecting a row
   never moves the selection. (`tests/test_run_picture.py`, `tests/test_canvas.py::TestThePicturesOfATracedNode`)
+- **A traced entry a view draws is recordstream's drawing too** (`views.drawn` → recordstream's `views.drawn_png`
+  over `Tracer.snapshot`): the views are those `views_for` offers, the catalogue's `view` classes imported by their path
+  (`views.import_views`), never `load_configurables()`. Its popup is named by node, side and entry, never by a run: a
+  new run, a step or a rerun redraws it, never closes it (`popups.drawnKey`); a view setting typed there is never
+  written. (`tests/test_run_views.py`, `frontend/src/__tests__/popups.test.ts`)
 
 ### The command line
 

@@ -794,3 +794,67 @@ export const runAll = (name: string, scopes: string[], passed: Passed = {}): Pro
 export const getJobs = (): Promise<Job[]> => call("GET", "api/jobs");
 
 export const stopJob = (job: string): Promise<Job> => call("POST", `api/jobs/${encodeURIComponent(job)}/stop`);
+
+/** One setting of a drawing view, as the view popup offers it (`views._settings`). */
+export interface ViewSetting {
+  name: string;
+  default: Json;
+  /** A `Literal`'s values, else `null`. */
+  choices: Json[] | null;
+  /** The default's type (`int`, `str` …), else the schema's. */
+  type: string;
+  doc: string;
+}
+
+/** An installed drawing view that draws an entry (`views.views_of`). */
+export interface ViewOffer {
+  name: string;
+  class_path: string;
+  doc: string;
+  settings: ViewSetting[];
+}
+
+/** An axis a view's drawing lies on: what it measures, its unit, where its first and last cell's edges are. */
+export interface DrawnAxis {
+  label: string;
+  unit: string;
+  start: number;
+  end: number;
+}
+
+/** An entry drawn by a view (`views.drawn`): recordstream's PNG as a `data:` address, its axes and its layers. */
+export interface DrawnView {
+  view: string;
+  entry: string;
+  png: string;
+  width: number;
+  height: number;
+  x: DrawnAxis;
+  y: DrawnAxis;
+  low: number | null;
+  high: number | null;
+  layers: { name: string; kind: string; shown: boolean }[];
+}
+
+/** `GET api/runs/<run>/views?node=&side=` — the installed views that draw each entry of a traced snapshot. */
+export const viewsOf = (run: string, node: string, side: "input" | "output"): Promise<{ entries: Record<string, ViewOffer[]> }> =>
+  call("GET", `api/runs/${encodeURIComponent(run)}/views?${new URLSearchParams({ node, side }).toString()}`);
+
+/**
+ * What `POST api/runs/<run>/view` is asked: one entry drawn by one view, with its settings, its size and the layers the
+ * person switched (`{layer: shown}`; one not named is shown when it is a set of boxes, hidden when it is a mask).
+ */
+export interface ViewAsk {
+  node: string;
+  entry: string;
+  view: string;
+  side: "input" | "output";
+  settings: Record<string, Json>;
+  width: number;
+  height: number;
+  layers: Record<string, boolean>;
+}
+
+/** `POST api/runs/<run>/view` — the entry drawn by the view (`views.drawn`). */
+export const drawView = (run: string, ask: ViewAsk): Promise<DrawnView> =>
+  call("POST", `api/runs/${encodeURIComponent(run)}/view`, ask);

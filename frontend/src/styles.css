@@ -782,3 +782,33 @@ code.ro.by-name { color: var(--blue-text); }
 .gnode .title .step-no { font-size: 9px; font-weight: 600; padding: 1px 5px; border-radius: 8px; background: #c62828; margin-right: 6px; }
 .gnode .title { position: relative; }
 .seq-title { position: relative; }
+
+/* ---------------------------------------------------------------- the run panel's popups: open from run to run */
+.summary td[data-field=value] .popout { margin-right: 4px; padding: 0 6px; font-size: 11px; }
+.popup { position: fixed; display: flex; flex-direction: column; width: 560px; height: 520px; min-width: 260px; min-height: 160px; resize: both; overflow: hidden; background: var(--panel); color: var(--text); border: 1px solid var(--line-2); border-radius: 8px; box-shadow: var(--shadow); font-size: 12px; }
+.popup-title { display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 10px; background: var(--panel-2); border-bottom: 1px solid var(--line); cursor: move; user-select: none; }
+.popup-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
+.popup-record { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+.popup-close { background: transparent; color: var(--dim); border: 0; font-size: 16px; line-height: 1; padding: 0 6px; cursor: pointer; }
+.popup-close:hover { color: var(--text); }
+.popup-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; padding: 6px 8px; }
+.popup-view { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 5px; }
+.popup-view[data-busy=true] .popup-picture img { opacity: .6; }
+.popup-picture { flex: 1; min-height: 80px; display: flex; align-items: center; justify-content: center; background: var(--well); border-radius: 4px; overflow: hidden; }
+.popup-picture img { max-width: 100%; max-height: 100%; image-rendering: pixelated; }
+.popup-axes { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--dim); font-family: var(--mono); font-size: 11px; }
+.popup-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.popup-row span { min-width: 90px; font-family: var(--mono); }
+.popup-row input:not([type=checkbox]), .popup-row select { background: var(--field); color: var(--text-hi); border: 1px solid var(--edge-4); border-radius: 3px; font-size: 12px; padding: 1px 4px; }
+.popup-layers label { display: flex; align-items: center; gap: 3px; font-family: var(--mono); }
+.popup-settings summary { cursor: pointer; color: var(--dim); }
+.popup-settings .popup-row { margin: 3px 0 0 10px; }
+.popup-tree { font-family: var(--mono); font-size: 12px; line-height: 1.5; }
+.tree-children { padding-left: 16px; border-left: 1px solid var(--line); margin-left: 6px; }
+.tree-row { padding-left: 18px; white-space: pre-wrap; word-break: break-word; }
+.tree-toggle { background: transparent; border: 0; color: var(--dim); cursor: pointer; width: 18px; padding: 0; font-size: 11px; }
+.tree-key { color: var(--indigo-text); }
+.tree-string { color: var(--ok-text); }
+.tree-number { color: var(--warn-text); }
+.tree-boolean, .tree-null { color: var(--purple-text); }
+.tree-array { color: var(--dim); }

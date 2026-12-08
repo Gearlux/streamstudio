@@ -280,6 +280,15 @@ both ways; Escape closes it. After **rerun this node** the pictures of that step
 the canvas draws no card for (a step inside a subgraph whose steps are a `!ref:`); such a step shows its entries and
 pictures and has no rerun form. A row never changes the selection, which is where the next run pauses.
 
+**Popups that stay open from run to run.** An entry an installed drawing view draws — a signal, which has no picture
+of its own — has **view** at the end of its line; a mapping or a list has **⤢**. Each opens a window over the canvas
+for that entry of that step: **view** draws it by the view (a signal as its spectrogram, its regions outlined), at the
+window's size, with its axes under it, its layers to switch (sets of boxes on, masks off until ticked) and the view's
+settings — tried in the window, never written; **⤢** shows the mapping as a tree whose branches fold. The windows stay
+open while you run the next record, step or rerun a step, and show that run's entry each time — the title says which
+record. Drag one by its title, resize it by its corner, close it with ×; switching the side panel's tab leaves them,
+opening another graph closes them.
+
 **The scope.** A graph that declares scopes (`quick: !scope:quick`) shows **scope: none ▾** in the bar, after the graph
 list: tick the scopes it runs under. The choice is the graph's for the tab's life (a reload keeps it), and Run, Run all's plan and Start
 run all use it (Run all's tick boxes are the same choice).

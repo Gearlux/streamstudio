@@ -218,6 +218,8 @@ import { commonSide, patchSides, sidePatch, type SidesPatch } from "./sides";
 import type { CanvasNode, Form, Graph, GraphSummary, Json, Model, NewGraphKind, Positions, Problem, Supertypes } from "./model";
 import { NodesSidebar } from "./panels/NodesSidebar";
 import { RunPanel } from "./panels/RunPanel";
+import { Popups } from "./panels/Popups";
+import { closed, opened, raised, type Popup } from "./popups";
 import { SettingsForm } from "./panels/SettingsForm";
 import { SizeEdge } from "./panels/SizeEdge";
 import { JobBar, RunAll } from "./panels/RunAll";
@@ -370,6 +372,8 @@ function Editor() {
    */
   const [allParams, setAllParams] = useState<Record<string, boolean>>({});
   const [run, setRun] = useState<Run | null>(null);
+  /** The run panel's popups: open across runs, each showing its entry of the run shown (`popups.ts`). */
+  const [popups, setPopups] = useState<Popup[]>([]);
   const [runError, setRunError] = useState<string | null>(null);
   const [answers, setAnswers] = useState(0);
   const [record, setRecord] = useState(0);
@@ -625,6 +629,10 @@ function Editor() {
   useEffect(() => {
     if (needsCatalogue({ sidebar, palette: palette !== null, setSource: slotAsked !== null })) needCatalogue();
   }, [sidebar, palette, slotAsked, needCatalogue]);
+
+  // a popup looks at a node of the graph shown: another graph closes them all (the same graph read again keeps them)
+  const popupsGraph = graph?.name;
+  useEffect(() => setPopups([]), [popupsGraph]);
 
   /** Show a graph the server answered, with its form: a fresh timeline, no run, nothing selected. */
   const present = useCallback((loaded: Graph, schema: Form) => {
@@ -3276,6 +3284,7 @@ function Editor() {
                 onRun={onRun}
                 onStep={onStep}
                 onRerun={(node, params) => void onRerun(node, params)}
+                onPopOut={(asked) => setPopups((was) => opened(was, asked))}
                 runAll={
                   fullRuns ? (
                     <RunAll
@@ -3297,6 +3306,14 @@ function Editor() {
             )}
           </aside>
         </main>
+        {popups.length > 0 && (
+          <Popups
+            run={run}
+            popups={popups}
+            onClose={(id) => setPopups((was) => closed(was, id))}
+            onFront={(id) => setPopups((was) => raised(was, id))}
+          />
+        )}
         {palette !== null && (
           <Palette request={palette} specs={addable} types={types} onPick={pick} onClose={() => setPalette(null)} />
         )}
