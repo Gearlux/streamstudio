@@ -2414,7 +2414,7 @@ function Editor() {
   }, []);
 
   const startRun = useCallback(
-    async (until: string | undefined) => {
+    async (until: string | undefined, at: number = record) => {
       const current = graphRef.current;
       if (current === null) return;
       setRunning(true);
@@ -2422,7 +2422,7 @@ function Editor() {
         // the host's record for a graph without its own source when a host is there, else record #N (`host.runRecord`)
         const { scopes, passed: handed } = runUnder.current;
         const model = (drawnNow() ?? current).model;
-        answered(await trace(current.name, runRecord(host, model, record), until, scopes, handed), null);
+        answered(await trace(current.name, runRecord(host, model, at), until, scopes, handed), null);
       } catch (exc) {
         answered(null, errorMessage(exc));
       }
@@ -2435,6 +2435,13 @@ function Editor() {
     const selected = selectedNow();
     void startRun(selected[selected.length - 1]);
   }, [selectedNow, startRun]);
+  // next record: the record box goes one further and that record runs at once, pausing where Run would
+  const onNextRecord = useCallback(() => {
+    const selected = selectedNow();
+    const next = record + 1;
+    setRecord(next);
+    void startRun(selected[selected.length - 1], next);
+  }, [record, selectedNow, startRun]);
   const onStep = useCallback(() => {
     if (run === null) return;
     const next = nextNode(run);
@@ -3282,6 +3289,7 @@ function Editor() {
                 host={host}
                 fromHost={fromHost}
                 onRun={onRun}
+                onNextRecord={onNextRecord}
                 onStep={onStep}
                 onRerun={(node, params) => void onRerun(node, params)}
                 onPopOut={(asked) => setPopups((was) => opened(was, asked))}

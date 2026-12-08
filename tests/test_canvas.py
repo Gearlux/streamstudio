@@ -1837,6 +1837,22 @@ class TestRunPanel:
         assert "mask" in inspected.locator("[data-changed]").inner_text()
         assert opened.errors == []
 
+    def test_next_record_runs_the_record_after_the_one_in_the_box(
+        self, open_graph: Callable[[str], Opened], server: str
+    ) -> None:
+        opened = open_graph("pets")
+        page = opened.page
+        open_run_tab(page)
+        page.locator('[data-action="run"]').click()
+        wait_answers(page, 1)
+        page.locator('[data-action="next-record"]').click()
+        wait_answers(page, 2)
+        assert page.locator("input[data-run-record]").input_value() == "1"
+        run = api_get(server, f"api/runs/{page.locator('[data-run-panel]').get_attribute('data-run')}")
+        assert run["record"] == 1
+        assert run["statuses"] == {name: "ok" for name in PETS_OPS}
+        assert opened.errors == []
+
     def test_step_pauses_one_node_further_until_the_run_is_complete(self, open_graph: Callable[[str], Opened]) -> None:
         opened = open_graph("pets")
         page = opened.page
@@ -4707,6 +4723,7 @@ class TestMountedInAHost:
         open_run_tab(page)
         assert page.locator(".run-controls").get_attribute("data-run-from") == "host"
         assert page.locator("input[data-run-record]").count() == 0
+        assert page.locator('[data-action="next-record"]').count() == 0  # the host's record has no next
         assert page.locator(".run-from-host").inner_text() == "record: the test host's selection"
         page.locator('[data-action="run"]').click()
         wait_answers(page, 1)

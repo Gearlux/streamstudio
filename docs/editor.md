@@ -270,6 +270,10 @@ split or a range is a helper, not the run. Two streams that are both an end of t
 `graph.yaml: several streams draw records (['first', 'second']) and no node draws from either — tracing one of
 several is not supported`.
 
+**next record**, beside **run**, runs the record after the one in the **record** box and moves the box on, so the
+records of the source are walked one at a time; it pauses where **run** would. A graph that runs the host's record
+has no record box, and no **next record**.
+
 **Inspecting a step.** After a run, select a card or click the step's row in the run table: the run tab shows what the step was handed (**input**) and what it
 handed on (**output**), an entry a line — its type, shape and range. An entry that is a picture (an image, a mask, a
 2-D array of numbers such as a spectrogram) has **show** / **hide** at the end of its line. What the step made — an

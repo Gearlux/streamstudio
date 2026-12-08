@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows
   as a trial — and a mapping or a list has **⤢**, a window showing it as a folding tree. Each shows its entry of
   every later run: the next record, a step, a rerun. Routes `GET /api/runs/<run>/views` and
   `POST /api/runs/<run>/view` ([docs/editor.md](docs/editor.md), [docs/api.md](docs/api.md)).
+- **next record in the run tab**: runs the record after the one in the record box, the box following, pausing where
+  Run would. Not offered where the host's record runs.
 - **A light theme, and auto**: the menu bar's switch picks auto (the browser's own), light or dark, kept in the browser
   (`streamstudio:theme`). In a host's panel or tab the page follows the host page's `<html data-theme>` as it changes
   and shows no switch.

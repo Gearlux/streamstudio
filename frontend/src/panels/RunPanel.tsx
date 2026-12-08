@@ -72,6 +72,8 @@ export interface RunPanelProps {
   /** Run sends the host's record (a host is there and the graph has no source of its own), not a record number. */
   fromHost: boolean;
   onRun: () => void;
+  /** Run the record after the one in the record box, the box following (offered only where a record number runs). */
+  onNextRecord: () => void;
   onStep: () => void;
   onRerun: (node: string, params: Record<string, Json>) => void;
   /** The full run's part of the tab (`RunAll`), or `null` where a full run is not offered (a host's panel). */
@@ -107,6 +109,11 @@ export function RunPanel(props: RunPanelProps) {
         <button data-action="run" disabled={busy} onClick={props.onRun}>
           {until ? `run, pausing before ${until}` : "run"}
         </button>
+        {!(fromHost && host !== null) && (
+          <button data-action="next-record" disabled={busy} title={`run record #${record + 1}`} onClick={props.onNextRecord}>
+            next record
+          </button>
+        )}
         <button data-action="step" disabled={busy || next === undefined} onClick={props.onStep}>
           {next === undefined ? "step" : next === null ? "step to the end" : `step to ${next}`}
         </button>
