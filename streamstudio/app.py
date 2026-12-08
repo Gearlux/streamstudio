@@ -109,6 +109,7 @@ from streamstudio import catalogue as catalogue_module
 from streamstudio import layout, lookups
 from streamstudio import page as page_module
 from streamstudio import palette, resolved, vscode
+from streamstudio import plots as plots_module
 from streamstudio import views as views_module
 from streamstudio.catalogue import CatalogueUnavailable
 from streamstudio.document import ALREADY_EXISTS, Document, rebase_path
@@ -1959,9 +1960,10 @@ class Studio:
 
     def views(self, run_id: str, node: str, side: str = "output") -> Dict[str, Any]:
         """The installed drawing views that draw each entry of ``node``'s input or output in the run:
-        ``{entries: {entry: [{name, class_path, doc, settings}]}}`` (``views.views_of``) — the views the catalogue
-        lists imported first (``views.import_views``), outside the editor's turn. A catalogue that cannot answer leaves
-        the views this process already holds."""
+        ``{entries: {entry: [{name, class_path, doc, settings}]}, plots: {entry: [{name, title}]}}``
+        (``views.views_of``, ``plots.plots_of``) — the views the catalogue lists imported first
+        (``views.import_views``), outside the editor's turn. A catalogue that cannot answer leaves the views this
+        process already holds."""
         if side not in ("input", "output"):
             raise ValueError(f"'side' must be input or output, got {side!r}")
         run = self.run(run_id)
@@ -1973,7 +1975,7 @@ class Studio:
             record = run.tracer.snapshot(run.engine_name(node), "input" if side == "input" else "output")
         except RuntimeError as never_reached:  # the tracer's word for a side the run has not made (yet)
             raise ValueError(str(never_reached)) from never_reached
-        return {"entries": views_module.views_of(record)}
+        return {"entries": views_module.views_of(record), "plots": plots_module.plots_of(record)}
 
     def view(
         self,
@@ -2005,6 +2007,24 @@ class Studio:
         if entry not in record:
             raise KeyError(f"{run.where}: {node!r} has no {side} entry {entry!r} — it has {sorted(record)}")
         return views_module.drawn(record, entry, view, settings=settings, width=width, height=height, layers=layers)
+
+    def plot(self, run_id: str, node: str, entry: str, plot: str, side: str = "output") -> Dict[str, Any]:
+        """``entry`` of ``node``'s input or output in the run plotted by the installed plot graph ``plot``:
+        ``{name, payload}`` (``plots.plotted``), run over the run's own objects outside the editor's turn."""
+        if side not in ("input", "output"):
+            raise ValueError(f"'side' must be input or output, got {side!r}")
+        run = self.run(run_id)
+        try:
+            record = run.tracer.snapshot(run.engine_name(node), "input" if side == "input" else "output")
+        except RuntimeError as never_reached:
+            raise ValueError(str(never_reached)) from never_reached
+        if entry not in record:
+            raise KeyError(f"{run.where}: {node!r} has no {side} entry {entry!r} — it has {sorted(record)}")
+        return plots_module.plotted(record, entry, plot)
+
+    def plot_drawer(self) -> str:
+        """portail's script that draws a plot from its JSON form (``plots.drawer``)."""
+        return plots_module.drawer()
 
     # -- the full run ------------------------------------------------------------------------
 
@@ -2349,6 +2369,8 @@ TURN_FREE = frozenset(
         "run_picture",
         "run_views",
         "run_view",
+        "run_plot",
+        "plot_drawer",
         "plan",
         "run_all",
         "jobs",
@@ -2970,6 +2992,25 @@ def editor_blueprint(
                 layers,
             )
         )
+
+    @blueprint.post("/api/runs/<run>/plot")
+    def run_plot(run: str) -> Response:
+        """``{node, entry, plot, side?}`` → the entry plotted by the installed plot graph: ``{name, payload}``."""
+        body = _body()
+        return jsonify(
+            _studio().plot(
+                run,
+                str(_field(body, "node")),
+                str(_field(body, "entry")),
+                str(_field(body, "plot")),
+                str(body.get("side", "output")),
+            )
+        )
+
+    @blueprint.get("/api/plots/drawer.js")
+    def plot_drawer() -> Response:
+        """portail's ``payloads.js``: the script the view popup draws a plot with."""
+        return Response(_studio().plot_drawer(), mimetype="text/javascript", headers={"Cache-Control": "no-cache"})
 
     return blueprint
 

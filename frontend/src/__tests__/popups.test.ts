@@ -1,6 +1,22 @@
 import { describe, expect, it } from "vitest";
 import type { Run } from "../api";
-import { axisLine, closed, drawnKey, isTree, opened, popupId, raised, settingValue, summaryIn, withPrefix } from "../popups";
+import {
+  PICTURE_LAYER,
+  axisLine,
+  closed,
+  drawnKey,
+  isTree,
+  layerOn,
+  opened,
+  plotKey,
+  popupId,
+  raised,
+  settingValue,
+  summaryIn,
+  switchableLines,
+  withLines,
+  withPrefix,
+} from "../popups";
 
 const run = (id: string, generation = 0): Run => ({
   run: id,
@@ -82,5 +98,38 @@ describe("an axis as read under the drawing", () => {
     expect(withPrefix(0.0005, "s")).toBe("500 µs");
     expect(withPrefix(0, "s")).toBe("0 s");
     expect(axisLine({ label: "time", unit: "s", start: 0, end: 0.01 })).toBe("time 0 s … 10 ms");
+  });
+});
+
+describe("a view popup's plots and layers", () => {
+  const series = {
+    payload: "series",
+    x: { label: "time", unit: "s", values: [0, 1] },
+    y: { label: "", unit: "" },
+    lines: [
+      { name: "I", values: [1, 2] },
+      { name: "Q", values: [3, 4] },
+    ],
+  };
+
+  it("asks a plot again for each run and generation, never for a switched line", () => {
+    expect(plotKey(run("a"), "stream.ops[0]", "psd")).not.toBe(plotKey(run("b"), "stream.ops[0]", "psd"));
+    expect(plotKey(run("a", 1), "stream.ops[0]", "psd")).not.toBe(plotKey(run("a", 0), "stream.ops[0]", "psd"));
+    expect(plotKey(null, "stream.ops[0]", "psd")).toBe("");
+  });
+
+  it("shows the drawing and every plot until the person switches one off", () => {
+    expect(layerOn({}, PICTURE_LAYER)).toBe(true);
+    expect(layerOn({ psd: false }, "psd")).toBe(false);
+    expect(layerOn({ psd: false }, "power")).toBe(true);
+  });
+
+  it("switches a series' lines, keeping each line's place so its colour stays", () => {
+    expect(switchableLines(series)).toEqual(["I", "Q"]);
+    expect(switchableLines({ ...series, lines: [series.lines[0]] })).toEqual([]);
+    expect(switchableLines({ payload: "scatter", ids: [] })).toEqual([]);
+    expect(withLines(series, [])).toBe(series);
+    expect(withLines(series, ["I"])).toEqual({ ...series, lines: [{ name: "I", values: [null, null] }, series.lines[1]] });
+    expect(withLines(series, ["I", "Q"])).toBeNull();
   });
 });

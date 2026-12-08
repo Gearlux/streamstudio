@@ -5,7 +5,10 @@
  * view (`view`: a signal as its spectrogram — `POST api/runs/<run>/view`), or a mapping / list opened as a tree
  * (`tree`: the trace's own summary of it). It is named by WHERE it looks — node, side, entry — never by a run, so it
  * stays open while the person runs the next record, steps or reruns a node, and shows that run's entry each time:
- * `drawnKey` changes with the run and the node's generation, and the view popup asks again.
+ * `drawnKey` changes with the run and the node's generation, and the view popup asks again. A view popup also shows
+ * the entry's PLOTS — the plot graphs an installed package offers for its type (`POST api/runs/<run>/plot`), drawn by
+ * portail's drawer — and switches each, and the drawing itself, on and off (`layerOn`), a series' lines too
+ * (`withLines`).
  */
 import type { DrawnAxis, Run } from "./api";
 import type { Json } from "./model";
@@ -74,6 +77,46 @@ export function drawnKey(
   if (run === null) return "";
   const switched = Object.entries(layers).sort(([one], [other]) => (one < other ? -1 : one > other ? 1 : 0));
   return JSON.stringify([run.run, run.generations[node] ?? 0, view, settings, switched, size]);
+}
+
+/**
+ * What a plot pane shows, as one key: the run, the node's generation in it and the plot — a new run, a step or a
+ * rerun plots again; a switched line is the page's alone and asks nothing.
+ */
+export function plotKey(run: Run | null, node: string, plot: string): string {
+  return run === null ? "" : JSON.stringify([run.run, run.generations[node] ?? 0, plot]);
+}
+
+/** The layer a view popup's drawing is switched by, beside its plots' names. */
+export const PICTURE_LAYER = "picture";
+
+/**
+ * Whether a layer of a view popup is shown — the drawing (`PICTURE_LAYER`) or a plot: as the person switched it, else
+ * shown.
+ */
+export const layerOn = (switched: Record<string, boolean>, layer: string): boolean => switched[layer] ?? true;
+
+/** The names of a plot's lines the person may switch: a series' lines when it has more than one, else none. */
+export function switchableLines(payload: Json): string[] {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload) || payload.payload !== "series") return [];
+  const lines = Array.isArray(payload.lines) ? payload.lines : [];
+  const named = lines.map((line) => (typeof line === "object" && line !== null && !Array.isArray(line) ? String(line.name) : ""));
+  return named.length > 1 ? named : [];
+}
+
+/**
+ * A plot with the lines the person switched off emptied — each value a gap, so the drawer draws the others in the
+ * colours they had and spans its axis over them alone. A plot with no line left draws as none: `null`.
+ */
+export function withLines(payload: Json, off: string[]): Json | null {
+  const names = switchableLines(payload);
+  if (off.length === 0 || names.length === 0) return payload;
+  if (names.every((name) => off.includes(name))) return null;
+  const series = payload as Record<string, Json>;
+  const lines = (series.lines as Record<string, Json>[]).map((line) =>
+    off.includes(String(line.name)) ? { ...line, values: (line.values as Json[]).map(() => null) } : line,
+  );
+  return { ...series, lines };
 }
 
 /**

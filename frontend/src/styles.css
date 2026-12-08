@@ -785,7 +785,7 @@ code.ro.by-name { color: var(--blue-text); }
 
 /* ---------------------------------------------------------------- the run panel's popups: open from run to run */
 .summary td[data-field=value] .popout { margin-right: 4px; padding: 0 6px; font-size: 11px; }
-.popup { position: fixed; display: flex; flex-direction: column; width: 560px; height: 520px; min-width: 260px; min-height: 160px; resize: both; overflow: hidden; background: var(--panel); color: var(--text); border: 1px solid var(--line-2); border-radius: 8px; box-shadow: var(--shadow); font-size: 12px; }
+.popup { position: fixed; display: flex; flex-direction: column; width: 600px; height: 640px; min-width: 260px; min-height: 160px; resize: both; overflow: hidden; background: var(--panel); color: var(--text); border: 1px solid var(--line-2); border-radius: 8px; box-shadow: var(--shadow); font-size: 12px; }
 .popup-title { display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 10px; background: var(--panel-2); border-bottom: 1px solid var(--line); cursor: move; user-select: none; }
 .popup-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono); }
 .popup-record { color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
@@ -794,7 +794,7 @@ code.ro.by-name { color: var(--blue-text); }
 .popup-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; padding: 6px 8px; }
 .popup-view { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 5px; }
 .popup-view[data-busy=true] .popup-picture img { opacity: .6; }
-.popup-picture { flex: 1; min-height: 80px; display: flex; align-items: center; justify-content: center; background: var(--well); border-radius: 4px; overflow: hidden; }
+.popup-picture { flex: 1 1 220px; min-height: 160px; display: flex; align-items: center; justify-content: center; background: var(--well); border-radius: 4px; overflow: hidden; }
 .popup-picture img { max-width: 100%; max-height: 100%; image-rendering: pixelated; }
 .popup-axes { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--dim); font-family: var(--mono); font-size: 11px; }
 .popup-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -803,6 +803,35 @@ code.ro.by-name { color: var(--blue-text); }
 .popup-layers label { display: flex; align-items: center; gap: 3px; font-family: var(--mono); }
 .popup-settings summary { cursor: pointer; color: var(--dim); }
 .popup-settings .popup-row { margin: 3px 0 0 10px; }
+.popup-chip { background: var(--field); color: var(--dim); border: 1px solid var(--edge-4); border-radius: 10px; font: 11px var(--mono); padding: 0 8px; cursor: pointer; }
+.popup-chip[aria-pressed=true] { color: var(--indigo-text); border-color: var(--indigo-text); }
+.popup-picture[hidden] { display: none; }
+.popup-plots { flex: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
+.popup-plot { display: flex; flex-direction: column; gap: 3px; padding: 4px 6px; background: var(--well); border-radius: 4px; min-width: 0; }
+.popup-plot-name { font-family: var(--mono); color: var(--text-hi); }
+.popup-lines { gap: 4px; }
+/* What portail's drawer writes (payloads.js — its own style is portail's page shell's, which a host's page has not
+   loaded): the same rules, in the editor's colours. */
+.popup-plot { --portail-line: var(--line); --portail-accent: var(--indigo-text); --portail-bg: var(--well); }
+.popup-plot .portail-payload-table { border-collapse: collapse; font-size: 11px; }
+.popup-plot .portail-payload-table th, .popup-plot .portail-payload-table td { padding: 1px 5px; border-bottom: 1px solid var(--portail-line); text-align: right; }
+.popup-plot .portail-payload-table th.name, .popup-plot .portail-payload-table td.name { text-align: left; }
+.popup-plot .portail-payload-bars { display: flex; align-items: flex-end; gap: 1px; height: 120px; }
+.popup-plot .portail-payload-bars > span { flex: 1; min-height: 1px; background: var(--portail-accent); }
+.popup-plot .portail-payload-lines, .popup-plot .portail-payload-points { width: 100%; display: block; }
+.popup-plot .portail-payload-points circle { stroke: var(--portail-bg); stroke-width: 0.5; }
+.popup-plot .portail-payload-chart { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 4px; font-size: 10px; color: var(--dim); }
+.popup-plot .portail-payload-chart > * { grid-column: 2; }
+.popup-plot .portail-payload-chart > .portail-payload-ytitle { grid-column: 1 / -1; }
+.popup-plot .portail-payload-chart > .portail-payload-yticks { grid-column: 1; position: relative; }
+.popup-plot .portail-payload-yticks > span { position: absolute; right: 2px; transform: translateY(-50%); white-space: nowrap; }
+.popup-plot .portail-payload-xticks { position: relative; height: 1.4em; }
+.popup-plot .portail-payload-xticks > span { position: absolute; top: 0.15em; transform: translateX(-50%); white-space: nowrap; }
+.popup-plot .portail-payload-xtitle { text-align: center; }
+.popup-plot .portail-payload-grid { stroke: var(--portail-line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.popup-plot .portail-payload-legend { display: flex; flex-wrap: wrap; }
+.popup-plot .portail-payload-key { margin-right: 8px; white-space: nowrap; }
+.popup-plot .portail-payload-key .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 3px; }
 .popup-tree { font-family: var(--mono); font-size: 12px; line-height: 1.5; }
 .tree-children { padding-left: 16px; border-left: 1px solid var(--line); margin-left: 6px; }
 .tree-row { padding-left: 18px; white-space: pre-wrap; word-break: break-word; }

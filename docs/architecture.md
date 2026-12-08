@@ -2100,6 +2100,24 @@ drawing is recordstream's; a popup follows the run shown and is never closed by 
 popup is a trial, never written. Pins: `tests/test_run_views.py`, `frontend/src/__tests__/popups.test.ts`,
 recordstream's `tests/test_views.py::TestARecordDrawnAsAPng`, `tests/test_trace.py::TestSnapshots`.
 
+**Plots beside the drawing (2026-12-08).** A signal's PSD, power over time, constellation and I/Q trace are plotted in
+curaitor and annotaide by GRAPHS (annotaide's pane graphs, curaitor's record views), not by drawing views: each runs
+one Stream over the record and writes one recordstream payload (`Series`, `Scatter`) that portail's drawer draws by
+the word it carries. The popup shows them by the same graphs (user decision: "option 1, if it also allows turning
+on/off the layers"): a package names its plot graphs in its `streamstudio.plugins` module's `PLOTS`
+(`plots.plot_graphs`), the popup is offered every one whose contract's one input is the entry's type
+(`plots.plots_of`), and `POST /api/runs/<run>/plot` runs it over the traced snapshot with the entry in the input's
+place, every other entry of that type left out — the editor runs the package's graph, it plots nothing itself. The page
+draws the answer with portail's `payloads.js`, served beside the editor's routes (`GET /api/plots/drawer.js`): a host
+that mounts the editor serves no portail file under the editor's address; the page gives the script the `escape` it
+reads from portail's shell when no shell is loaded, and styles what it writes in its own colours. The **layers** row
+switches the drawing and each plot (`popups.layerOn`), a plot's lines are switched under it (`popups.withLines`, a line
+switched off drawn as gaps so the others keep their colours); a switch is the page's alone and asks nothing again.
+
+**What you may change.** Which plots start switched on, how they are laid out. What must hold: a plot is the package's
+graph run over the entry, drawn by portail's drawer from its JSON form — never a plot of the editor's own, never drawn by
+the shapes of its arrays. Pins: `tests/test_run_plots.py`, `frontend/src/__tests__/popups.test.ts`.
+
 ## The user documentation is a short README and topic pages, and names only this package
 
 **Context.** The README is the page the package index shows. It had grown with every feature to about 1,700 lines,

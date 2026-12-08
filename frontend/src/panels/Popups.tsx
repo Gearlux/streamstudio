@@ -6,7 +6,11 @@
  *   spectrogram, its regions and masks on it: recordstream's PNG (`POST api/runs/<run>/view`), at the popup's own
  *   size, with the axes it lies on, its layers to switch (boxes on, masks off until asked), and the view's settings
  *   (a trial: never written). It
- *   asks again whenever the run, the node's generation, a setting, a layer or its size changes (`drawnKey`).
+ *   asks again whenever the run, the node's generation, a setting, a layer or its size changes (`drawnKey`). Under
+ *   the drawing it shows the entry's PLOTS — the plot graphs an installed package offers for its type, run over the
+ *   entry (`POST api/runs/<run>/plot`) and drawn by portail's drawer — each asked again for each run (`plotKey`).
+ *   The `layers` row switches the drawing and each plot on and off (`data-popup-show`), the drawing's boxes and
+ *   masks, and a plot's lines.
  * - A TREE popup (`data-popup-kind="tree"`) opens a mapping or a list — the trace's own summary of it, arrays
  *   summarised — as a tree whose branches fold.
  *
@@ -15,10 +19,25 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
-import { drawView, viewsOf, type DrawnView, type Run, type ViewOffer } from "../api";
+import { drawPlot, drawView, viewsOf, type DrawnView, type PlotOffer, type PlottedEntry, type Run, type ViewOffer } from "../api";
+import { payloadDrawer } from "../drawer";
 import { ranOn } from "../host";
 import type { Json } from "../model";
-import { axisLine, drawnKey, isTree, settingValue, startingPlace, summaryIn, withPrefix, type Popup } from "../popups";
+import {
+  PICTURE_LAYER,
+  axisLine,
+  drawnKey,
+  isTree,
+  layerOn,
+  plotKey,
+  settingValue,
+  startingPlace,
+  summaryIn,
+  switchableLines,
+  withLines,
+  withPrefix,
+  type Popup,
+} from "../popups";
 
 export interface PopupsProps {
   run: Run | null;
@@ -138,6 +157,7 @@ function useBoxSize(box: React.RefObject<HTMLDivElement | null>): [number, numbe
     if (element === null) return;
     let timer: number | undefined;
     const observer = new ResizeObserver(([seen]) => {
+      if (seen.contentRect.width === 0 || seen.contentRect.height === 0) return; // hidden: the drawing is switched off
       const width = Math.max(40, Math.round(seen.contentRect.width / 10) * 10);
       const height = Math.max(40, Math.round(seen.contentRect.height / 10) * 10);
       window.clearTimeout(timer);
@@ -154,6 +174,9 @@ function useBoxSize(box: React.RefObject<HTMLDivElement | null>): [number, numbe
 
 function ViewBody({ popup, run }: { popup: Popup; run: Run | null }) {
   const [offers, setOffers] = useState<ViewOffer[] | null>(null);
+  const [plots, setPlots] = useState<PlotOffer[]>([]);
+  /** The drawing and the plots the person switched on or off (`layerOn`: the rest are shown). */
+  const [shown, setShown] = useState<Record<string, boolean>>({});
   const [view, setView] = useState(popup.view ?? "");
   const [typed, setTyped] = useState<Record<string, string>>({});
   /** The layers the person switched on or off; the rest are as the server draws them (boxes on, masks off). */
@@ -173,7 +196,11 @@ function ViewBody({ popup, run }: { popup: Popup; run: Run | null }) {
     if (!present) return;
     let live = true;
     viewsOf(runId, popup.node, popup.side)
-      .then((answer) => live && setOffers(answer.entries[popup.entry] ?? []))
+      .then((answer) => {
+        if (!live) return;
+        setOffers(answer.entries[popup.entry] ?? []);
+        setPlots(answer.plots?.[popup.entry] ?? []);
+      })
       .catch((exc: unknown) => live && setError(exc instanceof Error ? exc.message : String(exc)));
     return () => {
       live = false;
@@ -189,7 +216,8 @@ function ViewBody({ popup, run }: { popup: Popup; run: Run | null }) {
     }
     return sent;
   }, [offer, typed]);
-  const key = offer && present ? drawnKey(run, popup.node, offer.name, settings, layers, size) : "";
+  const pictured = offer !== undefined && layerOn(shown, PICTURE_LAYER);
+  const key = offer && present && pictured ? drawnKey(run, popup.node, offer.name, settings, layers, size) : "";
 
   useEffect(() => {
     if (key === "" || run === null || offer === undefined) return;
@@ -238,7 +266,26 @@ function ViewBody({ popup, run }: { popup: Popup; run: Run | null }) {
           </select>
         </label>
       )}
-      <div className="popup-picture" ref={box}>
+      {present && offers !== null && (offers.length > 0 || plots.length > 0) && (
+        <div className="popup-row popup-shown" data-popup-shown>
+          layers
+          {[...(offers.length > 0 ? [{ name: PICTURE_LAYER, title: `${offer?.name ?? "view"}: the drawing` }] : []), ...plots].map(
+            (layer) => (
+              <button
+                key={layer.name}
+                className="popup-chip"
+                data-popup-show={layer.name}
+                aria-pressed={layerOn(shown, layer.name)}
+                title={layer.title}
+                onClick={() => setShown((was) => ({ ...was, [layer.name]: !layerOn(was, layer.name) }))}
+              >
+                {layer.name}
+              </button>
+            ),
+          )}
+        </div>
+      )}
+      <div className="popup-picture" ref={box} hidden={present && offers !== null && !pictured}>
         {!present ? (
           <p className="dim">
             {run === null ? "Run a record to draw it." : `This run has no ${popup.side} entry ${popup.entry} at ${popup.node}.`}
@@ -252,7 +299,7 @@ function ViewBody({ popup, run }: { popup: Popup; run: Run | null }) {
         )}
       </div>
       {error && present && <pre className="run-error">{error}</pre>}
-      {drawn !== null && present && (
+      {drawn !== null && present && pictured && (
         <div className="popup-axes" data-popup-axes>
           <span title="across">→ {axisLine(drawn.x)}</span>
           <span title="down">↓ {axisLine(drawn.y)}</span>
@@ -263,7 +310,7 @@ function ViewBody({ popup, run }: { popup: Popup; run: Run | null }) {
           )}
         </div>
       )}
-      {drawn !== null && drawn.layers.length > 0 && (
+      {drawn !== null && pictured && drawn.layers.length > 0 && (
         <div className="popup-row popup-layers" data-popup-layers>
           layers
           {drawn.layers.map((layer) => (
@@ -282,7 +329,16 @@ function ViewBody({ popup, run }: { popup: Popup; run: Run | null }) {
           ))}
         </div>
       )}
-      {offer !== undefined && offer.settings.length > 0 && (
+      {present && plots.some((plot) => layerOn(shown, plot.name)) && (
+        <div className="popup-plots" data-popup-plots>
+          {plots
+            .filter((plot) => layerOn(shown, plot.name))
+            .map((plot) => (
+              <PlotPane key={plot.name} popup={popup} run={run} plot={plot} />
+            ))}
+        </div>
+      )}
+      {offer !== undefined && pictured && offer.settings.length > 0 && (
         <details className="popup-settings">
           <summary>{offer.name} settings — tried here, never written</summary>
           {offer.settings.map((setting) => (
@@ -323,6 +379,89 @@ function ViewBody({ popup, run }: { popup: Popup; run: Run | null }) {
         </details>
       )}
     </div>
+  );
+}
+
+// ---- a plot under the drawing ------------------------------------------------------------------------------------
+
+/** One plot of the entry: the plot graph run over this run's entry, drawn by portail's drawer, its lines switched here. */
+function PlotPane({ popup, run, plot }: { popup: Popup; run: Run | null; plot: PlotOffer }) {
+  const [answer, setAnswer] = useState<PlottedEntry | null>(null);
+  const [answeredFor, setAnsweredFor] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [draw, setDraw] = useState<((payload: Json) => string) | null>(null);
+  /** The lines the person switched off, kept from run to run. */
+  const [off, setOff] = useState<string[]>([]);
+  const key = plotKey(run, popup.node, plot.name);
+
+  useEffect(() => {
+    let live = true;
+    payloadDrawer().then(
+      (drawer) => live && setDraw(() => drawer),
+      (exc: unknown) => live && setError(exc instanceof Error ? exc.message : String(exc)),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (key === "" || run === null) return;
+    let live = true;
+    drawPlot(run.run, { node: popup.node, entry: popup.entry, plot: plot.name, side: popup.side })
+      .then((plotted) => {
+        if (!live) return;
+        setAnswer(plotted);
+        setError(null);
+        setAnsweredFor(key);
+      })
+      .catch((exc: unknown) => {
+        if (!live) return;
+        setError(exc instanceof Error ? exc.message : String(exc));
+        setAnsweredFor(key);
+      });
+    return () => {
+      live = false;
+    };
+    // `key` holds everything the plot depends on
+  }, [key]);
+
+  const lines = answer === null ? [] : switchableLines(answer.payload);
+  const kept = answer === null ? null : withLines(answer.payload, off);
+  const html = useMemo(() => (draw !== null && kept !== null ? draw(kept) : ""), [draw, kept]);
+  return (
+    <section
+      className="popup-plot"
+      data-popup-plot={plot.name}
+      data-drawn={answeredFor !== "" && answeredFor === key ? "current" : "stale"}
+      title={plot.title}
+    >
+      <header className="popup-plot-name">{plot.name}</header>
+      {error !== null ? (
+        <pre className="run-error">{error}</pre>
+      ) : answer === null || draw === null ? (
+        <p className="dim">plotting…</p>
+      ) : kept === null ? (
+        <p className="dim">every line is switched off</p>
+      ) : (
+        <div className="popup-plot-drawing" dangerouslySetInnerHTML={{ __html: html }} />
+      )}
+      {lines.length > 0 && (
+        <div className="popup-row popup-lines">
+          {lines.map((line) => (
+            <button
+              key={line}
+              className="popup-chip"
+              data-popup-line={line}
+              aria-pressed={!off.includes(line)}
+              onClick={() => setOff((was) => (was.includes(line) ? was.filter((one) => one !== line) : [...was, line]))}
+            >
+              {line}
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
   );
 }
 

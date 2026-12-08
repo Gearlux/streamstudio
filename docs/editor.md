@@ -288,7 +288,10 @@ pictures and has no rerun form. A row never changes the selection, which is wher
 of its own — has **view** at the end of its line; a mapping or a list has **⤢**. Each opens a window over the canvas
 for that entry of that step: **view** draws it by the view (a signal as its spectrogram, its regions outlined), at the
 window's size, with its axes under it, its layers to switch (sets of boxes on, masks off until ticked) and the view's
-settings — tried in the window, never written; **⤢** shows the mapping as a tree whose branches fold. The windows stay
+settings — tried in the window, never written; **⤢** shows the mapping as a tree whose branches fold. An entry an
+installed package also PLOTS (a signal's PSD, power over time, constellation and I/Q trace) shows each plot under the
+drawing, and **view** is offered for an entry that has plots and no drawing view. The row **layers** switches the drawing
+and each plot on and off; a plot of several lines (I and Q) has a switch per line under it. The windows stay
 open while you run the next record, step or rerun a step, and show that run's entry each time — the title says which
 record. Drag one by its title, resize it by its corner, close it with ×; switching the side panel's tab leaves them,
 opening another graph closes them.

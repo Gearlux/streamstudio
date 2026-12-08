@@ -836,9 +836,39 @@ export interface DrawnView {
   layers: { name: string; kind: string; shown: boolean }[];
 }
 
-/** `GET api/runs/<run>/views?node=&side=` — the installed views that draw each entry of a traced snapshot. */
-export const viewsOf = (run: string, node: string, side: "input" | "output"): Promise<{ entries: Record<string, ViewOffer[]> }> =>
+/** A plot graph an installed package offers for an entry: its name and its contract's name. */
+export interface PlotOffer {
+  name: string;
+  title: string;
+}
+
+/** What draws each entry of a traced snapshot: the installed views (`entries`) and plot graphs (`plots`). */
+export interface ViewsOfEntries {
+  entries: Record<string, ViewOffer[]>;
+  plots: Record<string, PlotOffer[]>;
+}
+
+/** `GET api/runs/<run>/views?node=&side=` — the installed views and plot graphs that draw each entry of a traced snapshot. */
+export const viewsOf = (run: string, node: string, side: "input" | "output"): Promise<ViewsOfEntries> =>
   call("GET", `api/runs/${encodeURIComponent(run)}/views?${new URLSearchParams({ node, side }).toString()}`);
+
+/** What `POST api/runs/<run>/plot` is asked: one entry plotted by one installed plot graph. */
+export interface PlotAsk {
+  node: string;
+  entry: string;
+  plot: string;
+  side: "input" | "output";
+}
+
+/** A plot graph's answer: the plot in recordstream's JSON form (`payload`: series, scatter or table). */
+export interface PlottedEntry {
+  name: string;
+  payload: Json;
+}
+
+/** `POST api/runs/<run>/plot` — the entry plotted by the plot graph (`plots.plotted`). */
+export const drawPlot = (run: string, ask: PlotAsk): Promise<PlottedEntry> =>
+  call("POST", `api/runs/${encodeURIComponent(run)}/plot`, ask);
 
 /**
  * What `POST api/runs/<run>/view` is asked: one entry drawn by one view, with its settings, its size and the layers the

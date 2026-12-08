@@ -23,6 +23,7 @@ app, `streamstudio.app` (`mount_editor`, `editor_blueprint`, `page_blueprint`). 
 | `streamstudio/catalogue.py` | the helper process that lists every installed class (`python -P -m streamstudio.catalogue`) |
 | `streamstudio/layout.py` | the sidecar `<graph>.layout.yaml` (positions, groups, directions, sides) and the first layout |
 | `streamstudio/views.py` | a traced entry drawn by an installed drawing view: which views draw each entry, the drawing (recordstream's PNG), its axes and layers |
+| `streamstudio/plots.py` | a traced entry plotted by a plugin's plot graph (`PLOTS`): which plots read each entry, the plot run over it (`payload_json`), portail's drawer served |
 | `streamstudio/resolved.py` | a node as confluid delivers it: the node tab's text |
 | `streamstudio/vscode.py` | a file of the graph opened in VS Code on the editor's machine |
 | `streamstudio/lookups.py` | plugin lists (`streamstudio.plugins` entry points) |
@@ -434,6 +435,12 @@ there. The editor's part (`tests/test_graph_settings.py`):
   (`views.import_views`), never `load_configurables()`. Its popup is named by node, side and entry, never by a run: a
   new run, a step or a rerun redraws it, never closes it (`popups.drawnKey`); a view setting typed there is never
   written. (`tests/test_run_views.py`, `frontend/src/__tests__/popups.test.ts`)
+- **A traced entry's plots are a plugin's plot graphs** (`plots.plotted`, user decision 2026-12-08): a
+  `streamstudio.plugins` module's `PLOTS` names them; one is offered for an entry whose type is its contract's ONE input
+  and runs its ONE Stream over the snapshot, the entry in the input's place — the editor plots nothing of its own. The
+  page draws the answer with portail's `payloads.js` (`GET /api/plots/drawer.js`), never by the shapes of its arrays;
+  the drawing, each plot and each line are switched on the page alone. (`tests/test_run_plots.py`,
+  `frontend/src/__tests__/popups.test.ts`) arch: "A traced entry a view draws is drawn by recordstream, in a popup".
 
 ### The command line
 

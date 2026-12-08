@@ -273,3 +273,17 @@ picks nothing, and the page never asks again unbidden. A list never fails a requ
 than 20 s (`streamstudio.lookups.TIMEOUT_S`) answer no names and say why (`{"names": [], "reason": "ConnectionError:
 …"}`). The plugins' lists are read once per process; a plugin that fails to import is skipped with a warning naming
 it. The group is read from installed metadata — reinstall an editable plugin after adding the entry point.
+
+**A plugin's plots.** The same module may declare `PLOTS`: the plot graphs the run tab's view popup draws an entry by,
+each a graph file relative to the module's folder:
+
+```python
+# my_plugin/studio/__init__.py
+PLOTS = {"psd": "plots/psd.yaml", "constellation": "plots/constellation.yaml"}
+```
+
+A plot graph runs ONE `Stream` and says in its `GraphContract` what it reads — one input, an item type (`inputs:
+{input: Signal}`) — and the one plot it writes (`records: {psd: '*'}`, a `Series`, `Scatter` or `Table`). The popup of
+an entry of that type offers it: the editor runs the stream over the traced record with the entry in the input's place
+(`POST /api/runs/<run>/plot`) and the page draws the plot with portail's drawer. A name another plugin offered first
+keeps that plugin's graph, with a warning; a file that is not there is left out, with a warning naming it.
