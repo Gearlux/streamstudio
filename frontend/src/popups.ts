@@ -101,6 +101,29 @@ export function drawingShown(layers: { name: string; shown: boolean }[] | undefi
   return layers.some((layer) => switched[layer.name] ?? layer.shown);
 }
 
+/** One row of a drawing's legend: a type of a layer (a mask's class, with its `value`) and the colour it is drawn in. */
+export interface LegendRow {
+  label: Json;
+  value?: number;
+  colour: string;
+}
+
+/**
+ * The drawing's LEGEND, apart from the switches: each layer drawn now — as `switched`, else as the answer says — with
+ * what each of its colours stands for; the drawing itself and a layer with no colours are left out.
+ */
+export function legendOf(
+  layers: { name: string; kind: string; shown: boolean; colours?: LegendRow[] }[] | undefined,
+  switched: Record<string, boolean>,
+): { name: string; rows: LegendRow[] }[] {
+  return (layers ?? [])
+    .filter((layer) => layer.kind !== "base" && (switched[layer.name] ?? layer.shown) && (layer.colours ?? []).length > 0)
+    .map((layer) => ({ name: layer.name, rows: layer.colours ?? [] }));
+}
+
+/** What a row of a drawing's legend is named: its type's label, or `no label` for the boxes of a set without one. */
+export const swatchName = (label: Json | undefined): string => (label === null || label === undefined ? "no label" : String(label));
+
 /** The names of a plot's lines the person may switch: a series' lines when it has more than one, else none. */
 export function switchableLines(payload: Json): string[] {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload) || payload.payload !== "series") return [];

@@ -440,7 +440,9 @@ there. The editor's part (`tests/test_graph_settings.py`):
   and runs its ONE Stream over the snapshot, the entry in the input's place — the editor plots nothing of its own. The
   page draws the answer with portail's `payloads.js` (`GET /api/plots/drawer.js`), never by the shapes of its arrays;
   each plot and each line are switched on the page alone. The drawing's own picture is its first layer (`picture`):
-  switched off, recordstream draws its boxes and masks on black (`drawn_png(picture=False)`). (`tests/test_run_plots.py`,
+  switched off, recordstream draws its boxes and masks on black (`drawn_png(picture=False)`). Each box is drawn in its
+  TYPE's colour (recordstream's `Raster.box_colours`), and each layer's `colours` are recordstream's `Raster.legend` —
+  the editor keeps no palette — shown as a legend BESIDE the drawing, never among the layers' switches (`popups.legendOf`). (`tests/test_run_plots.py`,
   `frontend/src/__tests__/popups.test.ts`) arch: "A traced entry a view draws is drawn by recordstream, in a popup".
 
 ### The command line

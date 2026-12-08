@@ -833,7 +833,8 @@ export interface DrawnView {
   y: DrawnAxis;
   low: number | null;
   high: number | null;
-  layers: { name: string; kind: string; shown: boolean }[];
+  /** Each layer, the drawing first; a set's or a mask's `colours` say what each colour on it stands for. */
+  layers: { name: string; kind: string; shown: boolean; colours?: { label: Json; value?: number; colour: string }[] }[];
 }
 
 /** A plot graph an installed package offers for an entry: its name and its contract's name. */

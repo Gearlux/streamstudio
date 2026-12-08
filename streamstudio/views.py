@@ -146,11 +146,12 @@ def drawn(
     recordstream's drawing (``views.drawn_png``: one whose two axes share a unit keeps its shape inside them).
 
     Answers ``{view, entry, png, width, height, x, y, low, high, layers}``: ``png`` a ``data:`` address, ``x`` / ``y``
-    the axes (:func:`_axis`), ``low`` / ``high`` the range its colours span, ``layers`` ``[{name, kind, shown}]`` —
-    the drawing itself first (:data:`PICTURE_LAYER`: switched off, what lies on it is drawn on black), then each set
-    of boxes or mask lying on it, drawn as ``layers`` switches it (``{layer: shown}``) and, one it does not name, a set
-    of boxes shown and a mask not (:func:`layer_shown`). A setting the view refuses, and an entry it cannot
-    draw, are a ``ValueError`` in the view's words."""
+    the axes (:func:`_axis`), ``low`` / ``high`` the range its colours span, ``layers`` ``[{name, kind, shown,
+    colours}]`` — the drawing itself first (:data:`PICTURE_LAYER`: switched off, what lies on it is drawn on black),
+    then each set of boxes or mask lying on it, drawn as ``layers`` switches it (``{layer: shown}``) and, one it does
+    not name, a set of boxes shown and a mask not (:func:`layer_shown`), with the colour each of its types is drawn in
+    (``colours``, recordstream's ``Raster.legend``: ``[{label, colour}]``, a mask's with each class's ``value``). A
+    setting the view refuses, and an entry it cannot draw, are a ``ValueError`` in the view's words."""
     cls = _view_class(record, entry, view)
     try:
         built: View = cls(entry=entry, **dict(settings or {}))
@@ -168,6 +169,7 @@ def drawn(
     except (ViewError, TypeError, ValueError) as refused:  # a setting the view reads only as it draws, too
         raise ValueError(f"{cls.__name__}: {refused}") from refused
     raster = picture.raster
+    legend = raster.legend()
     rows, cols = raster.data.shape[:2]
     return {
         "view": cls.__name__,
@@ -181,7 +183,15 @@ def drawn(
         "high": raster.high,
         "layers": [
             {"name": PICTURE_LAYER, "kind": PICTURE_KIND, "shown": bool(switched.get(PICTURE_LAYER, True))},
-            *({"name": one.name, "kind": one.kind, "shown": layer_shown(one, switched)} for one in raster.overlays),
+            *(
+                {
+                    "name": one.name,
+                    "kind": one.kind,
+                    "shown": layer_shown(one, switched),
+                    "colours": legend.get(one.name, []),
+                }
+                for one in raster.overlays
+            ),
         ],
     }
 

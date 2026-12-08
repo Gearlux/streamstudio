@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 from confluid import configurable
 from recordstream.describe import Field
-from recordstream.items import Boxes, Label, NDArrayItem, Record
+from recordstream.items import Boxes, Label, NDArrayItem, Record, register_item
 from recordstream.payloads import Axis, Overlay, Raster
 from recordstream.views import View
 
@@ -163,6 +163,74 @@ class TestThePictureIsALayer:
         assert hidden["png"] != shown["png"]
         assert (hidden["x"], hidden["high"]) == (shown["x"], shown["high"])
         assert hidden["layers"][0] == {"name": "picture", "kind": "base", "shown": False}
+
+
+@register_item
+class Marked(NDArrayItem):
+    """A plane with boxes of three types lying on it, in two sets."""
+
+
+@configurable(category="view")
+class MarkedView(View):
+    """A marked plane, with its two sets of boxes: ``truth`` (an SSB) and ``blocks`` (a PDCCH and an SSB).
+
+    Args:
+        entry: The entry to draw.
+    """
+
+    @classmethod
+    def draws(cls, field: Field) -> bool:
+        return field.type == Marked.__name__
+
+    def render(self, record: Record, *, size: Any = None) -> Raster:
+        plane = np.asarray(record[self.entry or "marked"], dtype=np.float32)
+        return Raster(
+            data=plane,
+            kind="values",
+            low=0.0,
+            high=1.0,
+            overlays=[
+                Overlay(
+                    name="truth", boxes=np.array([[0.0, 0.0, 4.0, 4.0]]), canvas=(16, 16), columns={"label": ["NR_SSB"]}
+                ),
+                Overlay(
+                    name="blocks",
+                    boxes=np.array([[0.0, 8.0, 4.0, 12.0], [8.0, 8.0, 12.0, 12.0]]),
+                    canvas=(16, 16),
+                    columns={"label": ["NR_PDCCH", "NR_SSB"]},
+                ),
+            ],
+        )
+
+
+class TestEachTypeIsOneColour:
+    """A box is drawn in its TYPE's colour, the same in every set — and the answer says each layer's colours."""
+
+    RECORD = {"marked": Marked(np.zeros((16, 16), dtype=np.float32))}
+
+    def _pixel(self, answer: Dict[str, Any], x: int, y: int) -> str:
+        import base64
+        import io
+
+        from PIL import Image
+
+        png = base64.b64decode(answer["png"].split(",", 1)[1])
+        return "#%02x%02x%02x" % Image.open(io.BytesIO(png)).convert("RGB").getpixel((x, y))
+
+    def test_each_layer_says_its_types_colours_and_a_type_is_one_colour_in_both_sets(self) -> None:
+        answer = views_module.drawn(self.RECORD, "marked", "MarkedView", width=16, height=16)
+        truth, blocks = answer["layers"][1:]
+        (ssb,) = truth["colours"]
+        colours = {one["label"]: one["colour"] for one in blocks["colours"]}
+        assert ssb["label"] == "NR_SSB" and colours["NR_SSB"] == ssb["colour"] != colours["NR_PDCCH"]
+        assert self._pixel(answer, 0, 8) == colours["NR_PDCCH"] and self._pixel(answer, 8, 8) == colours["NR_SSB"]
+
+    def test_a_set_switched_off_changes_no_other_set_s_colours(self) -> None:
+        shown = views_module.drawn(self.RECORD, "marked", "MarkedView", width=16, height=16)
+        hidden = views_module.drawn(self.RECORD, "marked", "MarkedView", width=16, height=16, layers={"truth": False})
+        assert hidden["layers"][2]["colours"] == shown["layers"][2]["colours"]
+        assert self._pixel(hidden, 0, 0) == self._pixel(shown, 2, 2) != self._pixel(shown, 0, 0)  # truth not drawn
+        assert self._pixel(hidden, 0, 8) == self._pixel(shown, 0, 8)
 
 
 class TestWhatIsRefused:

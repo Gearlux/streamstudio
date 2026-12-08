@@ -288,7 +288,8 @@ pictures and has no rerun form. A row never changes the selection, which is wher
 of its own — has **view** at the end of its line; a mapping or a list has **⤢**. Each opens a window over the canvas
 for that entry of that step: **view** draws it by the view (a signal as its spectrogram, its regions outlined), at the
 window's size, with its axes under it, its layers to switch (the picture itself — untick it and the boxes lie on
-black — sets of boxes on, masks off until ticked; with every layer off the drawing is hidden) and the view's
+black — sets of boxes on, masks off until ticked; with every layer off the drawing is hidden; each box is drawn in
+its type's colour, named in a legend beside the drawing for each layer drawn) and the view's
 settings — tried in the window, never written; **⤢** shows the mapping as a tree whose branches fold. An entry an
 installed package also PLOTS (a signal's PSD, power over time, constellation and I/Q trace) shows each plot under the
 drawing, and **view** is offered for an entry that has plots and no drawing view. The row **plots** switches each plot

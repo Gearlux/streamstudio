@@ -30,6 +30,9 @@ All notable changes to this project are documented here. The format follows
   with its flow (recordstream's compute backends).
 
 ### Changed
+- **The view popup draws each box in its type's colour** (recordstream's), the same in every set and every record,
+  and a legend beside the drawing names each type of each layer drawn — a mask's classes too — apart from the layers'
+  switches; the answer's `layers` carry `colours` ([docs/api.md](docs/api.md)).
 - **The graph model and its edits are recordstream's**: `streamstudio.document` keeps `Document` only, now a
   subclass of `recordstream.flow.document.Graph`. `derive`, `check`, `Model`, `Node`, `Wire`, `Problem` and the other
   model names are imported from `recordstream.flow.document`; `layout.rename_key` is `rename_key` there. `Document`

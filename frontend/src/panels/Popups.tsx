@@ -18,7 +18,7 @@
  * outside the side panel, so switching the panel's tab leaves it open.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
+import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { drawPlot, drawView, viewsOf, type DrawnView, type PlotOffer, type PlottedEntry, type Run, type ViewOffer } from "../api";
 import { payloadDrawer } from "../drawer";
 import { ranOn } from "../host";
@@ -29,10 +29,12 @@ import {
   drawnKey,
   isTree,
   layerOn,
+  legendOf,
   plotKey,
   settingValue,
   startingPlace,
   summaryIn,
+  swatchName,
   switchableLines,
   withLines,
   withPrefix,
@@ -218,6 +220,7 @@ function ViewBody({ popup, run }: { popup: Popup; run: Run | null }) {
   }, [offer, typed]);
   // the drawing is asked for while one of its layers is on: the picture, a set of boxes, a mask
   const pictured = offer !== undefined && drawingShown(drawn?.layers, layers);
+  const legend = legendOf(drawn?.layers, layers);
   const key = offer && present && pictured ? drawnKey(run, popup.node, offer.name, settings, layers, size) : "";
 
   useEffect(() => {
@@ -286,17 +289,39 @@ function ViewBody({ popup, run }: { popup: Popup; run: Run | null }) {
           )}
         </div>
       )}
-      <div className="popup-picture" ref={box} hidden={present && offers !== null && !pictured}>
-        {!present ? (
-          <p className="dim">
-            {run === null ? "Run a record to draw it." : `This run has no ${popup.side} entry ${popup.entry} at ${popup.node}.`}
-          </p>
-        ) : offers !== null && offers.length === 0 ? (
-          <p className="dim">No installed view draws {popup.entry} in this run.</p>
-        ) : drawn !== null ? (
-          <img data-popup-picture alt={`${popup.entry} drawn by ${drawn.view}`} src={drawn.png} />
-        ) : (
-          <p className="dim">drawing…</p>
+      <div className="popup-stage" hidden={present && offers !== null && !pictured}>
+        <div className="popup-picture" ref={box}>
+          {!present ? (
+            <p className="dim">
+              {run === null ? "Run a record to draw it." : `This run has no ${popup.side} entry ${popup.entry} at ${popup.node}.`}
+            </p>
+          ) : offers !== null && offers.length === 0 ? (
+            <p className="dim">No installed view draws {popup.entry} in this run.</p>
+          ) : drawn !== null ? (
+            <img data-popup-picture alt={`${popup.entry} drawn by ${drawn.view}`} src={drawn.png} />
+          ) : (
+            <p className="dim">drawing…</p>
+          )}
+        </div>
+        {drawn !== null && present && legend.length > 0 && (
+          <aside className="popup-legend" data-popup-legend title="what each colour on the drawing stands for">
+            {legend.map((one) => (
+              <div key={one.name} className="popup-legend-layer" data-popup-legend-layer={one.name}>
+                <div className="popup-legend-name">{one.name}</div>
+                {one.rows.map((row) => (
+                  <div
+                    key={String(row.value ?? row.label)}
+                    className="popup-legend-row"
+                    data-popup-legend-row={swatchName(row.label)}
+                    style={{ "--swatch": row.colour } as CSSProperties}
+                    title={`${swatchName(row.label)} in ${one.name}: drawn in ${row.colour}`}
+                  >
+                    {swatchName(row.label)}
+                  </div>
+                ))}
+              </div>
+            ))}
+          </aside>
         )}
       </div>
       {error && present && <pre className="run-error">{error}</pre>}

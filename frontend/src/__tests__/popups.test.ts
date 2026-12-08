@@ -7,12 +7,14 @@ import {
   drawnKey,
   isTree,
   layerOn,
+  legendOf,
   opened,
   plotKey,
   popupId,
   raised,
   settingValue,
   summaryIn,
+  swatchName,
   switchableLines,
   withLines,
   withPrefix,
@@ -143,5 +145,43 @@ describe("a view popup's plots and layers", () => {
     expect(withLines(series, [])).toBe(series);
     expect(withLines(series, ["I"])).toEqual({ ...series, lines: [{ name: "I", values: [null, null] }, series.lines[1]] });
     expect(withLines(series, ["I", "Q"])).toBeNull();
+  });
+});
+
+describe("a layer's swatches name its types", () => {
+  it("by the label, and the boxes of a set without one as `no label`", () => {
+    expect(swatchName("NR_SSB")).toBe("NR_SSB");
+    expect(swatchName(3)).toBe("3");
+    expect(swatchName(null)).toBe("no label");
+    expect(swatchName(undefined)).toBe("no label");
+  });
+});
+
+describe("the legend stands apart from the switches", () => {
+  const layers = [
+    { name: "picture", kind: "base", shown: true },
+    { name: "bands", kind: "boxes", shown: true, colours: [{ label: "5GNR", colour: "#ffffff" }] },
+    {
+      name: "blocks",
+      kind: "boxes",
+      shown: true,
+      colours: [
+        { label: "NR_SSB", colour: "#f58231" },
+        { label: "NR_PDCCH", colour: "#ffd8b1" },
+      ],
+    },
+    { name: "mask", kind: "mask", shown: false, colours: [{ value: 1, label: "PSS", colour: "#ff7f0e" }] },
+  ];
+
+  it("names each type of each layer drawn, the drawing itself left out", () => {
+    expect(legendOf(layers, {}).map((one) => [one.name, one.rows.map((row) => row.label)])).toEqual([
+      ["bands", ["5GNR"]],
+      ["blocks", ["NR_SSB", "NR_PDCCH"]],
+    ]);
+  });
+
+  it("follows the switches: a layer switched off leaves it, a mask switched on joins it", () => {
+    expect(legendOf(layers, { blocks: false, mask: true }).map((one) => one.name)).toEqual(["bands", "mask"]);
+    expect(legendOf(undefined, {})).toEqual([]);
   });
 });
