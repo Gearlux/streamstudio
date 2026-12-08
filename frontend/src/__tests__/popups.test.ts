@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Run } from "../api";
 import {
-  PICTURE_LAYER,
   axisLine,
   closed,
+  drawingShown,
   drawnKey,
   isTree,
   layerOn,
@@ -118,10 +118,22 @@ describe("a view popup's plots and layers", () => {
     expect(plotKey(null, "stream.ops[0]", "psd")).toBe("");
   });
 
-  it("shows the drawing and every plot until the person switches one off", () => {
-    expect(layerOn({}, PICTURE_LAYER)).toBe(true);
+  it("shows every plot until the person switches one off", () => {
+    expect(layerOn({}, "psd")).toBe(true);
     expect(layerOn({ psd: false }, "psd")).toBe(false);
     expect(layerOn({ psd: false }, "power")).toBe(true);
+  });
+
+  it("draws the drawing while its picture or a layer on it is on", () => {
+    const listed = [
+      { name: "picture", shown: true },
+      { name: "bands", shown: true },
+      { name: "mask", shown: false },
+    ];
+    expect(drawingShown(undefined, {})).toBe(true);
+    expect(drawingShown(listed, { picture: false })).toBe(true); // the bands, on black
+    expect(drawingShown(listed, { picture: false, bands: false })).toBe(false);
+    expect(drawingShown(listed, { picture: false, bands: false, mask: true })).toBe(true);
   });
 
   it("switches a series' lines, keeping each line's place so its colour stays", () => {

@@ -439,7 +439,8 @@ there. The editor's part (`tests/test_graph_settings.py`):
   `streamstudio.plugins` module's `PLOTS` names them; one is offered for an entry whose type is its contract's ONE input
   and runs its ONE Stream over the snapshot, the entry in the input's place — the editor plots nothing of its own. The
   page draws the answer with portail's `payloads.js` (`GET /api/plots/drawer.js`), never by the shapes of its arrays;
-  the drawing, each plot and each line are switched on the page alone. (`tests/test_run_plots.py`,
+  each plot and each line are switched on the page alone. The drawing's own picture is its first layer (`picture`):
+  switched off, recordstream draws its boxes and masks on black (`drawn_png(picture=False)`). (`tests/test_run_plots.py`,
   `frontend/src/__tests__/popups.test.ts`) arch: "A traced entry a view draws is drawn by recordstream, in a popup".
 
 ### The command line

@@ -9,8 +9,8 @@
  *   asks again whenever the run, the node's generation, a setting, a layer or its size changes (`drawnKey`). Under
  *   the drawing it shows the entry's PLOTS — the plot graphs an installed package offers for its type, run over the
  *   entry (`POST api/runs/<run>/plot`) and drawn by portail's drawer — each asked again for each run (`plotKey`).
- *   The `layers` row switches the drawing and each plot on and off (`data-popup-show`), the drawing's boxes and
- *   masks, and a plot's lines.
+ *   The drawing's `layers` switch its picture (a spectrogram: off, its boxes lie on black), its boxes and its
+ *   masks; the `plots` row switches each plot on and off (`data-popup-show`), and a plot's lines under it.
  * - A TREE popup (`data-popup-kind="tree"`) opens a mapping or a list — the trace's own summary of it, arrays
  *   summarised — as a tree whose branches fold.
  *
@@ -24,8 +24,8 @@ import { payloadDrawer } from "../drawer";
 import { ranOn } from "../host";
 import type { Json } from "../model";
 import {
-  PICTURE_LAYER,
   axisLine,
+  drawingShown,
   drawnKey,
   isTree,
   layerOn,
@@ -175,7 +175,7 @@ function useBoxSize(box: React.RefObject<HTMLDivElement | null>): [number, numbe
 function ViewBody({ popup, run }: { popup: Popup; run: Run | null }) {
   const [offers, setOffers] = useState<ViewOffer[] | null>(null);
   const [plots, setPlots] = useState<PlotOffer[]>([]);
-  /** The drawing and the plots the person switched on or off (`layerOn`: the rest are shown). */
+  /** The plots the person switched on or off (`layerOn`: the rest are shown). */
   const [shown, setShown] = useState<Record<string, boolean>>({});
   const [view, setView] = useState(popup.view ?? "");
   const [typed, setTyped] = useState<Record<string, string>>({});
@@ -216,7 +216,8 @@ function ViewBody({ popup, run }: { popup: Popup; run: Run | null }) {
     }
     return sent;
   }, [offer, typed]);
-  const pictured = offer !== undefined && layerOn(shown, PICTURE_LAYER);
+  // the drawing is asked for while one of its layers is on: the picture, a set of boxes, a mask
+  const pictured = offer !== undefined && drawingShown(drawn?.layers, layers);
   const key = offer && present && pictured ? drawnKey(run, popup.node, offer.name, settings, layers, size) : "";
 
   useEffect(() => {
@@ -266,10 +267,10 @@ function ViewBody({ popup, run }: { popup: Popup; run: Run | null }) {
           </select>
         </label>
       )}
-      {present && offers !== null && (offers.length > 0 || plots.length > 0) && (
+      {present && plots.length > 0 && (
         <div className="popup-row popup-shown" data-popup-shown>
-          layers
-          {[...(offers.length > 0 ? [{ name: PICTURE_LAYER, title: `${offer?.name ?? "view"}: the drawing` }] : []), ...plots].map(
+          plots
+          {plots.map(
             (layer) => (
               <button
                 key={layer.name}
@@ -310,7 +311,7 @@ function ViewBody({ popup, run }: { popup: Popup; run: Run | null }) {
           )}
         </div>
       )}
-      {drawn !== null && pictured && drawn.layers.length > 0 && (
+      {drawn !== null && present && drawn.layers.length > 0 && (
         <div className="popup-row popup-layers" data-popup-layers>
           layers
           {drawn.layers.map((layer) => (
@@ -318,7 +319,7 @@ function ViewBody({ popup, run }: { popup: Popup; run: Run | null }) {
               <input
                 type="checkbox"
                 data-popup-layer={layer.name}
-                checked={layer.shown}
+                checked={layers[layer.name] ?? layer.shown}
                 onChange={(event) => {
                   const shown = event.target.checked;
                   setLayers((was) => ({ ...was, [layer.name]: shown }));

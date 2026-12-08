@@ -15,7 +15,8 @@ All notable changes to this project are documented here. The format follows
 - **Plots in the view popup**: an installed package names its plot graphs in its `streamstudio.plugins` module's
   `PLOTS`; an entry of the type a plot graph reads shows each plot under its drawing (a signal's PSD, power,
   constellation, I/Q trace), run over the traced entry and drawn by portail's drawer (needs portail 0.1.0a4, the first
-  with `payloads.js`). The **layers** row switches the drawing and each plot on and off, a plot's lines under it. Routes
+  with `payloads.js`). The **plots** row switches each plot on and off, a plot's lines under it; the drawing's own
+  **picture** is a layer beside its boxes and masks — unticked, the boxes lie on black. Routes
   `POST /api/runs/<run>/plot`, `GET /api/plots/drawer.js` ([docs/settings.md](docs/settings.md)).
 - **next record in the run tab**: runs the record after the one in the record box, the box following, pausing where
   Run would. Not offered where the host's record runs.

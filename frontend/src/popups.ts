@@ -7,8 +7,8 @@
  * stays open while the person runs the next record, steps or reruns a node, and shows that run's entry each time:
  * `drawnKey` changes with the run and the node's generation, and the view popup asks again. A view popup also shows
  * the entry's PLOTS — the plot graphs an installed package offers for its type (`POST api/runs/<run>/plot`), drawn by
- * portail's drawer — and switches each, and the drawing itself, on and off (`layerOn`), a series' lines too
- * (`withLines`).
+ * portail's drawer — and switches each on and off (`layerOn`), a series' lines too (`withLines`); the drawing's own
+ * picture is one of its layers, beside its boxes and masks (`drawingShown`).
  */
 import type { DrawnAxis, Run } from "./api";
 import type { Json } from "./model";
@@ -87,14 +87,19 @@ export function plotKey(run: Run | null, node: string, plot: string): string {
   return run === null ? "" : JSON.stringify([run.run, run.generations[node] ?? 0, plot]);
 }
 
-/** The layer a view popup's drawing is switched by, beside its plots' names. */
-export const PICTURE_LAYER = "picture";
+/** Whether a plot of a view popup is shown: as the person switched it, else shown. */
+export const layerOn = (switched: Record<string, boolean>, layer: string): boolean => switched[layer] ?? true;
 
 /**
- * Whether a layer of a view popup is shown — the drawing (`PICTURE_LAYER`) or a plot: as the person switched it, else
- * shown.
+ * Whether a view popup's drawing is drawn at all: while one of its layers is shown — the picture itself (`picture`,
+ * the server lists it first), a set of boxes, a mask — each as the person switched it (`switched`), else as the last
+ * drawing listed it. Before the first drawing it is drawn. With every layer off there is nothing to draw: the drawing
+ * is hidden and asked for no more until a layer is switched on.
  */
-export const layerOn = (switched: Record<string, boolean>, layer: string): boolean => switched[layer] ?? true;
+export function drawingShown(layers: { name: string; shown: boolean }[] | undefined, switched: Record<string, boolean>): boolean {
+  if (layers === undefined || layers.length === 0) return true;
+  return layers.some((layer) => switched[layer.name] ?? layer.shown);
+}
 
 /** The names of a plot's lines the person may switch: a series' lines when it has more than one, else none. */
 export function switchableLines(payload: Json): string[] {

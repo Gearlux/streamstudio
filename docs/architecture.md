@@ -2110,9 +2110,13 @@ on/off the layers"): a package names its plot graphs in its `streamstudio.plugin
 place, every other entry of that type left out — the editor runs the package's graph, it plots nothing itself. The page
 draws the answer with portail's `payloads.js`, served beside the editor's routes (`GET /api/plots/drawer.js`): a host
 that mounts the editor serves no portail file under the editor's address; the page gives the script the `escape` it
-reads from portail's shell when no shell is loaded, and styles what it writes in its own colours. The **layers** row
-switches the drawing and each plot (`popups.layerOn`), a plot's lines are switched under it (`popups.withLines`, a line
-switched off drawn as gaps so the others keep their colours); a switch is the page's alone and asks nothing again.
+reads from portail's shell when no shell is loaded, and styles what it writes in its own colours. The **plots** row
+switches each plot (`popups.layerOn`), a plot's lines are switched under it (`popups.withLines`, a line switched off
+drawn as gaps so the others keep their colours); a switch is the page's alone and asks nothing again. The drawing's own
+picture is a LAYER of it, listed first (`picture`, kind `base`) beside its boxes and masks, as rederai's data page
+lists it (user report: "I can't hide the picture"): switched off, recordstream draws the layers shown on black
+(`drawn_png(picture=False)`), the axes and range unchanged; with every layer off the drawing is hidden and asked for no
+more (`popups.drawingShown`).
 
 **What you may change.** Which plots start switched on, how they are laid out. What must hold: a plot is the package's
 graph run over the entry, drawn by portail's drawer from its JSON form — never a plot of the editor's own, never drawn by

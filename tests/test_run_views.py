@@ -141,7 +141,7 @@ class TestTheEntryDrawn:
         assert answer["png"].startswith("data:image/png;base64,")
         assert (answer["width"], answer["height"]) == (16, 4)
         assert answer["x"] == {"label": "time", "unit": "s", "start": 0.0, "end": pytest.approx(0.016)}
-        assert answer["layers"] == []
+        assert answer["layers"] == [{"name": "picture", "kind": "base", "shown": True}]
 
     def test_a_setting_changes_the_drawing(self, client: Any) -> None:
         answer = _view(client, _run(client), node=NODE, entry="wave", view="WaveView", settings={"rows": 2}).get_json()
@@ -151,6 +151,18 @@ class TestTheEntryDrawn:
         first = _view(client, _run(client, record=0), node=NODE, entry="wave", view="WaveView").get_json()
         second = _view(client, _run(client, record=1), node=NODE, entry="wave", view="WaveView").get_json()
         assert second["high"] == pytest.approx(2 * first["high"])
+
+
+class TestThePictureIsALayer:
+    def test_switched_off_the_drawing_is_black_and_keeps_its_axes(self, client: Any) -> None:
+        run = _run(client)
+        shown = _view(client, run, node=NODE, entry="wave", view="WaveView", width=16, height=4).get_json()
+        hidden = _view(
+            client, run, node=NODE, entry="wave", view="WaveView", width=16, height=4, layers={"picture": False}
+        ).get_json()
+        assert hidden["png"] != shown["png"]
+        assert (hidden["x"], hidden["high"]) == (shown["x"], shown["high"])
+        assert hidden["layers"][0] == {"name": "picture", "kind": "base", "shown": False}
 
 
 class TestWhatIsRefused:

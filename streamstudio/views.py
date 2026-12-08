@@ -28,6 +28,10 @@ from streamstudio import palette
 MOST_CELLS = 4096
 #: A popup's drawing when nothing asks another size: ``(width, height)`` cells.
 DEFAULT_CELLS = (640, 480)
+#: The layer the drawing ITSELF is switched by — a spectrogram under its boxes — listed first, with its kind. Switched
+#: off, what lies on it is drawn on black.
+PICTURE_LAYER = "picture"
+PICTURE_KIND = "base"
 
 _IMPORTED: Dict[str, bool] = {}  # class path → imported (or tried) once in this process
 _LOCK = threading.Lock()
@@ -143,8 +147,9 @@ def drawn(
 
     Answers ``{view, entry, png, width, height, x, y, low, high, layers}``: ``png`` a ``data:`` address, ``x`` / ``y``
     the axes (:func:`_axis`), ``low`` / ``high`` the range its colours span, ``layers`` ``[{name, kind, shown}]`` —
-    each set of boxes or mask lying on it, drawn as ``layers`` switches it (``{layer: shown}``) and, one it does not
-    name, a set of boxes shown and a mask not (:func:`layer_shown`). A setting the view refuses, and an entry it cannot
+    the drawing itself first (:data:`PICTURE_LAYER`: switched off, what lies on it is drawn on black), then each set
+    of boxes or mask lying on it, drawn as ``layers`` switches it (``{layer: shown}``) and, one it does not name, a set
+    of boxes shown and a mask not (:func:`layer_shown`). A setting the view refuses, and an entry it cannot
     draw, are a ``ValueError`` in the view's words."""
     cls = _view_class(record, entry, view)
     try:
@@ -154,7 +159,11 @@ def drawn(
     try:
         switched = dict(layers or {})
         picture = drawn_png(
-            built, dict(record), size=_cells(width, height), shown=lambda overlay: layer_shown(overlay, switched)
+            built,
+            dict(record),
+            size=_cells(width, height),
+            shown=lambda overlay: layer_shown(overlay, switched),
+            picture=bool(switched.get(PICTURE_LAYER, True)),
         )
     except (ViewError, TypeError, ValueError) as refused:  # a setting the view reads only as it draws, too
         raise ValueError(f"{cls.__name__}: {refused}") from refused
@@ -171,9 +180,10 @@ def drawn(
         "low": raster.low,
         "high": raster.high,
         "layers": [
-            {"name": one.name, "kind": one.kind, "shown": layer_shown(one, switched)} for one in raster.overlays
+            {"name": PICTURE_LAYER, "kind": PICTURE_KIND, "shown": bool(switched.get(PICTURE_LAYER, True))},
+            *({"name": one.name, "kind": one.kind, "shown": layer_shown(one, switched)} for one in raster.overlays),
         ],
     }
 
 
-__all__ = ["DEFAULT_CELLS", "MOST_CELLS", "drawn", "import_views", "layer_shown", "views_of"]
+__all__ = ["DEFAULT_CELLS", "MOST_CELLS", "PICTURE_LAYER", "drawn", "import_views", "layer_shown", "views_of"]
