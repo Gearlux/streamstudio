@@ -195,7 +195,9 @@ The Run asked the host for its record and set its fill on `mask` (`Threshold` ha
 
 The host shows the page in an `<iframe>` of its own page, `?embed=1` added to the link: the menus and every function
 stay; the streamstudio logo goes (the host's page says what app this is), the side panel is narrower and the minimap
-is off until View ▸ Minimap. The page and the host then talk through `postMessage`, same origin only, and the page
+is off until View ▸ Minimap. The page follows the theme of the host's page — its `<html data-theme="light|dark">`, as it
+changes — and shows no theme switch of its own; a host page without one leaves the page its own theme. The page and
+the host then talk through `postMessage`, same origin only, and the page
 listens to its own parent window only:
 
 ```html

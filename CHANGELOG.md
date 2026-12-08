@@ -7,6 +7,9 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **A light theme, and auto**: the menu bar's switch picks auto (the browser's own), light or dark, kept in the browser
+  (`streamstudio:theme`). In a host's panel or tab the page follows the host page's `<html data-theme>` as it changes
+  and shows no switch.
 - **A host offers values under a setting**: the host message `choices` (`{graph, choices: {<parameter>: [{value,
   label}]}}`) lists them under the field, the one the setting holds pressed. A pick is the value typed and committed
   as any other; nothing is written by the offer. The field keeps its free text and its folder or file chooser.

@@ -157,6 +157,10 @@ A menu bar across the top, the canvas in the middle, a side panel on the right w
 YAML as the editor holds it), **node** (the selected card in full, below), **settings** (a form of every node on the level the canvas shows — of the graph's
 `app:` fields when it declares them, [below](settings.md#settings-a-graphs-app-fields)) and **run**.
 
+**The theme** is auto, light or dark, chosen by the switch at the right of the menu bar and kept in the browser; auto is
+the browser's own, followed as it changes. The cards' kind colours, the wires' colours and the run states are the same
+in both.
+
 **The node tab** shows the selected card with the values a run is handed — the graph read the way a run reads it,
 stopped before anything is built: every `!ref:` is its value (a card wired in is written out in full where it is
 used), every `${…}` is filled in, a top-level key reaches the parameters of its name, the settings file and the ticked

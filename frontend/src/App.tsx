@@ -259,6 +259,7 @@ import {
 } from "./recovery";
 import { nextNode } from "./run";
 import { mountServerButtons, shellServed, wantsServerButtons } from "./shell";
+import { chooseTheme, THEME_CHOICES, useTheme } from "./theme";
 import { addableSpecs } from "./sidebar";
 import { sourceSlots, type Slot } from "./slots";
 import { selectedAnchor, spotBeside, stepName, uniqueName } from "./steps";
@@ -441,6 +442,8 @@ function Editor() {
   const [shell, setShell] = useState(false);
   const ownServer = wantsServerButtons(shell, embed, host === null ? null : host.name);
   const serverButtons = useRef<HTMLSpanElement>(null);
+  /** The page's theme (`theme.ts`): the standalone editor's switch sets it; in a host's frame the host's decides. */
+  const theme = useTheme();
   useEffect(() => {
     if (!ownServer || serverButtons.current === null) return;
     return mountServerButtons(serverButtons.current);
@@ -3024,6 +3027,22 @@ function Editor() {
               >
                 Run all…
               </button>
+            )}
+            {/* the page's theme — auto, light, dark — on the standalone editor; a host's page decides its own frames' */}
+            {ownServer && !theme.hosted && (
+              <span className="theme-switch" data-theme-switch title="the page's theme: automatic follows the browser's own">
+                {THEME_CHOICES.map((choice) => (
+                  <button
+                    key={choice}
+                    type="button"
+                    data-theme-choice={choice}
+                    className={theme.choice === choice ? "lit" : undefined}
+                    onClick={() => chooseTheme(choice)}
+                  >
+                    {choice}
+                  </button>
+                ))}
+              </span>
             )}
             {/* ↻ and ⏻ of the standalone editor's own server: the serving framework's shell fills this (`shell.ts`) */}
             {ownServer && <span className="server-buttons" data-server-buttons ref={serverButtons} />}

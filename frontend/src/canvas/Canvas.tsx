@@ -655,7 +655,7 @@ export function Canvas({
         >
           <Background gap={20} />
           <Controls />
-          {showMinimap && <MiniMap pannable zoomable bgColor="#181822" nodeColor="#3949ab" maskColor="rgba(0, 0, 0, 0.55)" />}
+          {showMinimap && <MiniMap pannable zoomable bgColor="var(--minimap-bg)" nodeColor="#3949ab" maskColor="var(--minimap-mask)" />}
         </ReactFlow>
       </SidesContext.Provider>
       </DownContext.Provider>

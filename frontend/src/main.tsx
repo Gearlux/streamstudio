@@ -1,6 +1,10 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { startTheme } from "./theme";
+
+// The theme before the first draw, so the page never shows the other one first.
+startTheme();
 
 /** Tell the server's log what the page failed at, and show it in the page: a page that fails to draw is white. */
 function report(kind: string, exc: unknown): void {
