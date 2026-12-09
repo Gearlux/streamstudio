@@ -44,6 +44,7 @@ import {
   numberListText,
   numberOrText,
   numberOrTextValue,
+  pairEntry,
   pairValue,
   parseMapRows,
   parseMetadata,
@@ -616,7 +617,7 @@ const endText = (value: number | undefined): string => (value === undefined ? ""
 
 /**
  * A fixed count of numbers — a `(min, max)` pair, a three-number shape: that many boxes, committed together as one
- * list when any is left. When the value under it
+ * list when any is left and every one holds a number (`pickers.pairEntry`); a box left empty waits for the others. When the value under it
  * changes, a box the person is typing into keeps what they typed (`pickers.followPair`); the commits go out one after
  * the other, so a `[min, old max]` and the `[min, max]` typed right after reach the editor in that order.
  */
@@ -653,11 +654,9 @@ function PairWidget({
   const sending = useRef<Promise<unknown>>(Promise.resolve());
   const leave = () => {
     const sent = [...draft];
-    const numbers = sent.map((text) => Number(text));
-    const fits = numbers.every(
-      (value, i) => sent[i].trim() !== "" && Number.isFinite(value) && (ends[i].type === "number" || Number.isInteger(value)),
-    );
-    if (!fits) return setDraft((now) => followPair(now, sent, followed.current));
+    const numbers = pairEntry(sent, ends);
+    if (numbers === "wait") return; // a box still empty: the typed ones stay until the pair is whole
+    if (numbers === "refuse") return setDraft((now) => followPair(now, sent, followed.current));
     sending.current = sending.current.then(async () => {
       // refused: the boxes still showing what was sent go back to the value the editor holds
       if (!(await commit(numbers))) setDraft((now) => followPair(now, sent, followed.current));

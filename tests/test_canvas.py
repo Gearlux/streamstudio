@@ -5489,6 +5489,33 @@ class TestTheEmbeddedPanelsFields:
         assert [low.input_value(), high.input_value()] == ["111000", "761000"]
         assert opened.errors == []
 
+    def test_a_pair_box_left_empty_waits_for_a_number_and_the_typed_one_stays(
+        self, browser: Any, hosted: Hosted
+    ) -> None:
+        """A pair is typed one box at a time: leaving a box while the other is empty writes nothing and keeps what was
+        typed. Measured before: leaving the box put it back to the value held — so an UNSET pair (an optional range,
+        ``snr_db: null``) could never be filled, its first box wiped each time it was left."""
+        opened = open_hosted(browser, hosted, "graph=pane&tab=settings&embed=1")
+        page = opened.page
+        wait_ready(page, "pane")
+        page.wait_for_selector('[data-settings][data-settings-mode="app"]')
+        pair = page.locator('[data-form-node="band"] [data-param="deviation_hz"]')
+        low, high = pair.locator('[data-pair-end="min"]'), pair.locator('[data-pair-end="max"]')
+        kept = high.input_value()
+        high.fill("")
+        high.press("Shift+Tab")  # back into the min box: the max box is empty, nothing is written
+        assert high.input_value() == ""
+        low.fill("120000")
+        low.press("Tab")
+        assert [low.input_value(), high.input_value()] == ["120000", ""]
+        assert held_text(hosted, "pane") == HOST_PANE_TEXT
+        high.fill(kept)
+        high.press("Enter")
+        wait_saves(page, 1)
+        band = next(node for node in hosted_api(hosted, "api/graphs/pane")["model"]["nodes"] if node["name"] == "band")
+        assert band["params"]["deviation_hz"]["value"] == [120000, int(kept)]
+        assert opened.errors == []
+
     def test_rerun_of_a_step_the_host_filled_keeps_the_hosts_window(self, browser: Any, hosted: Hosted) -> None:
         """Measured before (``power_time_view``): the rerun form showed the document's ``0`` / ``0``, "rerun this node"
         sent them, and the window became the whole capture while the panel still said the host's window ran."""

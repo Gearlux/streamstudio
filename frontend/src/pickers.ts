@@ -221,6 +221,19 @@ export function followPair<T extends string[]>(draft: T, before: T, truth: T): T
   return draft.map((text, i) => (text === before[i] ? truth[i] : text)) as T;
 }
 
+/**
+ * What a pair's boxes ask for once one is left: the numbers to commit, when every box holds one; `"wait"` while a box is
+ * still empty and each filled one holds a number — an unset pair is typed one box at a time, and leaving the first box
+ * used to put it back to empty, so an unset range could never be filled; `"refuse"` for a box that holds no number of its
+ * kind.
+ */
+export function pairEntry(texts: string[], ends: PairEnd[]): number[] | "wait" | "refuse" {
+  const numbers = texts.map((text) => Number(text));
+  const fits = (i: number) => Number.isFinite(numbers[i]) && (ends[i].type === "number" || Number.isInteger(numbers[i]));
+  if (texts.some((text, i) => text.trim() !== "" && !fits(i))) return "refuse";
+  return texts.some((text) => text.trim() === "") ? "wait" : numbers;
+}
+
 /** One end of a `(min, max)` pair: its JSON-schema word and bounds. */
 export interface PairEnd {
   type: "number" | "integer";

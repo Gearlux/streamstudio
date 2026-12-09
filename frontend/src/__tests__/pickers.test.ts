@@ -21,6 +21,7 @@ import {
   textListEditable,
   textListText,
   followPair,
+  pairEntry,
   mapEditable,
   mapRows,
   numberList,
@@ -236,6 +237,22 @@ describe("rangePair — a (min, max) pair read off its schema", () => {
     expect(pairValue([1, 2], [3, 4])).toEqual([1, 2]);
     expect(pairValue(null, [3, 4])).toEqual([3, 4]);
     expect(pairValue("x", "y")).toBeUndefined();
+  });
+});
+
+describe("pairEntry — what a pair's boxes ask for once one is left", () => {
+  const floats = [{ type: "number" as const }, { type: "number" as const }];
+  it("commits the numbers when every box holds one", () => {
+    expect(pairEntry(["10", "30.5"], floats)).toEqual([10, 30.5]);
+  });
+  it("waits while a box is still empty, so an unset pair is typed one box at a time", () => {
+    expect(pairEntry(["10", ""], floats)).toBe("wait");
+    expect(pairEntry(["", "30"], floats)).toBe("wait");
+    expect(pairEntry(["", ""], floats)).toBe("wait");
+  });
+  it("refuses a box that holds no number of its kind, even beside an empty one", () => {
+    expect(pairEntry(["abc", ""], floats)).toBe("refuse");
+    expect(pairEntry(["1.5", "2"], [{ type: "integer" }, { type: "integer" }])).toBe("refuse");
   });
 });
 

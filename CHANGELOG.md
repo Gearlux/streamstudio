@@ -107,6 +107,9 @@ All notable changes to this project are documented here. The format follows
   `GET /api/graphs/<name>/map`, `POST /api/graphs/<name>/map`.
 
 ### Fixed
+- **An unset `(min, max)` pair can be filled in**: leaving one box while the other is empty writes nothing and keeps
+  what was typed (`pickers.pairEntry`); before, the box went back to the value held, so an optional range left at
+  `null` could never be entered.
 - **A runnable that reads its Stream and sink by `!ref:` holds their stream box.** `{stream: !ref:stream_2 , sink:
   !ref:sink}` — the shape a graph built on the canvas had — drew the Stream as a box of its own with no sink, and the
   sink had no `record` input, so a wire from the last op to it was refused. The runnable now holds the box and the
