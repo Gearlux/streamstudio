@@ -5,6 +5,7 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  allowsNull,
   ALL_COLUMNS,
   ASK_AGAIN,
   browseStart,
@@ -457,5 +458,15 @@ describe("names with a value each — one row per name", () => {
     expect(mapEditable({ cat: "x" }, "string")).toBe(true);
     expect(mapEditable({ cat: { a: 1 } }, "string")).toBe(false);
     expect(mapEditable([1], "integer")).toBe(false);
+  });
+});
+
+describe("allowsNull", () => {
+  it("is true for an Optional field, whose emptied box is null", () => {
+    expect(allowsNull({ anyOf: [{ type: "integer", minimum: 0 }, { type: "null" }], default: null })).toBe(true);
+  });
+  it("is false for a plain number and for a number or a word", () => {
+    expect(allowsNull({ type: "integer", default: 0 })).toBe(false);
+    expect(allowsNull({ anyOf: [{ type: "integer" }, { const: "resume", type: "string" }] })).toBe(false);
   });
 });

@@ -258,6 +258,12 @@ export function rangePair(schema: Record<string, Json>): [PairEnd, PairEnd] | un
 const armsOf = (schema: Record<string, Json>): Record<string, Json>[] =>
   Array.isArray(schema.anyOf) ? schema.anyOf.map(asObject).filter((arm): arm is Record<string, Json> => arm !== undefined) : [schema];
 
+/**
+ * Whether the schema takes `null` (`Optional[int]`: `{anyOf: [{type: integer}, {type: null}]}`): an emptied field of
+ * it is `null` — the parameter's "none", such as a writer's `stop` that writes every record —, never the old value.
+ */
+export const allowsNull = (schema: Record<string, Json>): boolean => armsOf(schema).some((arm) => arm.type === "null");
+
 /** A schema's ONE arm beside `null`; `undefined` when it has none or several (a number OR a list of them). */
 function oneArm(schema: Record<string, Json>): Record<string, Json> | undefined {
   const arms = armsOf(schema).filter((arm) => arm.type !== "null");

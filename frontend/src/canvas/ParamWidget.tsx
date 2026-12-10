@@ -23,6 +23,9 @@
  *
  * A change commits on blur (Enter blurs); `onCommit` answers whether it was taken, and a refusal reverts the widget to
  * `param.value`, which is the truth the caller holds (the model's value, or a trial value).
+ *
+ * An emptied number field is `null` where the parameter takes it (`Optional[int]`, shown as `none` while it holds
+ * nothing) — a writer's `stop` cleared writes every record; where it does not, the field goes back to its value.
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { errorMessage, hfDatasets, hfFeatures, hfSplits, pluginLookup, type Listed } from "../api";
@@ -44,6 +47,7 @@ import {
   numberListText,
   numberOrText,
   numberOrTextValue,
+  allowsNull,
   pairEntry,
   pairValue,
   parseMapRows,
@@ -121,6 +125,10 @@ export function ParamWidget({ param, schema, onCommit, values = NO_VALUES, oneRo
     return taken;
   };
   const revert = () => setDraft(truth);
+  // An emptied number field: `null` where the parameter takes it (`Optional[int]` — its "none", a writer's `stop` that
+  // writes every record), else no value at all — the field shows what it held.
+  const nullable = allowsNull(schema);
+  const emptied = () => (nullable ? void commit(null) : revert());
   const picker = pickerFor(schema);
 
   // a value the document reads from a top-level key (`stop: !ref:limit`): the key and its value, never typed here
@@ -180,8 +188,9 @@ export function ParamWidget({ param, schema, onCommit, values = NO_VALUES, oneRo
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={blurOnEnter}
+        placeholder={nullable ? "none" : undefined}
         onBlur={() => {
-          if (draft.trim() === "") return revert(); // an empty box is not a value; the constructor's default stays
+          if (draft.trim() === "") return emptied();
           void commit(numberOrTextValue(draft, either));
         }}
       />
@@ -200,8 +209,9 @@ export function ParamWidget({ param, schema, onCommit, values = NO_VALUES, oneRo
         max={typeof schema.maximum === "number" ? schema.maximum : undefined}
         onChange={(event) => setDraft(event.target.value)}
         onKeyDown={blurOnEnter}
+        placeholder={nullable ? "none" : undefined}
         onBlur={() => {
-          if (draft.trim() === "") return revert(); // an empty box is not a value; the constructor's default stays
+          if (draft.trim() === "") return emptied();
           const value = Number(draft);
           if (!Number.isFinite(value) || (integer && !Number.isInteger(value))) return revert();
           void commit(value);
