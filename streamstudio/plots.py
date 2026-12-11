@@ -121,7 +121,7 @@ def plots_of(record: Mapping[str, Any]) -> Dict[str, List[Dict[str, str]]]:
     graphs = plot_graphs()
     titles: Dict[str, Optional[str]] = {}
     out: Dict[str, List[Dict[str, str]]] = {}
-    for entry, names in plots_for(describe_record(record), graphs).items():
+    for entry, names in plots_for(describe_record(dict(record)), graphs).items():
         for name in names:
             if name not in titles:
                 try:
