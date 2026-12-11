@@ -30,6 +30,7 @@ All notable changes to this project are documented here. The format follows
   with its flow (recordstream's compute backends).
 
 ### Changed
+- **A view's settings come from recordstream's `describe_views`**: the popup lists them as before.
 - **Which plot draws which entry is recordstream's** (`views.plots_for`, off each plot graph's contract): the view
   popup offers the same plots as before.
 - **The jobs' routes are portail's** (`mount_jobs`, the same in every app): `GET api/jobs` answers `{jobs: [...]}`,

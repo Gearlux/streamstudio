@@ -13,13 +13,12 @@ imports every package itself (``docs/architecture.md``, "The catalogue is built 
 """
 
 import base64
-import inspect
 import threading
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from confluid.registry import resolve_class
 from recordstream.describe import describe_record
-from recordstream.views import VIEW_CATEGORY, View, ViewError, drawn_png, layer_shown, views_for
+from recordstream.views import VIEW_CATEGORY, View, ViewError, describe_views, drawn_png, layer_shown, views_for
 
 from streamstudio import palette
 
@@ -56,21 +55,15 @@ def import_views(listed: Callable[[], Sequence[Mapping[str, Any]]]) -> None:
             continue
 
 
-def _settings(view: type) -> List[Dict[str, Any]]:
-    """A view's settings as a popup offers them: ``[{name, default, choices, type, doc}]`` — every constructor parameter
-    but ``entry`` (the popup names the entry), from the class's own declarations (``palette.describe``)."""
-    spec = palette.describe(view)
-    properties = spec.params_schema or {}
-    signature = inspect.signature(view)  # the constructor's parameters, ``self`` left out
+def _popup_settings(settings: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """A view's settings (recordstream's JSON-schema properties) as the popup lists them: ``[{name, default, choices,
+    type, doc}]``, in the constructor's order."""
     out: List[Dict[str, Any]] = []
-    for name, parameter in signature.parameters.items():
-        if name == "entry" or parameter.kind in (parameter.VAR_POSITIONAL, parameter.VAR_KEYWORD):
-            continue
-        schema = properties.get(name, {}) if isinstance(properties, Mapping) else {}
+    for name, schema in settings.items():
         choices = schema.get("enum")
         if choices is None:  # a Literal inside an anyOf (``Union[int, Literal[...]]``) is not offered as a list
             choices = next((one["enum"] for one in schema.get("anyOf", []) if "enum" in one), None)
-        default = None if parameter.default is inspect.Parameter.empty else parameter.default
+        default = schema.get("default")
         out.append(
             {
                 "name": name,
@@ -85,19 +78,11 @@ def _settings(view: type) -> List[Dict[str, Any]]:
 
 def views_of(record: Mapping[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
     """The views that draw each entry of ``record``: ``{entry: [{name, class_path, doc, settings}]}``, entries no view
-    draws left out — recordstream's ``views_for`` over the record's described fields."""
-    allowed = views_for(describe_record(dict(record)))
+    draws left out — recordstream's ``describe_views`` over the record's described fields, the settings as the popup
+    lists them."""
     return {
-        entry: [
-            {
-                "name": view.__name__,
-                "class_path": palette.class_path_of(view),
-                "doc": palette.describe(view, settings=False).doc,
-                "settings": _settings(view),
-            }
-            for view in views
-        ]
-        for entry, views in allowed.items()
+        entry: [{**view, "settings": _popup_settings(view["settings"])} for view in views]
+        for entry, views in describe_views(describe_record(dict(record))).items()
     }
 
 
