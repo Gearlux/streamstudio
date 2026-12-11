@@ -38,7 +38,6 @@ from streamstudio.palette import (
     slot_socket_type,
     socket_type,
     spec_for,
-    types_meet,
     value_socket_type,
 )
 
@@ -303,24 +302,6 @@ class TestSocketRules:
     )
     def test_a_contract_slot_kind_names_its_socket(self, kind: str, expected: str) -> None:
         assert slot_socket_type(kind) == expected
-
-    @pytest.mark.parametrize(
-        "source, target, meets",
-        [
-            ("Image", "Image", True),
-            ("*", "Image", True),
-            ("Image", "*", True),
-            ("Image", "NDArrayItem", True),  # an Image IS an NDArrayItem
-            ("NDArrayItem", "Image", False),
-            ("Mask", "Image", False),
-            ("Stream", "Source", True),  # a Stream is iterable, so it is a source of records
-            ("Source", "Stream", False),
-            ("number", "integer", False),
-            ("Op", "Op", True),
-        ],
-    )
-    def test_when_two_socket_types_meet(self, source: str, target: str, meets: bool) -> None:
-        assert types_meet(source, target) is meets
 
 
 #: The cheap set, listed in a FRESH interpreter that imports what this module imports and nothing else. Inside a test

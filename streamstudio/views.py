@@ -19,7 +19,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from confluid.registry import resolve_class
 from recordstream.describe import describe_record
-from recordstream.views import VIEW_CATEGORY, View, ViewError, drawn_png, views_for
+from recordstream.views import VIEW_CATEGORY, View, ViewError, drawn_png, layer_shown, views_for
 
 from streamstudio import palette
 
@@ -126,12 +126,6 @@ def _axis(axis: Any, cells: int) -> Dict[str, Any]:  # a recordstream Axis
     return {"label": axis.label, "unit": axis.unit, "start": axis.start, "end": axis.start + axis.step * cells}
 
 
-def layer_shown(overlay: Any, switched: Mapping[str, bool]) -> bool:  # a recordstream Overlay
-    """Whether a layer is drawn: as the person switched it, else a set of boxes and not a mask — a mask covers the
-    picture, so it is drawn once asked for."""
-    return bool(switched.get(overlay.name, overlay.kind == "boxes"))
-
-
 def drawn(
     record: Mapping[str, Any],
     entry: str,
@@ -149,8 +143,9 @@ def drawn(
     the axes (:func:`_axis`), ``low`` / ``high`` the range its colours span, ``layers`` ``[{name, kind, shown,
     colours}]`` — the drawing itself first (:data:`PICTURE_LAYER`: switched off, what lies on it is drawn on black),
     then each set of boxes or mask lying on it, drawn as ``layers`` switches it (``{layer: shown}``) and, one it does
-    not name, a set of boxes shown and a mask not (:func:`layer_shown`), with the colour each of its types is drawn in
-    (``colours``, recordstream's ``Raster.legend``: ``[{label, colour}]``, a mask's with each class's ``value``). A
+    not name, a set of boxes shown and a mask not (recordstream's :func:`~recordstream.views.layer_shown`), with the
+    colour each of its types is drawn in (``colours``, recordstream's ``Raster.legend``: ``[{label, colour}]``, a
+    mask's with each class's ``value``). A
     setting the view refuses, and an entry it cannot draw, are a ``ValueError`` in the view's words."""
     cls = _view_class(record, entry, view)
     try:
@@ -196,4 +191,4 @@ def drawn(
     }
 
 
-__all__ = ["DEFAULT_CELLS", "MOST_CELLS", "PICTURE_LAYER", "drawn", "import_views", "layer_shown", "views_of"]
+__all__ = ["DEFAULT_CELLS", "MOST_CELLS", "PICTURE_LAYER", "drawn", "import_views", "views_of"]

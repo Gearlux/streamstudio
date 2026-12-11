@@ -30,6 +30,11 @@ All notable changes to this project are documented here. The format follows
   with its flow (recordstream's compute backends).
 
 ### Changed
+- **The editor's run is recordstream's `GraphRun`.** `Run` adds only its id, record and host; the names, the
+  prefix and the trace's JSON are recordstream's. A run's answer no longer renames the tracer's own check rows, so
+  asking a run twice answers the same.
+- **A plot is recordstream's `plot_of`, a layer switch `views.layer_shown`.** The node lists of the editor and the
+  settings are pinned equal in recordstream, not here.
 - **A graph names its settings file** (`include: <graph>.settings.yaml`, its last line; user decision 2026-12-10): the
   first setting adds the line, a settings-only Save writes it into the graph's saved text alone, Save As names the new
   file, a reset's Save writes the file empty. A settings file beside a graph that it does not name is no part of it.
@@ -109,6 +114,9 @@ All notable changes to this project are documented here. The format follows
 - **The map editor.** A map setting (a `RunConfig`'s `settings`) shows **edit…** on its card: its entries as rows of a
   name and a value as the graph spells it, added, changed and removed as one edit. New routes:
   `GET /api/graphs/<name>/map`, `POST /api/graphs/<name>/map`.
+
+### Removed
+- `palette.types_meet`, which nothing called.
 
 ### Fixed
 - **An unset `(min, max)` pair can be filled in**: leaving one box while the other is empty writes nothing and keeps

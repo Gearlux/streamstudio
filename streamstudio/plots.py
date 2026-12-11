@@ -138,7 +138,7 @@ def plotted(record: Mapping[str, Any], entry: str, plot: str) -> Dict[str, Any]:
     another type, a graph that does not build or writes no plot, and what its ops raise.
     """
     from recordstream.core.stream import Stream
-    from recordstream.payloads import Scatter, Series, Table, payload_json
+    from recordstream.flow.session import plot_of
 
     path = plot_graphs().get(plot)
     if path is None:
@@ -161,15 +161,9 @@ def plotted(record: Mapping[str, Any], entry: str, plot: str) -> Dict[str, Any]:
         out = list(Stream(source=[given], ops=list(stream.ops or [])))
     except Exception as exc:  # noqa: BLE001 - what the graph's ops raised, in their words
         raise ValueError(f"the plot {plot!r}: {type(exc).__name__}: {exc}") from exc
-    (written,) = contract.records
-    made = out[0].get(written) if len(out) == 1 else None
-    if not isinstance(made, (Series, Scatter, Table)):
-        what = "nothing" if made is None else f"a {type(made).__name__}"
-        raise ValueError(
-            f"the plot {plot!r} wrote {what} as {written!r} — a plot is a Series, a Scatter or a Table, drawn by the "
-            "word it carries"
-        )
-    return {"name": plot, "payload": payload_json(made)}
+    if len(out) != 1:
+        raise ValueError(f"the plot {plot!r} gave {len(out)} records for one — a plot answers the record it is given")
+    return {"name": plot, "payload": plot_of(contract, out[0], f"the plot {plot!r}")}
 
 
 def drawer() -> str:

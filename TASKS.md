@@ -127,6 +127,11 @@ in the workspace root's `TASKS.md`. Finished items are deleted; git history is t
 
 ## Class lookup
 
+- [ ] **HuggingFace pickers are a class-name gate** @medium — `palette.py` offers a picker when a class name starts
+  with `HuggingFace` (`_HF_CLASS_PREFIX`, `_HF_PICKERS`), which is why the editor depends on `datasets`. The
+  generic way exists beside it: the `__streamstudio_widget_params__` stamp and a plugin's `LOOKUPS`
+  (`lookups.py`). Done: recordstream stamps `HuggingFaceSource` and ships its lookups as a `streamstudio.plugins`
+  module; the gate and the `datasets` dependency leave the editor.
 - [ ] **An editor started on its own waits seconds for its first graph list when its graphs spell short class
   names** @small @perf — nothing has imported the defining package, so recordstream's `flow.classes._import_until`
   walks the entry points in listed order; `_shared_words` puts a module named with the name's words first, which

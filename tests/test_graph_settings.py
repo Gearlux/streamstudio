@@ -233,45 +233,6 @@ class TestTheSettingsFile:
 
 
 # ================================================================================================
-# the editor's cards are the nodes recordstream reads the settings by
-# ================================================================================================
-
-#: A graph with a subgraph, a card the flow's step is wired from, and one object under two names.
-NESTED_TEXT = f"""\
-limit: 3
-knobs: !class:{MOD}.SetKnobs {{other: !ref:limit }}
-stream: !class:recordstream.core.stream.Stream
-  source: !class:recordstream.sources.range.RangeSource {{stop: !ref:limit }}
-  ops:
-    - !class:{MOD}.SetFloor {{}}
-    - !ref:knobs
-flow:
-  prep: !class:recordstream.flow.subgraph.Subgraph
-    steps:
-      knobs: !class:{MOD}.SetKnobs {{}}
-      floor: !class:{MOD}.SetFloor {{}}
-    result: floor
-  gain: !class:{MOD}.SetGain {{}}
-  joined: {{from: gain, merge_from: [prep]}}
-outputs: joined
-"""
-
-
-@pytest.mark.parametrize("text", ["PANE_TEXT", "CHAIN_TEXT", "TOP_TEXT", "LOCKED_TEXT", "NESTED_TEXT"])
-def test_the_cards_the_editor_draws_are_the_nodes_the_settings_are_read_by(text: str, tmp_path: Path) -> None:
-    """``recordstream.flow.settings.setting_nodes`` walks the document itself, where the editor reads the same nodes
-    off its model: the same names, classes and parameters, in the same order — or a setting the editor writes would be
-    one a host refuses."""
-    from recordstream.flow.document import _setting_nodes, derive
-    from recordstream.flow.settings import setting_nodes
-
-    graph = _write(tmp_path, "graph.yaml", globals()[text])
-    drawn = _setting_nodes(derive(graph, {}).model)
-    assert drawn, "the graph draws cards"
-    assert setting_nodes(graph) == drawn
-
-
-# ================================================================================================
 # the editor holds both files
 # ================================================================================================
 

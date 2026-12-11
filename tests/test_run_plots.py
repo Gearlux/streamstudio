@@ -165,7 +165,7 @@ class TestWhatIsRefused:
     def test_a_graph_that_writes_no_plot_says_what_it_wrote(self, client: Any, plugin: Dict[str, Path]) -> None:
         plugin["levels"].write_text(PLOT.replace("records: {levels: '*'}", "records: {input: '*'}"))
         response = _plot(client, _run(client), entry="tone", plot="levels")
-        assert "wrote a Tone as 'input'" in response.get_json()["error"]
+        assert "'input' is a Tone, no Series, Scatter or Table" in response.get_json()["error"]
 
 
 class TestThePlotGraphsAPluginOffers:

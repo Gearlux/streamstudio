@@ -1399,9 +1399,9 @@ settings a person made stay in force on the edited copy.
   settings staying on top; a setting naming a parameter the package renamed is a located refusal.
 - The settings file is a second text of every document: undo, the recovery file, a folder move and Save As carry it.
 - Removing or renaming a node a setting names is refused while the setting is there.
-- The editor reads its node list off the model it draws (`flow.document._setting_nodes`) and recordstream lists the
-  nodes itself (`settings.setting_nodes`); a test pins the two equal, or a setting the editor writes is one a host
-  refuses (`tests/test_graph_settings.py::test_the_cards_the_editor_draws_are_the_nodes_the_settings_are_read_by`).
+- The editor reads its node list off the model it draws and recordstream lists the nodes without building them
+  (`settings.setting_nodes`); both use recordstream's one rule set and recordstream's own suite pins the two equal,
+  or a setting the editor writes is one a host refuses.
 
 **Example.**
 
