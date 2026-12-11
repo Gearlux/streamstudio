@@ -8,7 +8,7 @@ drawn as one row of its magnitudes over a time axis.
 """
 
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Literal, Optional
+from typing import Any, Dict, Iterator, List, Literal, Optional, Tuple, cast
 
 import numpy as np
 import pytest
@@ -215,7 +215,7 @@ class TestEachTypeIsOneColour:
         from PIL import Image
 
         png = base64.b64decode(answer["png"].split(",", 1)[1])
-        return "#%02x%02x%02x" % Image.open(io.BytesIO(png)).convert("RGB").getpixel((x, y))
+        return "#%02x%02x%02x" % cast(Tuple[int, int, int], Image.open(io.BytesIO(png)).convert("RGB").getpixel((x, y)))
 
     def test_each_layer_says_its_types_colours_and_a_type_is_one_colour_in_both_sets(self) -> None:
         answer = views_module.drawn(self.RECORD, "marked", "MarkedView", width=16, height=16)

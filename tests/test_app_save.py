@@ -870,10 +870,10 @@ class TestASaveTheDiskRefusesWritesNothing:
         before = graph.read_text()
         real_write = document_module.Document._write
 
-        def write(key: Path, text: str) -> None:  # Document._write's own arguments
+        def write(key: Path, text: str, named: bool = False) -> None:  # Document._write's own arguments
             if key.name == "prep.steps.yaml":
                 raise ValueError(f"{key} cannot be written: No space left on device")
-            real_write(key, text)
+            real_write(key, text, named)
 
         monkeypatch.setattr(document_module.Document, "_write", staticmethod(write))
         assert _error(client.post("/api/graphs/run/save")).endswith("cannot be written: No space left on device")

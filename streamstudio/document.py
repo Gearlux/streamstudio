@@ -42,16 +42,7 @@ from typing import (
 
 import yaml
 from loggair import get_logger
-from recordstream.flow.document import (
-    DISK_LOCK,
-    Derivation,
-    Graph,
-    MemberOrder,
-    MemberShift,
-    Model,
-    Texts,
-    rename_key,
-)
+from recordstream.flow.document import DISK_LOCK, Derivation, Graph, MemberOrder, MemberShift, Model, Texts, rename_key
 from recordstream.flow.settings import SettingsError, include_settings
 from recordstream.flow.settings import settings_path as settings_path_of
 from recordstream.flow.yamltext import Edit, YamlText, spell
@@ -677,8 +668,8 @@ class Document(Graph):
         settings file changed on disk since the editor read it, or one the disk will not take. The graph's file is
         written too when its saved text does not name the settings file yet — that text with the ``include:`` line
         added, nothing else of what the editor holds (``flow.settings.include_settings``) — so the graph names the
-        file it saved; refused the same way over a graph changed on disk. A settings text holding nothing is written as an
-        empty file while the graph names it. Answers the files written (resolved, the graph's last), ``[]`` when the
+        file it saved; refused the same way over a graph changed on disk. A settings text holding nothing is written as
+        an empty file while the graph names it. Answers the files written (resolved, the graph's last), ``[]`` when the
         settings hold nothing unsaved."""
         key = self.settings_path.resolve()
         text = self._texts.get(key)

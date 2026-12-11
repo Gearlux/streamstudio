@@ -539,7 +539,12 @@ class TestAPageOfAnEarlierSession:
         self, graph_dir: Path, tmp_path: Path, stopped: Dict[str, str], caplog: pytest.LogCaptureFixture
     ) -> None:
         editor = _Editor(graph_dir, tmp_path)
-        body = {"kind": "render", "message": "TypeError: x is undefined", "stack": "at App", "page": "studio/?graph=demo"}
+        body = {
+            "kind": "render",
+            "message": "TypeError: x is undefined",
+            "stack": "at App",
+            "page": "studio/?graph=demo",
+        }
         response = editor.client.post(
             "/api/client-log", json=body, headers={app_module.SESSION_HEADER: "an-earlier-session"}
         )

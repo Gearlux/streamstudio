@@ -108,9 +108,11 @@ import streamstudio
 from streamstudio import catalogue as catalogue_module
 from streamstudio import layout, lookups
 from streamstudio import page as page_module
-from streamstudio import palette, resolved, vscode
+from streamstudio import palette
 from streamstudio import plots as plots_module
+from streamstudio import resolved
 from streamstudio import views as views_module
+from streamstudio import vscode
 from streamstudio.catalogue import CatalogueUnavailable
 from streamstudio.document import ALREADY_EXISTS, Document, rebase_path
 from streamstudio.page import BUILD_COMMAND, PageCheck, ensure_page_built, page_check_environment
@@ -1435,8 +1437,8 @@ class Studio:
 
     def reset_settings(self, name: str) -> bool:
         """Every setting of the graph ``name`` back to the value the graph itself gives its node, SAVED — which
-        writes the settings file empty while the graph names it (:meth:`Document.reset_settings`). Answers whether anything was reset. A refused
-        save undoes the reset before it raises, as :meth:`set_settings` does."""
+        writes the settings file empty while the graph names it (:meth:`Document.reset_settings`). Answers whether
+        anything was reset. A refused save undoes the reset before it raises, as :meth:`set_settings` does."""
         with self.lock:
             document = self.document(name)
             if not document.reset_settings():

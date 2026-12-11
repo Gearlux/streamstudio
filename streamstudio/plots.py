@@ -33,9 +33,7 @@ PLOTS_ATTRIBUTE = "PLOTS"
 #: The portail script that draws a plot from its JSON form, served beside the editor's routes (:func:`drawer`).
 DRAWER = "payloads.js"
 
-_FOUND: Optional[Dict[str, Path]] = (
-    None  # every plugin's plot graphs, by name — read once per process
-)
+_FOUND: Optional[Dict[str, Path]] = None  # every plugin's plot graphs, by name — read once per process
 _FOUND_LOCK = threading.Lock()
 
 
@@ -55,18 +53,13 @@ def plot_graphs() -> Dict[str, Path]:
         for entry in _entry_points():
             try:
                 module = importlib.import_module(entry.value)
-            except (
-                Exception
-            ) as exc:  # noqa: BLE001 - one broken plugin never costs the others their plots
+            except Exception as exc:  # noqa: BLE001 - one broken plugin never costs the others their plots
                 logger.warning(
                     f"StreamStudio plugin {entry.name} ({entry.value}) failed to load: {type(exc).__name__}: {exc}"
                 )
                 continue
             table = getattr(module, PLOTS_ATTRIBUTE, None)
-            if (
-                not isinstance(table, Mapping)
-                or getattr(module, "__file__", None) is None
-            ):
+            if not isinstance(table, Mapping) or getattr(module, "__file__", None) is None:
                 continue
             folder = Path(str(module.__file__)).resolve().parent
             for name, file in table.items():
@@ -127,19 +120,11 @@ def plots_of(record: Mapping[str, Any]) -> Dict[str, List[Dict[str, str]]]:
         try:
             contract, _ = _built(name, path)
             readers.append((name, str(contract.name or name), _reads(contract)[1]))
-        except (
-            Exception
-        ) as exc:  # noqa: BLE001 - a plot that does not build plots nothing; asked for, it says why
-            logger.debug(
-                f"the plot {name!r} ({path}) is not offered: {type(exc).__name__}: {exc}"
-            )
+        except Exception as exc:  # noqa: BLE001 - a plot that does not build plots nothing; asked for, it says why
+            logger.debug(f"the plot {name!r} ({path}) is not offered: {type(exc).__name__}: {exc}")
     out: Dict[str, List[Dict[str, str]]] = {}
     for entry, value in record.items():
-        offered = [
-            {"name": name, "title": title}
-            for name, title, kind in readers
-            if isinstance(value, kind)
-        ]
+        offered = [{"name": name, "title": title} for name, title, kind in readers if isinstance(value, kind)]
         if offered:
             out[str(entry)] = offered
     return out
@@ -165,24 +150,16 @@ def plotted(record: Mapping[str, Any], entry: str, plot: str) -> Dict[str, Any]:
         slot, kind = _reads(contract)
     except ValueError:
         raise
-    except (
-        Exception
-    ) as exc:  # noqa: BLE001 - confluid's or a class's words: the graph does not build
-        raise ValueError(
-            f"the plot {plot!r} ({path.name}) does not build: {type(exc).__name__}: {exc}"
-        ) from exc
+    except Exception as exc:  # noqa: BLE001 - confluid's or a class's words: the graph does not build
+        raise ValueError(f"the plot {plot!r} ({path.name}) does not build: {type(exc).__name__}: {exc}") from exc
     value = record[entry]
     if not isinstance(value, kind):
-        raise ValueError(
-            f"the plot {plot!r} reads a {kind.__name__}; {entry!r} is a {type(value).__name__}"
-        )
+        raise ValueError(f"the plot {plot!r} reads a {kind.__name__}; {entry!r} is a {type(value).__name__}")
     given = {key: one for key, one in record.items() if not isinstance(one, kind)}
     given[slot] = value
     try:
         out = list(Stream(source=[given], ops=list(stream.ops or [])))
-    except (
-        Exception
-    ) as exc:  # noqa: BLE001 - what the graph's ops raised, in their words
+    except Exception as exc:  # noqa: BLE001 - what the graph's ops raised, in their words
         raise ValueError(f"the plot {plot!r}: {type(exc).__name__}: {exc}") from exc
     (written,) = contract.records
     made = out[0].get(written) if len(out) == 1 else None

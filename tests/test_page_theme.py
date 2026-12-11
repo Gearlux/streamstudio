@@ -17,7 +17,9 @@ from werkzeug.serving import make_server
 
 from streamstudio.app import create_app
 
-playwright_api = pytest.importorskip("playwright.sync_api", reason="playwright is not installed (pip install playwright)")
+playwright_api = pytest.importorskip(
+    "playwright.sync_api", reason="playwright is not installed (pip install playwright)"
+)
 
 GRAPH = """\
 contract: !class:recordstream.GraphContract
@@ -95,8 +97,11 @@ class TestInAHostsFrame:
     def test_the_editor_follows_the_hosts_theme_as_it_changes(self, browser: Any, server: str) -> None:
         page = browser.new_page(color_scheme="dark")
         page.goto(f"{server}/framing/light")
-        framed = "(theme) => { const d = document.getElementById('editor').contentDocument;" \
-                 " return !!d && !!d.querySelector('.app[data-ready=\"true\"]') && d.documentElement.dataset.theme === theme; }"
+        framed = (
+            "(theme) => { const d = document.getElementById('editor').contentDocument;"
+            " return !!d && !!d.querySelector('.app[data-ready=\"true\"]')"
+            " && d.documentElement.dataset.theme === theme; }"
+        )
         page.wait_for_function(framed, arg="light", timeout=30000)
         page.evaluate("() => { document.documentElement.dataset.theme = 'dark'; }")
         page.wait_for_function(framed, arg="dark", timeout=5000)
@@ -109,7 +114,8 @@ class TestInAHostsFrame:
         page.goto(f"{server}/framing/light")
         page.wait_for_function(
             "() => { const d = document.getElementById('editor').contentDocument;"
-            " return !!d && !!d.querySelector('.app[data-ready=\"true\"]') && d.documentElement.dataset.theme === 'light'; }",
+            " return !!d && !!d.querySelector('.app[data-ready=\"true\"]')"
+            " && d.documentElement.dataset.theme === 'light'; }",
             timeout=30000,
         )
         page.close()

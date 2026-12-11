@@ -49,9 +49,7 @@ class ToneLevels:
         times = np.arange(magnitudes.size) / self.rate
         return {
             **record,
-            "levels": Series(
-                x=times, lines={"level": magnitudes}, x_label="time", x_unit="s"
-            ),
+            "levels": Series(x=times, lines={"level": magnitudes}, x_label="time", x_unit="s"),
         }
 
 
@@ -62,11 +60,7 @@ class Tones:
     def __iter__(self) -> Iterator[Record]:
         for index in range(2):
             yield {
-                "tone": Tone(
-                    (np.exp(1j * np.linspace(0.0, 3.0, 32)) * (index + 1)).astype(
-                        np.complex64
-                    )
-                ),
+                "tone": Tone((np.exp(1j * np.linspace(0.0, 3.0, 32)) * (index + 1)).astype(np.complex64)),
                 "class": Label("tone"),
             }
 
@@ -122,12 +116,8 @@ def _plot(client: Any, run: str, **body: Any) -> Any:
 
 
 class TestWhichEntriesAPlotReads:
-    def test_the_tone_is_plotted_by_the_plot_that_reads_a_tone_and_the_label_by_none(
-        self, client: Any
-    ) -> None:
-        answer = client.get(
-            f"/api/runs/{_run(client)}/views", query_string={"node": NODE}
-        ).get_json()
+    def test_the_tone_is_plotted_by_the_plot_that_reads_a_tone_and_the_label_by_none(self, client: Any) -> None:
+        answer = client.get(f"/api/runs/{_run(client)}/views", query_string={"node": NODE}).get_json()
         assert answer["plots"] == {"tone": [{"name": "levels", "title": "tone levels"}]}
 
 
@@ -141,12 +131,8 @@ class TestTheEntryPlotted:
         assert payload["lines"][0]["values"][0] == pytest.approx(1.0)
 
     def test_the_next_record_plots_the_next_record_s_tone(self, client: Any) -> None:
-        first = _plot(
-            client, _run(client, record=0), entry="tone", plot="levels"
-        ).get_json()
-        second = _plot(
-            client, _run(client, record=1), entry="tone", plot="levels"
-        ).get_json()
+        first = _plot(client, _run(client, record=0), entry="tone", plot="levels").get_json()
+        second = _plot(client, _run(client, record=1), entry="tone", plot="levels").get_json()
         assert second["payload"]["lines"][0]["values"][0] == pytest.approx(
             2 * first["payload"]["lines"][0]["values"][0]
         )
@@ -176,20 +162,14 @@ class TestWhatIsRefused:
         assert response.status_code in (400, 404), response.get_json()
         assert words in response.get_json()["error"]
 
-    def test_a_graph_that_writes_no_plot_says_what_it_wrote(
-        self, client: Any, plugin: Dict[str, Path]
-    ) -> None:
-        plugin["levels"].write_text(
-            PLOT.replace("records: {levels: '*'}", "records: {input: '*'}")
-        )
+    def test_a_graph_that_writes_no_plot_says_what_it_wrote(self, client: Any, plugin: Dict[str, Path]) -> None:
+        plugin["levels"].write_text(PLOT.replace("records: {levels: '*'}", "records: {input: '*'}"))
         response = _plot(client, _run(client), entry="tone", plot="levels")
         assert "wrote a Tone as 'input'" in response.get_json()["error"]
 
 
 class TestThePlotGraphsAPluginOffers:
-    def test_they_are_its_plots_files_beside_it(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_they_are_its_plots_files_beside_it(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         (tmp_path / "signal").mkdir()
         (tmp_path / "signal" / "levels.yaml").write_text(PLOT)
         module = types.ModuleType("run_plots_plugin")
@@ -202,9 +182,7 @@ class TestThePlotGraphsAPluginOffers:
             "_entry_points",
             lambda: [types.SimpleNamespace(name="tones", value="run_plots_plugin")],
         )
-        assert plots_module.plot_graphs() == {
-            "levels": (tmp_path / "signal" / "levels.yaml").resolve()
-        }
+        assert plots_module.plot_graphs() == {"levels": (tmp_path / "signal" / "levels.yaml").resolve()}
 
 
 class TestTheDrawer:

@@ -4775,7 +4775,8 @@ class TestMountedInAHost:
         held = hosted_api(hosted, "api/graphs/pane")
         band = next(node for node in held["model"]["nodes"] if node["name"] == "band")
         assert band["params"]["deviation_hz"]["value"] == [100000, 800000]
-        assert held["text"] == HOST_PANE_TEXT and held["dirty"] is True
+        # the graph only names its settings file in its last line (the first setting adds it): held, not saved
+        assert held["text"] == HOST_PANE_TEXT + "include: pane.settings.yaml\n" and held["dirty"] is True
 
         page.locator("[data-settings-all]").check()
         page.wait_for_selector('[data-settings][data-settings-mode="all"]')
@@ -5489,7 +5490,7 @@ class TestTheEmbeddedPanelsFields:
         wait_saves(page, 2)
         band = next(node for node in hosted_api(hosted, "api/graphs/pane")["model"]["nodes"] if node["name"] == "band")
         assert band["params"]["deviation_hz"]["value"] == [111000, 761000]  # a setting: held for the settings file
-        assert held_text(hosted, "pane") == HOST_PANE_TEXT
+        assert held_text(hosted, "pane") == HOST_PANE_TEXT + "include: pane.settings.yaml\n"  # it names the file
         assert [low.input_value(), high.input_value()] == ["111000", "761000"]
         assert opened.errors == []
 
@@ -5830,7 +5831,7 @@ class TestTheSettingsOnlyPage:
         page.locator(f'{choice}[data-field-choice="/data/one/1.0"]').click()
         wait_saves(page, 1)
         assert (hosted.folder / "folder.settings.yaml").read_text() == "reader.root: /data/one/1.0\n"
-        assert (hosted.folder / "folder.yaml").read_text() == FOLDER_GRAPH_TEXT
+        assert (hosted.folder / "folder.yaml").read_text() == FOLDER_GRAPH_TEXT + "include: folder.settings.yaml\n"
         page.wait_for_selector(f'{choice}[aria-pressed="true"][data-field-choice="/data/one/1.0"]')
         assert page.locator(f'{field} input[data-param="root"]').input_value() == "/data/one/1.0"
 
