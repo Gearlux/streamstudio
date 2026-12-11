@@ -51,8 +51,8 @@ from recordstream.flow.document import (
     Model,
     Texts,
     rename_key,
-    settings_texts,
 )
+from recordstream.flow.settings import SettingsError, include_settings
 from recordstream.flow.settings import settings_path as settings_path_of
 from recordstream.flow.yamltext import Edit, YamlText, spell
 
@@ -234,8 +234,11 @@ class Document(Graph):
         shipped: The file a host SHIPS this graph in, while ``path`` is not written yet (:meth:`open_shipped`) —
             ``None`` for a graph that is its own file.
 
-    The graph's SETTINGS file (:attr:`settings_path`, ``recordstream.flow.settings``) is one more text it holds — read
-    with the graph when it is there, held from the first setting changed when it is not.
+    The graph's SETTINGS file (:attr:`settings_path`, ``recordstream.flow.settings``) is one more text it holds — the
+    file the graph names in its own last line (``include: <graph>.settings.yaml``), read with the graph when it is
+    there, held from the first setting changed when it is not (that change adds the line). A file beside the graph
+    that it does not name is no part of it. A SHIPPED graph is the one exception: its settings are the host's copy
+    beside where its own file would go, laid over it explicitly, and a setting never adds a line to the shipped text.
     """
 
     def __init__(
@@ -339,6 +342,28 @@ class Document(Graph):
     def _derived(self, derivation: Derivation) -> None:
         self._note_spanned(derivation)
 
+    def _including(self, settings: Path) -> Dict[Path, str]:
+        # a shipped graph is never changed by a setting: its settings are the host's copy, laid over it explicitly
+        return {} if self.is_shipped else super()._including(settings)
+
+    def _settings_named(self) -> bool:
+        """Whether :attr:`settings_path` is part of the graph: the held graph names it in its ``include:`` line, or the
+        graph is still the shipped one (its settings the host's copy beside where its own file would go)."""
+        return self.is_shipped or self._named(self.settings_path.resolve())
+
+    def _naming_on_disk(self, settings: Path) -> Optional[str]:
+        """The graph's SAVED text naming ``settings`` in its ``include:`` line — ``None`` when it does already, when
+        the graph has no saved text, or for a shipped graph (whose text is never written for a setting)."""
+        main = self.path.resolve()
+        saved = self._saved.get(main)
+        if saved is None or self.is_shipped or not self._named(settings):
+            return None
+        try:
+            naming = include_settings(saved, self.path, settings)
+        except SettingsError as refused:
+            raise ValueError(str(refused)) from None
+        return None if naming == saved else naming
+
     def replace_text(self, text: str) -> None:
         """Make ``text`` the main file's text (``Graph.replace_text``) — and the undo history starts over: the text
         arrived whole, not as a patch the history could hold. Positions and groups held here are kept."""
@@ -359,7 +384,11 @@ class Document(Graph):
         with DISK_LOCK:
             read = Path(shipped).read_text()
             texts = {given.resolve(): rebase_includes(read, Path(shipped).parent, given.parent)}
-            texts.update(settings_texts(given))
+            # the host's copy of the settings, beside where the graph's own file would go — named explicitly: the
+            # shipped text does not include it, and the file ``path`` is not there to name it
+            own = settings_path_of(given)
+            if own.is_file():
+                texts[own.resolve()] = own.read_text()
         document = cls(given, texts, history_depth=history_depth, shipped=Path(shipped))
         document._shipped_text = read
         return document
@@ -479,9 +508,9 @@ class Document(Graph):
         ``streamstudio.app.Studio.document`` read a document holding nothing unsaved again. A file gone from disk, one
         never written yet, and one that cannot be read do not count: never raises."""
         with DISK_LOCK:
-            beside = self.settings_path.resolve()
-            if beside not in self._texts and beside.is_file():
-                return True  # a settings file written since the graph was read: what the graph runs changed
+            named = self.settings_path.resolve()
+            if self._settings_named() and named not in self._texts and named.is_file():
+                return True  # the settings file the graph names, written since it was read: what the graph runs changed
             read: Dict[Path, str] = {key: text for key, text in self._spanned.items() if key not in self._texts}
             read.update({key: self._saved[key] for key in self._texts if key in self._saved})
             if self.is_shipped and self.shipped is not None and self._shipped_text is not None:
@@ -502,6 +531,8 @@ class Document(Graph):
         something else — whatever else the document holds unsaved (a moved node, an edit of the graph). Answers
         whether it changed anything; never raises (a file that cannot be read is left as held).
 
+        Only the file the graph names (``include:``) is followed — or, for a shipped graph, the host's copy.
+
         The settings text becomes what the disk holds — and its saved baseline too, so a Save compares to it; a file
         gone from disk is held no more (the graph alone is loaded) — and every undo/redo entry that held the old text
         (or, for a file not held before, none) holds the new one: what the file said before those edits is what it
@@ -517,6 +548,8 @@ class Document(Graph):
         old = self._texts.get(key)
         if old is not None and self._saved.get(key) != old:
             return False  # an unsaved settings edit: never replaced, Save refuses over a changed file
+        if old is None and not self._settings_named():
+            return False  # a file beside the graph that the graph does not name is no part of it
         with DISK_LOCK:
             try:
                 disk: Optional[str] = key.read_text() if key.is_file() else None
@@ -641,18 +674,28 @@ class Document(Graph):
         """Write the graph's SETTINGS file alone — what a settings sheet saves after each change (``?only=settings``):
         a change of the graph itself the editor holds stays held, unsaved (user pick 2026-10-05; measured before, the
         sheet's Save wrote the editor tab's unsaved change too). Refused like :meth:`save`, writing nothing, over a
-        settings file changed on disk since the editor read it, or one the disk will not take. Answers the file written
-        (resolved), ``[]`` when the settings hold nothing unsaved."""
+        settings file changed on disk since the editor read it, or one the disk will not take. The graph's file is
+        written too when its saved text does not name the settings file yet — that text with the ``include:`` line
+        added, nothing else of what the editor holds (``flow.settings.include_settings``) — so the graph names the
+        file it saved; refused the same way over a graph changed on disk. A settings text holding nothing is written as an
+        empty file while the graph names it. Answers the files written (resolved, the graph's last), ``[]`` when the
+        settings hold nothing unsaved."""
         key = self.settings_path.resolve()
         text = self._texts.get(key)
         if text is None or self._saved.get(key) == text:
             return []
+        main = self.path.resolve()
+        naming = self._naming_on_disk(key)
+        files = [key] if naming is None else [key, main]
         with DISK_LOCK:
-            self._refuse_changed_on_disk([key])
-            self._refuse_unwritable([key])
-            self._write(key, text)
+            self._refuse_changed_on_disk(files)
+            self._refuse_unwritable(files)
+            self._write(key, text, self._named(key))
             self._saved[key] = text
-        return [key]
+            if naming is not None:
+                self._write(main, naming)
+                self._saved[main] = naming
+        return files
 
     def save(self) -> List[Path]:
         """Write every file whose text changed, and the sidecar when positions or groups were set; answer the DOCUMENT
@@ -672,13 +715,14 @@ class Document(Graph):
         arranged — and the groups are this document's, or the file's when none were set.
         """
         main = self.path.resolve()
+        self._name_settings_in_copy()
         pending = {key: text for key, text in self._texts.items() if self._saved.get(key) != text}
         written: List[Path] = []
         with DISK_LOCK:
             self._refuse_changed_on_disk(pending)
             self._refuse_unwritable(pending)
             for key in sorted(pending, key=lambda key: key == main):  # the graph's own file last (False sorts first)
-                self._write(key, pending[key])
+                self._write(key, pending[key], self._named(key))
                 self._saved[key] = pending[key]
                 written.append(key)
         if self._layout_held():
@@ -689,6 +733,21 @@ class Document(Graph):
             )
         self._layout_dirty = False
         return written
+
+    def _name_settings_in_copy(self) -> None:
+        """A shipped graph whose copy a Save is about to write names the settings file beside it (the host's copy, held
+        or on disk) in its own ``include:`` line: from then on the folder's graph is its own file, and nothing finds a
+        settings file by its name. A Save writing no copy changes nothing."""
+        main = self.path.resolve()
+        if not self.is_shipped or self._saved.get(main) == self._texts.get(main):
+            return
+        settings = self.settings_path.resolve()
+        if settings not in self._texts and not settings.is_file():
+            return
+        try:
+            self._texts[main] = include_settings(self._texts[main], self.path, settings)
+        except SettingsError as refused:
+            raise ValueError(str(refused)) from None
 
     def save_as(self, target: Path, *, overwrite: bool = False) -> List[Path]:
         """Write the held document to ``target`` and make ``target`` this document's file from now on; answer the
@@ -703,8 +762,10 @@ class Document(Graph):
         when ``target`` exists and ``overwrite`` is not asked.
 
         The graph's SETTINGS go with it: a settings text the editor holds is written beside ``target``
-        (``<target stem>.settings.yaml``, before ``target``) and is that graph's from now on — refused, like
-        ``target``, when a file is already there and ``overwrite`` is not asked. The old settings file stays as it was.
+        (``<target stem>.settings.yaml``, before ``target``) and is that graph's from now on — the new graph's
+        ``include:`` line names it in place of the old one (added when the old graph named none: a shipped graph's) —
+        refused, like ``target``, when a file is already there and ``overwrite`` is not asked. The old settings file
+        stays as it was.
         """
         target = Path(target)
         old_main, new_main = self.path.resolve(), target.resolve()
@@ -731,22 +792,36 @@ class Document(Graph):
         """The writes of :meth:`save_as`, once nothing is refused (under :data:`DISK_LOCK`)."""
         editor_files = frozenset(self._texts)  # a steps file held but not saved yet still counts as beside it
         old_settings, new_settings = self.settings_path.resolve(), settings_path_of(target).resolve()
+        carry = old_settings in self._texts
+
+        def where_it_goes(entry: str) -> Optional[Path]:
+            # the old settings file is the new one's (carried beside target); any other entry as rebase_includes
+            # reads it
+            named = old_main.parent / entry
+            if carry and named.resolve() == old_settings:
+                return new_settings
+            return named if named.exists() or named.resolve() in editor_files else None
 
         def moved(texts: Texts) -> Texts:
             out = {key: text for key, text in texts.items() if key not in (old_main, old_settings)}
             if old_main in texts:
-                out[new_main] = rebase_includes(texts[old_main], old_main.parent, new_main.parent, editor_files)
+                out[new_main] = _rewrite_includes(texts[old_main], new_main.parent, where_it_goes)
             if old_settings in texts:
                 out[new_settings] = texts[old_settings]
             return out
 
         held = moved(self._texts)
+        if new_settings in held:  # the new graph names the settings it carries
+            try:
+                held[new_main] = include_settings(held[new_main], target, new_settings)
+            except SettingsError as refused:
+                raise ValueError(str(refused)) from None
         old_sidecar, new_sidecar = self.sidecar_path, target.with_suffix(".layout.yaml")
         blocks = (self.positions, self.groups, self.sides, self.directions) if self._layout_held() else None
         for key, text in others.items():  # the included files first: a write cut short never leaves a graph naming them
             self._write(key, text)
         if new_settings in held:
-            self._write(new_settings, held[new_settings])
+            self._write(new_settings, held[new_settings], named=True)
         self._write(target, held[new_main])
         if blocks is not None:
             _layout().write_sidecar(new_sidecar, blocks[0], groups=blocks[1], sides=blocks[2], directions=blocks[3])

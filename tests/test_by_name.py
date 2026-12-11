@@ -222,4 +222,5 @@ class TestASettingStaysASetting:
         assert param.by_name == ""
         doc.set_param("files", "max_files", 3)
         assert doc.model.node("files").params["max_files"].value == 3
-        assert doc.text == SETTING_TEXT  # the graph is untouched: the settings file holds it
+        # the graph only names its settings file (its last line): the settings file holds the value
+        assert doc.text == SETTING_TEXT + "include: graph.settings.yaml\n"

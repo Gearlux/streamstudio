@@ -5081,10 +5081,11 @@ class TestTheHostHearsAndFollows:
         wait_saves(page, 1)
         assert hosted.host.saves == []  # an edit is held: nothing is written, nothing told
         save_file(page, 2)
-        # `gain` is one of the pane's SETTINGS (its app: block names it): the Save writes the settings file only
-        assert hosted.host.saves == [[hosted.folder / "pane.settings.yaml"]]
+        # `gain` is one of the pane's SETTINGS (its app: block names it): the Save writes the settings file, and the
+        # graph only to name it in its last line
+        assert hosted.host.saves == [[hosted.folder / "pane.settings.yaml", hosted.folder / "pane.yaml"]]
         assert (hosted.folder / "pane.settings.yaml").read_text() == "flow.gain.op.gain: 4\n"
-        assert (hosted.folder / "pane.yaml").read_text() == HOST_PANE_TEXT
+        assert (hosted.folder / "pane.yaml").read_text() == HOST_PANE_TEXT + "include: pane.settings.yaml\n"
         assert opened.errors == []
 
     def test_a_folder_the_host_moves_is_followed_at_the_next_request(self, browser: Any, hosted: Hosted) -> None:
@@ -5098,7 +5099,8 @@ class TestTheHostHearsAndFollows:
         hosted.host.where = moved
         save_file(page, 2)
         assert not hosted.folder.exists()
-        assert hosted.host.saves == [[moved / "pane.settings.yaml"]]  # `gain` is a setting: its file, moved too
+        # `gain` is a setting: its file, moved too — and the graph naming it
+        assert hosted.host.saves == [[moved / "pane.settings.yaml", moved / "pane.yaml"]]
         assert (moved / "pane.settings.yaml").read_text() == "flow.gain.op.gain: 6\n"
         workspace = hosted_api(hosted, "api/workspace")
         assert workspace["folder"] == str(moved) and workspace["host"] == {"name": "the test host"}
@@ -5175,7 +5177,8 @@ class TestTheHostHearsAndFollows:
             "graph": "pane",
             "path": str(hosted.folder / "pane.yaml"),
         }
-        assert hosted.host.saves == [[hosted.folder / "pane.settings.yaml"]]  # `gain` is a setting
+        # `gain` is a setting: its file, and the graph naming it
+        assert hosted.host.saves == [[hosted.folder / "pane.settings.yaml", hosted.folder / "pane.yaml"]]
 
         # the host's own button: open another graph on its settings tab, without reloading the panel
         page.evaluate(
@@ -5736,8 +5739,9 @@ class TestTheSettingsOnlyPage:
         wait_saves(page, 1)  # the setting and its Save, one request (`save: "settings"`)
         assert root.get_attribute("data-dirty") == "false"
         assert (hosted.folder / "pane.settings.yaml").read_text() == "flow.gain.op.gain: 5.5\n"
-        assert (hosted.folder / "pane.yaml").read_text() == HOST_PANE_TEXT
-        assert hosted.host.saves == [[(hosted.folder / "pane.settings.yaml").resolve()]]
+        assert (hosted.folder / "pane.yaml").read_text() == HOST_PANE_TEXT + "include: pane.settings.yaml\n"
+        written = [(hosted.folder / name).resolve() for name in ("pane.settings.yaml", "pane.yaml")]
+        assert hosted.host.saves == [written], "the settings file, and the graph only to name it"
         shown = page.locator('[data-form-node="gain"] input[data-param="gain"]').input_value()
         assert float(shown) == 5.5
         assert opened.errors == []
@@ -5749,8 +5753,10 @@ class TestTheSettingsOnlyPage:
         request, so a stop never keeps it as unsaved work. The refusal needs an unsaved settings change of another view
         (the editor's own tab) while another program writes the file. Measured before 2026-11-21: the change stayed
         held after the refusal, and the next stop kept it."""
+        from recordstream.flow.settings import write_settings
+
         settings = hosted.folder / "pane.settings.yaml"
-        settings.write_text("flow.gain.op.gain: 4.0\n")
+        write_settings(hosted.folder / "pane.yaml", "flow.gain.op.gain: 4.0\n", settings)  # the graph names it
         opened = open_hosted(browser, hosted, "graph=pane&embed=1&only=settings")
         page = opened.page
         page.wait_for_selector('.app[data-graph="pane"][data-ready="true"] [data-settings]')

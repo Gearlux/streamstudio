@@ -695,10 +695,11 @@ class TestSetParam:
         assert differing == [("      hint: a packet is at most 2 MHz wide", "      hint: a packet")]
         assert len(after.splitlines()) == len(before.splitlines())
         doc.set_param("size", "max_band_hz", 30.0e6)
-        assert doc.text == after, "a setting leaves the graph's text as it was"
+        assert doc.text == after + "include: pane.settings.yaml\n", "a setting only names its file in the graph"
         assert doc.model.node("size").params["max_band_hz"].value == 30.0e6
         doc.save()
         assert settings_path(path).read_text() == "flow.size.op.max_band_hz: 30000000.0\n"
+        assert path.read_text() == after + "include: pane.settings.yaml\n"
 
 
 # ------------------------------------------------------------------------------------------------

@@ -30,6 +30,10 @@ All notable changes to this project are documented here. The format follows
   with its flow (recordstream's compute backends).
 
 ### Changed
+- **A graph names its settings file** (`include: <graph>.settings.yaml`, its last line; user decision 2026-12-10): the
+  first setting adds the line, a settings-only Save writes it into the graph's saved text alone, Save As names the new
+  file, a reset's Save writes the file empty. A settings file beside a graph that it does not name is no part of it.
+  A shipped graph's settings stay the host's copy, laid over it; the copy a Save writes names them.
 - **The view popup draws each box in its type's colour** (recordstream's), the same in every set and every record,
   and a legend beside the drawing names each type of each layer drawn — a mask's classes too — apart from the layers'
   switches; the answer's `layers` carry `colours` ([docs/api.md](docs/api.md)).

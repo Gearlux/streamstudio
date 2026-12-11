@@ -268,11 +268,15 @@ there. The editor's part (`tests/test_graph_settings.py`):
   parameters are fields is made in both.
   (`tests/test_graph_settings.py::test_the_cards_the_editor_draws_are_the_nodes_the_settings_are_read_by`)
 - **A setting (a field the `app:` block names) never goes into the graph:** `Document.set_param` writes it into
-  `<graph>.settings.yaml`; every other parameter is a graph edit. The model shows each setting on its node
+  the settings file; every other parameter is a graph edit. The model shows each setting on its node
   (`document._apply_settings`); the text tab shows the graph.
-- **Composition is confluid's `include:` rule and nothing else** (the held document `include: [<graph>,
-  <settings>]`, loaded with `texts=`). A line that is none of the graph's settings is refused at its
-  `file:line:col`, never warned about and ignored.
+- **The graph NAMES its settings file in its own last line, `include: <graph>.settings.yaml` (user decision
+  2026-12-10):** the first setting adds the line, a settings Save writes it into the graph's saved text alone, Save As
+  points it at the new file. Nothing finds a settings file beside a graph by its name. The one exception is a
+  SHIPPED graph: its settings are the host's copy beside where its own file would go, laid over it explicitly
+  (`include: [<graph>, <settings>]`, held, loaded with `texts=`), and never added to the shipped text; the copy a Save
+  writes names them. A line that is none of the graph's settings is refused at its `file:line:col`, never warned
+  about and ignored.
 - **`app: {graph: settings-only}` refuses every change but a setting:** `@_structural` on each structural
   `Document` method refuses FIRST (a new structural method gets it), and `_commit` / `replace_text` refuse any
   other change of the graph (`_refuse_locked`).
@@ -284,8 +288,8 @@ there. The editor's part (`tests/test_graph_settings.py`):
   save UNDOES the change before the answer, never a second request for the save. `?only=settings` saves the
   settings file ALONE (`Document.save_settings`). (`tests/test_graph_settings.py::TestASettingSavedAtOnce`,
   `tests/test_canvas.py::TestTheSettingsOnlyPage`)
-- **`Document.reset_settings()` is one edit;** a Save of a settings text holding nothing REMOVES the file. Save As
-  takes the held settings along. Removing or renaming a node a setting names is refused.
+- **`Document.reset_settings()` is one edit;** a Save of a settings text holding nothing writes the file EMPTY while
+  the graph names it (a file it names must be there). Save As takes the held settings along. Removing or renaming a node a setting names is refused.
   (`tests/test_graph_settings.py::TestResettingTheSettings`)
 
 ### Mounted in a host

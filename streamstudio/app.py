@@ -1435,7 +1435,7 @@ class Studio:
 
     def reset_settings(self, name: str) -> bool:
         """Every setting of the graph ``name`` back to the value the graph itself gives its node, SAVED — which
-        removes the settings file (:meth:`Document.reset_settings`). Answers whether anything was reset. A refused
+        writes the settings file empty while the graph names it (:meth:`Document.reset_settings`). Answers whether anything was reset. A refused
         save undoes the reset before it raises, as :meth:`set_settings` does."""
         with self.lock:
             document = self.document(name)

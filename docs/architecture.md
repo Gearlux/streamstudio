@@ -1353,7 +1353,11 @@ settings a person made stay in force on the edited copy.
 
 - **The settings file** sits beside the graph (`view_pane.yaml` → `view_pane.settings.yaml`), one line per setting.
   The editor writes there every value of a field the `app:` block names (`Graph.set_param` → `settings.set_setting`),
-  and nothing else; every other edit goes to the graph.
+  and nothing else; every other edit goes to the graph. Since 2026-12-10 (user decision) the graph NAMES it in its own
+  last line, `include: view_pane.settings.yaml`, so the graph file alone is the whole document: the first setting adds
+  the line, a settings-only Save adds it to the graph's saved text alone, Save As names the new file. Nothing finds a
+  settings file beside a graph by its name any more; the held `include: [<graph>, <settings>]` below is kept for a
+  settings file kept ELSEWHERE — a shipped graph's, the host's copy, which never adds a line to the shipped text.
 - **One document, by the rule confluid already has.** The two are loaded as the HELD document
   `include: [<graph>, <settings>]` (`settings.composed`, passed with `texts=`, never written): a key below an include
   wins over it, and every location names the real file. Rejected: a `configure()` call on the built objects (it cannot
@@ -1385,8 +1389,8 @@ settings a person made stay in force on the edited copy.
   held. The change and its save are one request ("A settings file the editor holds nothing unsaved of follows the
   disk").
 - **The reset.** `reset_settings()` empties the settings file as ONE edit and answers whether it held anything. A Save
-  of a settings text holding nothing REMOVES the file (`Graph._write`): no file is "no setting changed" on disk, for a
-  host reading the folder too. The page offers no button; a host calls `Studio.reset_settings`.
+  of a settings text holding nothing writes the file EMPTY while the graph names it (a missing included file is an
+  error), and removes it otherwise (a shipped graph's host copy, `Graph._write`). The page offers no button; a host calls `Studio.reset_settings`.
 - **Save As** takes the held settings along (`<new>.settings.yaml`, refused when one is there unasked).
 
 **Consequences.**

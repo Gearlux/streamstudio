@@ -46,7 +46,7 @@ The calls a host makes, all from `streamstudio.app` (`studio` is what `mount_edi
 | `keep_unsaved_edits(app)` | on the host's way out: the unsaved work goes into the folder's recovery file. Answers the graph files kept; `[]` when nothing was unsaved or no editor is mounted. |
 | `studio.settings(graph)` | the graph's settings as the editor holds them, `{key: value}` — what a host shows in a surface of its own. |
 | `studio.set_settings(graph, {key: value, …})` | one gesture of the host that changes settings (a knob of its page, a remembered run): every named setting set and the settings file saved, in one turn of the editor. A key the graph does not declare is a `ValueError` naming its settings, and nothing is set. A save the editor refuses undoes every setting it set: saved, or nothing left held. |
-| `studio.reset_settings(graph)` | every setting back to the graph's own value, saved (the settings file goes); answers whether anything changed; a refused save undoes it. |
+| `studio.reset_settings(graph)` | every setting back to the graph's own value, saved (the settings file written empty while the graph names it); answers whether anything changed; a refused save undoes it. |
 | `studio.forget(graph)` | after the host REPLACED or removed a graph itself (a copy written into the folder of a graph it ships, a graph deleted): the editor lets go of the one it holds and reads afresh. Unsaved edits of it go too; the answer says whether there were any. A file the host merely rewrote needs no call — a graph holding nothing unsaved is read again by itself. |
 
 ```

@@ -70,7 +70,8 @@ and the next start offers it back.
 - **Subgraphs and reuse.** A run of steps becomes one subgraph step; it can be copied, saved as a template, or moved to
   a steps file that several graphs include.
 - **Settings apart from the graph.** A graph's `app:` block names its settings; their values go into
-  `<graph>.settings.yaml` beside it, so the graph itself stays as it was shipped.
+  `<graph>.settings.yaml` beside it, which the graph names in its last line (`include:`) — so the graph file alone is
+  the whole document, and a shipped graph stays as it was shipped.
 - **Runs what it shows.** The run panel traces the graph as the editor holds it, unsaved values included: pause before
   a node, step, inspect each node's inputs and outputs, re-run one node with other values.
 - **Shows a step's pictures.** In the run tab an entry that is a picture — an image, a mask, a 2-D array such as a

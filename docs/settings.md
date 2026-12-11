@@ -66,7 +66,11 @@ that is no map of lists, or names a parameter the node does not hold, grays noth
 ## A graph's settings file — `<graph>.settings.yaml`
 
 The values a person changes of the fields the `app:` block names never go into the graph: they go into a file of
-their own beside it, one line each. The graph keeps its nodes and wiring; the settings file keeps values.
+their own beside it, one line each. The graph keeps its nodes and wiring; the settings file keeps values. The graph
+NAMES that file in its own last line — `include: <graph>.settings.yaml`, added by the first setting — so the graph
+file alone is the whole document; nothing finds a settings file beside a graph by its name. A graph a host SHIPS is
+the exception (below): its settings are the host's copy in its folder, laid over it, and the shipped text is never
+changed.
 
 ```yaml
 # view_pane.yaml — the graph (here a host ships it, see below)
@@ -103,12 +107,13 @@ the graph's settings is refused, the message naming the parameters that may be w
 
 The editor shows each setting on its node (the canvas and the settings tab read the same model); the text tab shows the
 graph itself. Undo takes a setting back like any edit. Save writes only the files that changed — the settings file
-alone after a setting, the graph after a change to the graph. Save As takes the settings along
-(`<new>.settings.yaml`, refused like the graph when a file is already there) and leaves the old settings file as it
-was. A field the `app:` block does NOT name (ticked in with *all parameters*) is a change to the graph itself.
+after a setting (and the graph, the first time, to add the line naming it), the graph after a change to the graph.
+Save As takes the settings along (`<new>.settings.yaml`, which the new graph names; refused like the graph when a file
+is already there) and leaves the old settings file as it was. A field the `app:` block does NOT name (ticked in with *all parameters*) is a change to the graph itself.
 
 A host can put every setting back to the graph's own value at once with `Document.reset_settings()`: the settings
-file is emptied as one edit (Undo brings the values back), and the Save that follows removes the file.
+file is emptied as one edit (Undo brings the values back), and the Save that follows writes it empty — the graph
+names it, and a file it names must be there.
 
 **Written by someone else.** While the editor holds nothing unsaved of a settings file, it reads the file again
 whenever another program wrote it — even when the graph itself holds unsaved work, a moved node say — so the form,
@@ -116,15 +121,17 @@ a setting set and a reset all start from what the file holds. An unsaved change 
 its Save is refused instead, like any file changed on disk.
 
 **Loading them together.** The two are ONE confluid document by confluid's own `include:` rule: the graph first, the
-settings below it, so a setting wins over what the graph spells. A host runs it with recordstream's `load_graph` — the settings file
-may sit anywhere (a host keeps a shipped graph's in its own folder); nothing is written:
+settings below it, so a setting wins over what the graph spells. A host runs it with recordstream's `load_graph` —
+`load_graph(graph)` reads the settings file the graph names; a settings file kept elsewhere (a host keeps a shipped
+graph's in its own folder) is laid over explicitly; nothing is written:
 
 ```python
-from recordstream.flow.settings import load_graph, settings_path
+from recordstream.flow.settings import included_settings, load_graph
 
-built = load_graph(package / "view_pane.yaml", state / "view_pane.settings.yaml")   # None, or a missing file: the graph alone
+built = load_graph(package / "view_pane.yaml", state / "view_pane.settings.yaml")   # a shipped graph, the host's settings
 built["flow"]["first"]["op"].level, built["flow"]["second"]["op"].level              # (0.25, 0.9)
-settings_path(Path("state/view_scan.yaml"))                                           # state/view_scan.settings.yaml
+load_graph(state / "view_scan.yaml")                                                  # the settings it names, or none
+included_settings(Path("state/view_scan.yaml"))                                       # state/view_scan.settings.yaml, or None
 ```
 
 **A line that is none of the graph's settings is refused where it is written** — by `load_graph` (a `SettingsError`)
@@ -149,7 +156,8 @@ node a setting names (`… flow.first.op.level is not a setting of pane …`) �
 A host may SHIP graphs from outside its folder (`shipped()`, [Mounting the editor in a host app](hosting.md)).
 Such a graph is listed and opened while the folder holds no file of its name — `shipped: true` in the list and in the
 graph — and it holds nothing unsaved. A change of a setting writes only its settings file into the folder; the FIRST
-Save of a change to the graph itself writes the graph there, and that copy wins from then on (`shipped: false`). The
+Save of a change to the graph itself writes the graph there, naming that settings file in its last line, and that
+copy wins from then on (`shipped: false`). The
 shipped file is never written. Revert of a graph not copied yet reads the shipped file again.
 
 ```
