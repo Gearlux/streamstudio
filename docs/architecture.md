@@ -1399,9 +1399,9 @@ settings a person made stay in force on the edited copy.
   settings staying on top; a setting naming a parameter the package renamed is a located refusal.
 - The settings file is a second text of every document: undo, the recovery file, a folder move and Save As carry it.
 - Removing or renaming a node a setting names is refused while the setting is there.
-- The editor reads its node list off the model it draws (`flow.document._setting_nodes`) and recordstream lists the
-  nodes itself (`settings.setting_nodes`); a test pins the two equal, or a setting the editor writes is one a host
-  refuses (`tests/test_graph_settings.py::test_the_cards_the_editor_draws_are_the_nodes_the_settings_are_read_by`).
+- The editor reads its node list off the model it draws and recordstream lists the nodes without building them
+  (`settings.setting_nodes`); both use recordstream's one rule set and recordstream's own suite pins the two equal,
+  or a setting the editor writes is one a host refuses.
 
 **Example.**
 
@@ -2009,8 +2009,9 @@ it reaches the sidecar or a graph's file. Pins: `frontend/src/__tests__/widths.t
 also run whole, over every record, which `recordstream run` does from a terminal. The editor starts, counts and
 stops that run, and shows first what it would do (user approvals).
 
-**Decision.** Four `Studio` methods and their routes: `plan` (`POST …/plan`), `run_all` (`POST …/run-all`),
-`job_list` (`GET api/jobs`) and `stop_job` (`POST api/jobs/<job>/stop`).
+**Decision.** Two `Studio` methods and their routes, `plan` (`POST …/plan`) and `run_all` (`POST …/run-all`); the
+jobs' two routes are portail's, the same in every app (`portail.web.mount_jobs`: `GET api/jobs`, `DELETE
+api/jobs/<id>`).
 
 - The graph's `runnable:` is built from the SAVED texts — `Document.unsaved_text` refuses, and positions do not
   count — under the asked scopes (`Graph.load(scopes)`, `declared_scopes()`; an undeclared scope is refused by
@@ -2041,7 +2042,7 @@ is refused before anything runs ("save the graph first: a full run reads the sav
 ```
 POST /api/graphs/convert/plan     {"scopes": ["quick"]}  -> the plan `recordstream run convert.yaml --scope quick --dry_run` prints
 POST /api/graphs/convert/run-all  {"scopes": ["quick"]}  -> the job "run:convert"; a second POST answers the same job
-POST /api/jobs/<job>/stop                                -> the run ends between two records; what was written stays
+DELETE /api/jobs/<job>                                   -> the run ends between two records; what was written stays
 ```
 
 **What you may change.** The poll interval, where the buttons sit, what a job's line shows. What must hold: a full
@@ -2850,6 +2851,12 @@ step, move a wire) needed the editor installed to reach the first two.
   `_members_reordered` move a list member's places, `_fresh_settings` follows the settings file on disk, `_derived`
   notes the included files, and `_one_edit` joins several edits into one history entry. `replace_text` clears the
   history after the base accepted the text.
+
+**Rejected.** Moving the edits only the editor calls (copy, paste, templates, cutting steps into a subgraph or a file
+and back) into this package. Measured over `Graph`: those 8 methods are 670 lines, and moved they would still reach
+21 private members of the document's derivation (where a step lives, its level, its list, the commit) — 5 to 8 each.
+An edit that needs the derivation is an edit of the document: recordstream's `Graph` holds every edit, text ones
+included, and this package owns the page and when to call them.
 
 **Consequences.** A rule of the model or of an edit is changed in recordstream, where its test is (the `AGENTS.md`
 structure table says the same). The tests that need only a `Graph` live there (`recordstream/tests/test_flow_document_*.py`);

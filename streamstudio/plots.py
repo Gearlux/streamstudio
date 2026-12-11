@@ -112,21 +112,27 @@ def _reads(contract: Any) -> Any:  # the slot and the item class
 
 
 def plots_of(record: Mapping[str, Any]) -> Dict[str, List[Dict[str, str]]]:
-    """The plot graphs that plot each entry of ``record``: ``{entry: [{name, title}]}`` — every installed one whose
-    input is the entry's type (``title`` its contract's name), entries no plot reads left out. A graph that does not
-    build is passed over, in the log."""
-    readers = []
-    for name, path in plot_graphs().items():
-        try:
-            contract, _ = _built(name, path)
-            readers.append((name, str(contract.name or name), _reads(contract)[1]))
-        except Exception as exc:  # noqa: BLE001 - a plot that does not build plots nothing; asked for, it says why
-            logger.debug(f"the plot {name!r} ({path}) is not offered: {type(exc).__name__}: {exc}")
+    """The plot graphs that plot each entry of ``record``: ``{entry: [{name, title}]}`` — which installed graph draws
+    which entry is recordstream's answer (:func:`recordstream.views.plots_for`, off each contract's input type);
+    ``title`` is the contract's name. A graph that does not build is passed over, in the log."""
+    from recordstream.describe import describe_record
+    from recordstream.views import plots_for
+
+    graphs = plot_graphs()
+    titles: Dict[str, Optional[str]] = {}
     out: Dict[str, List[Dict[str, str]]] = {}
-    for entry, value in record.items():
-        offered = [{"name": name, "title": title} for name, title, kind in readers if isinstance(value, kind)]
-        if offered:
-            out[str(entry)] = offered
+    for entry, names in plots_for(describe_record(dict(record)), graphs).items():
+        for name in names:
+            if name not in titles:
+                try:
+                    contract, _ = _built(name, graphs[name])
+                    titles[name] = str(contract.name or name)
+                except Exception as exc:  # noqa: BLE001 - a plot that does not build plots nothing; asked, it says why
+                    logger.debug(f"the plot {name!r} ({graphs[name]}) is not offered: {type(exc).__name__}: {exc}")
+                    titles[name] = None
+            title = titles[name]
+            if title is not None:
+                out.setdefault(str(entry), []).append({"name": name, "title": title})
     return out
 
 
@@ -138,7 +144,7 @@ def plotted(record: Mapping[str, Any], entry: str, plot: str) -> Dict[str, Any]:
     another type, a graph that does not build or writes no plot, and what its ops raise.
     """
     from recordstream.core.stream import Stream
-    from recordstream.payloads import Scatter, Series, Table, payload_json
+    from recordstream.flow.session import plot_of
 
     path = plot_graphs().get(plot)
     if path is None:
@@ -161,15 +167,9 @@ def plotted(record: Mapping[str, Any], entry: str, plot: str) -> Dict[str, Any]:
         out = list(Stream(source=[given], ops=list(stream.ops or [])))
     except Exception as exc:  # noqa: BLE001 - what the graph's ops raised, in their words
         raise ValueError(f"the plot {plot!r}: {type(exc).__name__}: {exc}") from exc
-    (written,) = contract.records
-    made = out[0].get(written) if len(out) == 1 else None
-    if not isinstance(made, (Series, Scatter, Table)):
-        what = "nothing" if made is None else f"a {type(made).__name__}"
-        raise ValueError(
-            f"the plot {plot!r} wrote {what} as {written!r} — a plot is a Series, a Scatter or a Table, drawn by the "
-            "word it carries"
-        )
-    return {"name": plot, "payload": payload_json(made)}
+    if len(out) != 1:
+        raise ValueError(f"the plot {plot!r} gave {len(out)} records for one — a plot answers the record it is given")
+    return {"name": plot, "payload": plot_of(contract, out[0], f"the plot {plot!r}")}
 
 
 def drawer() -> str:

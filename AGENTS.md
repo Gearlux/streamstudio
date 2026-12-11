@@ -262,11 +262,9 @@ Each is a record of `docs/architecture.md`; its heading starts with the words qu
 The file's own rules — the key spellings, the refusals, `load_graph` — are `recordstream.flow.settings` and pinned
 there. The editor's part (`tests/test_graph_settings.py`):
 
-- **The editor's node list equals recordstream's** (`document._setting_nodes(model)` and
-  `recordstream.flow.settings.setting_nodes(graph)`): the same names, classes and parameters in the same order, or
-  a setting the editor writes is one a host refuses. A change to how a node is named, to `_NAMED_SLOTS` or to which
-  parameters are fields is made in both.
-  (`tests/test_graph_settings.py::test_the_cards_the_editor_draws_are_the_nodes_the_settings_are_read_by`)
+- **The editor's node list is recordstream's:** the drawn model's nodes and `recordstream.flow.settings.setting_nodes`
+  share one rule set and recordstream pins them equal (its `tests/test_flow_settings.py`); a change to how a node
+  is named or to which parameters are fields is made there.
 - **A setting (a field the `app:` block names) never goes into the graph:** `Document.set_param` writes it into
   the settings file; every other parameter is a graph edit. The model shows each setting on its node
   (`document._apply_settings`); the text tab shows the graph.
@@ -427,7 +425,7 @@ there. The editor's part (`tests/test_graph_settings.py`):
 
 ### Runs
 
-- **A full run is a portail job over recordstream's hooks** (`Studio.plan`, `run_all`, `job_list`, `stop_job`): it
+- **A full run is a portail job over recordstream's hooks** (`Studio.plan`, `run_all`; the jobs' routes are portail's `mount_jobs`): it
   builds the `runnable:` from the SAVED texts, one job per graph. Never raise out of the progress callback, never
   kill a thread, never a subprocess or a second runner here; the plan's `delete …` lines are the sink's, never
   computed by the editor. (`tests/test_run_all.py`, `tests/test_canvas.py::TestTheFullRun`)

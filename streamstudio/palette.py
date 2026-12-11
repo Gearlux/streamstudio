@@ -131,8 +131,6 @@ _SCALAR_SOCKETS: Tuple[Tuple[type, SocketType], ...] = (
 )
 #: A graph-contract slot kind (``recordstream.ops.contract.GraphSlotKind``) whose socket word differs.
 _SLOT_KIND_SOCKETS: Dict[str, SocketType] = {"float": NUMBER, "int": INTEGER, "str": STRING, "bool": BOOLEAN}
-#: Containment beyond identity and item subclassing: a Stream is iterable, so it serves as a Source.
-_WIDER: Dict[SocketType, Tuple[SocketType, ...]] = {STREAM: (SOURCE,)}
 
 #: The pickers the canvas page renders — a parameter's JSON-schema fragment carries one as ``picker``
 #: (:func:`picker_of`): a folder chooser, a file chooser, and the HuggingFace lookups — the datasets this machine has
@@ -410,22 +408,6 @@ def _item_or_any(annotation: Any) -> str:
         if item is not None:
             return item
     return ANY
-
-
-def types_meet(source: SocketType, target: SocketType) -> bool:
-    """Whether a wire from a ``source`` socket may enter a ``target`` socket.
-
-    Identical types meet; the wildcard meets everything; a ``Stream`` serves where a ``Source`` is asked
-    for (a Stream is iterable); an item class serves where one of its bases is asked for (an ``Image``
-    is an ``NDArrayItem``, never the reverse). Nothing else meets — ``number`` into ``integer`` is refused.
-    """
-    if source == target or ANY in (source, target):
-        return True
-    if target in _WIDER.get(source, ()):
-        return True
-    by_name = _declared_types()
-    wider, narrower = by_name.get(target), by_name.get(source)
-    return wider is not None and narrower is not None and issubclass(narrower, wider)
 
 
 # ----------------------------------------------------------------------------------------------

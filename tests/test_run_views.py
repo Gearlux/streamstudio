@@ -256,17 +256,6 @@ class TestWhatIsRefused:
         assert response.status_code == 400 and "'node' is required" in response.get_json()["error"]
 
 
-class TestWhichLayersAreDrawn:
-    def test_a_set_of_boxes_is_shown_and_a_mask_once_asked_for(self) -> None:
-        boxes, mask = Overlay(name="regions", boxes=np.zeros((0, 4)), canvas=(1, 1)), Overlay(
-            name="grid", boxes=np.zeros((0, 4)), canvas=(1, 1), kind="mask"
-        )
-        assert views_module.layer_shown(boxes, {}) and not views_module.layer_shown(mask, {})
-        assert views_module.layer_shown(mask, {"grid": True}) and not views_module.layer_shown(
-            boxes, {"regions": False}
-        )
-
-
 class TestAViewNotImportedYet:
     def test_the_catalogue_s_view_class_is_imported_by_its_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
         asked: List[Optional[str]] = []
