@@ -212,7 +212,7 @@ Each is a record of `docs/architecture.md`; its heading starts with the words qu
   edit, the key by the move-out rule (`_free_key`), above the root, and saves a dropped wire in the SAME edit or
   adds nothing. **A wire dragged out of a RUNNABLE's single slot writes the card INSIDE the runnable**
   (`_runnable_slot`, `_add_in_slot`: a one-line holder opened first, the slot's old value replaced, `verify` refuses
-  a card that does not fit) — the one exception to a card of its own. The DOCUMENT's kind decides (`_kind_of` not in `_STEP_KINDS`), never the catalogue's; the page sends
+  a card that does not fit) — the one exception to a card of its own. The kind is recordstream's `class_kind` (not in `_STEP_KINDS`), the one rule the catalogue lists a class by too (`palette.kind_of`); the page sends
   every add to `POST …/steps` and only places the card (`cards.addPlan`). The host card and the root are never an
   anchor; a flow graph and a subgraph's inside refuse a card (`CARD_IN_A_FLOW`, `CARD_INSIDE_A_SUBGRAPH`).
   (`tests/test_add_node.py`, `tests/test_app.py::TestAddingACard`, `tests/test_canvas.py::TestACardOfItsOwn`)

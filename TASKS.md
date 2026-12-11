@@ -96,11 +96,6 @@ in the workspace root's `TASKS.md`. Finished items are deleted; git history is t
 - [ ] **Adding to or removing from an op list written in an INCLUDED steps file is refused** @low @feature —
   `… comes from <file>; edit that list there` (`document.py`); flow steps in an included file can be edited. Done:
   the included file's text is patched, as `set_param` does.
-- [ ] **The catalogue files ops under Values** @low @bug — `palette.kind_of` answers `value` where
-  `document._kind_of` derives `op` for an untagged class whose `__call__` takes the record
-  (`recordstream.core.wrappers.FilterOp`, `WrappedOp`), and `value` where it derives `source` for others. An add
-  follows the document's kind, so only the Nodes sidebar's folders are wrong. Done: `kind_of` follows `_kind_of`'s
-  order, or the classes are tagged where they are defined.
 - [ ] **The palette's meta line says only where an op goes** @low @ui — opened by a wire dragged out of the root's
   `classes`, it reads `nothing feeds contract — a step can only be inserted after another one`, while a class
   picked there becomes a card and is wired (`cards.ts`); the Nodes sidebar's footer says the same. Done: both say

@@ -2367,7 +2367,8 @@ class TestNodesSidebar:
         kinds = page.locator('[data-nodes-package="recordstream"] [data-nodes-kind]').evaluate_all(
             "ks => ks.map(k => k.dataset.nodesKind)"
         )
-        assert set(kinds) == {spec["kind"] for spec in specs if spec["class_path"].startswith("recordstream.")}
+        offered = [spec for spec in specs if spec["class_path"] != "recordstream.flow.subgraph.Subgraph"]  # unlisted
+        assert set(kinds) == {spec["kind"] for spec in offered if spec["class_path"].startswith("recordstream.")}
         assert kinds.index("source") < kinds.index("op")  # sources first, then ops, …
         page.locator(f'{node_root("gain")} .title').click()
         page.wait_for_selector('.app[data-selection="gain"]')

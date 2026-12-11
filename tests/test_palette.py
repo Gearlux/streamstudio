@@ -98,6 +98,7 @@ class TestKindsAndSockets:
             "contract",
             "host",
             "alias",
+            "subgraph",
         }
 
     def test_threshold_is_an_op_whose_tuple_declaration_yields_no_entry_sockets(self) -> None:
@@ -194,6 +195,19 @@ class TestKindsAndSockets:
         names = describe(ClassNamesOutput)
         assert names.kind == "value"
         assert sockets(names, "outputs") == {"class_names": "List[str]", "object": "object"}
+
+    def test_a_class_is_the_kind_the_drawn_document_makes_it(self) -> None:
+        """The catalogue and the document ask ONE rule: a class listed as a value card was drawn as a source."""
+        from recordstream.core.wrappers import FilterOp
+        from recordstream.flow.document import class_kind
+        from recordstream.flow.subgraph import Subgraph
+        from recordstream.storage.hdf5 import HDF5Source
+
+        assert describe(HDF5Source).kind == "source"  # its ``node_kind``; no category names it
+        assert describe(FilterOp).kind == "op"
+        assert describe(Subgraph).kind == "subgraph"
+        for listed in (HDF5Source, FilterOp, Subgraph, DatasetProcessor, RandomNumber, Scale, GraphContract, Stream):
+            assert describe(listed).kind == class_kind(listed)
 
     def test_a_builder_function_is_described_like_a_value(self) -> None:
         spec = describe(make_widget)

@@ -7,11 +7,11 @@ per class — a node file, a manifest, a socket table — is what drifted every 
 a parameter (``docs/rewrite.md`` §2.1). So nothing here is written per class. Everything is read off
 declarations that already exist for other reasons, and each reading names its source:
 
-* the **kind** comes from the class's shape — a ``recordstream.Algorithm`` subclass, a ``GraphContract``,
-  else the ``@configurable`` category (``op`` / ``source`` / ``engine`` / ``sink`` / ``value`` /
-  ``contract``), else a no-arg ``run()`` (a runnable) or a no-arg ``__call__`` (a value producer);
-  anything left is an object a runnable's slot takes — a model, a loss, a tracker — which is drawn
-  like a value producer: no record flows through it, it only offers its ``object`` output;
+* the **kind** is the one the drawn document gives the class (recordstream's ``class_kind``): its ``node_kind``,
+  else what its ``@configurable`` category or role names, else its shape — a no-arg ``run()`` (a runnable), a
+  ``__call__`` taking the record (an op), iteration (a source); anything left is an object a runnable's slot
+  takes — a model, a loss, a tracker — which is drawn like a value producer: no record flows through it, it only
+  offers its ``object`` output;
 * the **parameter widgets** are ``confluid.to_pydantic(cls).model_json_schema()``: an ``Interval`` mark
   is already ``minimum``/``maximum`` there and a ``Literal`` already an ``enum``, so a form, a tool
   schema and this palette cannot disagree about a range or an option list;
@@ -60,6 +60,7 @@ from typing import (
     Tuple,
     TypedDict,
     Union,
+    cast,
     get_args,
     get_origin,
     get_type_hints,
@@ -69,11 +70,12 @@ from confluid import get_registry, load_configurables, marks, output_specs, pars
 from confluid.introspect import NO_DEFAULT, slots
 from confluid.mandatory import is_mandatory_annotation
 from confluid.registry import resolve_class
-from recordstream.algorithm import Algorithm, algorithm_spec
+from recordstream.algorithm import algorithm_spec
 from recordstream.core.stream import JointStream, Stream
 from recordstream.flow import FlowGraph
+from recordstream.flow.document import class_kind
 from recordstream.items import NDArrayItem, item_types
-from recordstream.ops.contract import ANY_TYPE, GraphContract
+from recordstream.ops.contract import ANY_TYPE
 
 from streamstudio import lookups
 
@@ -84,7 +86,9 @@ SocketType = str
 
 #: What a node IS. ``host`` and ``alias`` are document-level kinds (the entries a host provides to a graph
 #: without a contract; a ``!ref`` to another node) and never come out of the palette.
-NodeKind = Literal["source", "op", "algorithm", "engine", "sink", "runnable", "value", "contract", "host", "alias"]
+NodeKind = Literal[
+    "source", "op", "algorithm", "engine", "sink", "runnable", "value", "contract", "host", "alias", "subgraph"
+]
 NODE_KINDS: Tuple[str, ...] = get_args(NodeKind)
 
 RECORD: SocketType = "Record"
@@ -100,15 +104,6 @@ BOOLEAN: SocketType = "boolean"
 LIST_OF_STR: SocketType = "List[str]"
 ANY: SocketType = ANY_TYPE
 
-#: The ``@configurable`` categories that name a node kind outright.
-_CATEGORY_KINDS: Dict[str, NodeKind] = {
-    "op": "op",
-    "source": "source",
-    "engine": "engine",
-    "sink": "sink",
-    "value": "value",
-    "contract": "contract",
-}
 #: Classes a parameter annotation names when it takes a stream — recordstream's three engines.
 _STREAM_CLASSES: Tuple[type, ...] = (Stream, JointStream, FlowGraph)
 #: Annotation origins that mean "a sequence of records" — what a ``Stream.source`` is declared as.
@@ -436,42 +431,11 @@ def types_meet(source: SocketType, target: SocketType) -> bool:
 # ----------------------------------------------------------------------------------------------
 # kind
 # ----------------------------------------------------------------------------------------------
-def _own_method(target: type, name: str) -> Optional[Callable[..., Any]]:
-    """The method ``name`` a class or one of its bases DEFINES — never the metaclass's (``type.__call__``)."""
-    for klass in target.__mro__:
-        if klass is object:
-            continue
-        member = vars(klass).get(name)
-        if member is not None:
-            return member if callable(member) else None
-    return None
-
-
-def _takes_nothing(method: Optional[Callable[..., Any]]) -> bool:
-    if method is None:
-        return False
-    try:
-        signature = inspect.signature(method)
-    except (TypeError, ValueError):
-        return False
-    return not [name for name in signature.parameters if name not in ("self", "cls")]
-
-
 def kind_of(target: Callable[..., Any]) -> NodeKind:
-    """The node kind of a class or builder function — see the module docstring for the order of the rules."""
+    """The node kind of a class — the kind the drawn document makes it (recordstream's ``class_kind``: what the class
+    declares, its shape otherwise); a builder function is a value."""
     if inspect.isclass(target):
-        if issubclass(target, GraphContract):
-            return "contract"
-        if issubclass(target, Algorithm):
-            return "algorithm"
-    category = marks(target).category
-    if category in _CATEGORY_KINDS:
-        return _CATEGORY_KINDS[category]
-    if inspect.isclass(target):
-        if _takes_nothing(_own_method(target, "run")):
-            return "runnable"
-        if _takes_nothing(_own_method(target, "__call__")):
-            return "value"
+        return cast(NodeKind, class_kind(target))
     return "value"
 
 
@@ -657,7 +621,7 @@ def describe(target: Callable[..., Any], *, settings: bool = True) -> NodeSpec:
             consumes = {s.name: _item_or_any(s.annotation) for s in spec.inputs if s.required}
             produces = {s.name: _item_or_any(s.annotation) for s in spec.outputs}
             declared = _OpDeclarations(object)  # the slots ARE the declaration; the properties are not read
-        elif kind == "op":
+        elif kind in ("op", "subgraph"):  # a subgraph is a step: the record goes in and comes out
             consumes, produces = declared.consumes, declared.produces
             inputs = [_record_in(), *wired]
             inputs += [

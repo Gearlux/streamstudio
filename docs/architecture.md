@@ -1514,10 +1514,9 @@ a NEW top-level key `<key>: !class:<path> {<params>}`, ONE edit (`Graph.add_node
 - A wire dropped on empty canvas is saved to the new card in the SAME edit (`add_wire` inside `_one_edit`), or nothing
   is added. One exception writes the card inside a runnable's slot ("Delete removes a card, and a runnable's slot
   takes the card picked for it").
-- Which classes are ops is the DOCUMENT's word (`_kind_of`, `_STEP_KINDS`): measured over 829 classes, the catalogue
-  lists 35 as values that the document derives as ops (`recordstream.core.wrappers.FilterOp`, `WrappedOp`, losses). So
-  `add_step` hands a non-op to `add_node`, and the page sends every add through `POST …/steps`, deciding only how to
-  PLACE the answer (`cards.addPlan`).
+- Which classes are ops is the DOCUMENT's word (`class_kind`, `_STEP_KINDS`), and the catalogue lists a class by the
+  same rule (`palette.kind_of` calls it). `add_step` hands a non-op to `add_node`, and the page sends every add
+  through `POST …/steps`, deciding only how to PLACE the answer (`cards.addPlan`).
 - The host card and the root are never an anchor. A flow graph and a subgraph's inside refuse a card
   (`CARD_IN_A_FLOW`, `CARD_INSIDE_A_SUBGRAPH`): their top level is steps, and a card there would be drawn on no level
   the person is looking at.
