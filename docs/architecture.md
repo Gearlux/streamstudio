@@ -2009,8 +2009,9 @@ it reaches the sidecar or a graph's file. Pins: `frontend/src/__tests__/widths.t
 also run whole, over every record, which `recordstream run` does from a terminal. The editor starts, counts and
 stops that run, and shows first what it would do (user approvals).
 
-**Decision.** Four `Studio` methods and their routes: `plan` (`POST …/plan`), `run_all` (`POST …/run-all`),
-`job_list` (`GET api/jobs`) and `stop_job` (`POST api/jobs/<job>/stop`).
+**Decision.** Two `Studio` methods and their routes, `plan` (`POST …/plan`) and `run_all` (`POST …/run-all`); the
+jobs' two routes are portail's, the same in every app (`portail.web.mount_jobs`: `GET api/jobs`, `DELETE
+api/jobs/<id>`).
 
 - The graph's `runnable:` is built from the SAVED texts — `Document.unsaved_text` refuses, and positions do not
   count — under the asked scopes (`Graph.load(scopes)`, `declared_scopes()`; an undeclared scope is refused by
@@ -2041,7 +2042,7 @@ is refused before anything runs ("save the graph first: a full run reads the sav
 ```
 POST /api/graphs/convert/plan     {"scopes": ["quick"]}  -> the plan `recordstream run convert.yaml --scope quick --dry_run` prints
 POST /api/graphs/convert/run-all  {"scopes": ["quick"]}  -> the job "run:convert"; a second POST answers the same job
-POST /api/jobs/<job>/stop                                -> the run ends between two records; what was written stays
+DELETE /api/jobs/<job>                                   -> the run ends between two records; what was written stays
 ```
 
 **What you may change.** The poll interval, where the buttons sit, what a job's line shows. What must hold: a full

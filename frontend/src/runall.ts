@@ -1,7 +1,7 @@
 /**
  * The FULL run of a graph — the pure half: what the page says of a job (its count, its ending), which job belongs to
  * a graph, and what the scope boxes send. The server starts the graph's `runnable:` over every record as one job
- * (`POST …/run-all`), lists the jobs (`GET api/jobs`) and stops one (`POST api/jobs/<id>/stop`); the page polls the
+ * (`POST …/run-all`), lists the jobs (`GET api/jobs`) and stops one (`DELETE api/jobs/<id>`); the page polls the
  * list while a job runs. `panels/RunAll.tsx` draws the run tab's part, `App.tsx` the bar's button and the strip.
  */
 import type { Job, RunPlan } from "./api";

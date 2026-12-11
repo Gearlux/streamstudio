@@ -425,7 +425,7 @@ there. The editor's part (`tests/test_graph_settings.py`):
 
 ### Runs
 
-- **A full run is a portail job over recordstream's hooks** (`Studio.plan`, `run_all`, `job_list`, `stop_job`): it
+- **A full run is a portail job over recordstream's hooks** (`Studio.plan`, `run_all`; the jobs' routes are portail's `mount_jobs`): it
   builds the `runnable:` from the SAVED texts, one job per graph. Never raise out of the progress callback, never
   kill a thread, never a subprocess or a second runner here; the plan's `delete …` lines are the sink's, never
   computed by the editor. (`tests/test_run_all.py`, `tests/test_canvas.py::TestTheFullRun`)

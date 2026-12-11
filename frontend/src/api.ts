@@ -791,9 +791,10 @@ export const planRun = (name: string, scopes: string[], passed: Passed = {}): Pr
 export const runAll = (name: string, scopes: string[], passed: Passed = {}): Promise<Job> =>
   call("POST", `${graphPath(name)}/run-all`, { scopes, ...runUnder([], passed) });
 
-export const getJobs = (): Promise<Job[]> => call("GET", "api/jobs");
+export const getJobs = async (): Promise<Job[]> => (await call<{ jobs: Job[] }>("GET", "api/jobs")).jobs;
 
-export const stopJob = (job: string): Promise<Job> => call("POST", `api/jobs/${encodeURIComponent(job)}/stop`);
+export const stopJob = async (job: string): Promise<Job> =>
+  (await call<{ job: Job }>("DELETE", `api/jobs/${encodeURIComponent(job)}`)).job;
 
 /** One setting of a drawing view, as the view popup offers it (`views._settings`). */
 export interface ViewSetting {

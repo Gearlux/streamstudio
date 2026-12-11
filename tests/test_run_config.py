@@ -113,7 +113,7 @@ def _ended(client: Any, job: str) -> Dict[str, Any]:
     them can be over before the job's thread is."""
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
-        (state,) = [each for each in client.get("/api/jobs").get_json() if each["id"] == job]
+        (state,) = [each for each in client.get("/api/jobs").get_json()["jobs"] if each["id"] == job]
         if not state["running"]:
             return dict(state)
         time.sleep(0.01)

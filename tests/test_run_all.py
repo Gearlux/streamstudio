@@ -112,7 +112,7 @@ def _ended(client: Any, job: str) -> Dict[str, Any]:
     """The job's state once it ended (a run of five small records: well within the wait)."""
     deadline = time.time() + 20
     while time.time() < deadline:
-        (state,) = [each for each in client.get("/api/jobs").get_json() if each["id"] == job]
+        (state,) = [each for each in client.get("/api/jobs").get_json()["jobs"] if each["id"] == job]
         if not state["running"]:
             return dict(state)
         time.sleep(0.01)
@@ -190,7 +190,7 @@ class TestTheRun:
         try:
             again = client.post("/api/graphs/graph/run-all", json={}).get_json()
             assert again["id"] == started["id"]  # one run of a graph at a time: the second start follows the first
-            stopping = client.post(f"/api/jobs/{started['id']}/stop").get_json()
+            stopping = client.delete(f"/api/jobs/{started['id']}").get_json()["job"]
             assert stopping["stop"] is True and stopping["running"] is True
         finally:
             GATE.set()
@@ -217,15 +217,15 @@ class TestTheRun:
             assert response.get_json()["error"] == (
                 "graph.yaml holds unsaved changes — save the graph first: a full run reads the saved file"
             )
-        assert client.get("/api/jobs").get_json() == []
+        assert client.get("/api/jobs").get_json() == {"jobs": []}
         assert "unsaved" not in WRITTEN
 
     def test_a_graph_without_a_runnable_starts_nothing(self, tmp_path: Path) -> None:
         client = _client(tmp_path, NO_RUNNABLE)
         assert client.post("/api/graphs/graph/run-all", json={}).status_code == 400
-        assert client.get("/api/jobs").get_json() == []
+        assert client.get("/api/jobs").get_json() == {"jobs": []}
 
     def test_a_stop_of_a_job_nobody_started_is_refused_naming_the_jobs(self, tmp_path: Path) -> None:
-        response = _client(tmp_path, _graph("none")).post("/api/jobs/j9/stop")
+        response = _client(tmp_path, _graph("none")).delete("/api/jobs/j9")
         assert response.status_code == 404
         assert response.get_json()["error"] == "no job 'j9' — the jobs are: none"

@@ -95,6 +95,7 @@ import yaml
 from flask import Blueprint, Flask, Response, abort, current_app, g, request, send_from_directory
 from loggair import get_logger
 from portail.jobs import Job, Jobs
+from portail.web import mount_jobs
 from recordstream.core.stream import Stream
 from recordstream.flow import FlowGraph, Tracer
 from recordstream.flow import document as graph_module
@@ -2315,14 +2316,6 @@ class Studio:
             "settings": {str(key): _passable(value) for key, value in dict(settings or {}).items()},
         }
 
-    def job_list(self) -> List[Dict[str, Any]]:
-        """Every full run's state: the running ones first, then the ended ones newest first."""
-        return self.jobs.list()
-
-    def stop_job(self, job_id: str) -> Dict[str, Any]:
-        """Ask a full run to stop and answer it at once; it ends after the record in hand."""
-        return self.jobs.stop(job_id).state()
-
     def _new_run_id(self) -> str:
         while True:
             run_id = f"run_{secrets.token_hex(_RUN_ID_BYTES)}"
@@ -2548,8 +2541,8 @@ TURN_FREE = frozenset(
         "plot_drawer",
         "plan",
         "run_all",
-        "jobs",
-        "stop_job",
+        "portail_jobs",
+        "portail_stop_job",
     }
 )
 
@@ -3144,13 +3137,7 @@ def editor_blueprint(
         body = _body()
         return jsonify(_studio().run_all(name, _names(body, "scopes"), _mapping(body, "passed")))
 
-    @blueprint.get("/api/jobs")
-    def jobs() -> Response:
-        return jsonify(_studio().job_list())
-
-    @blueprint.post("/api/jobs/<job>/stop")
-    def stop_job(job: str) -> Response:
-        return jsonify(_studio().stop_job(job))
+    mount_jobs(blueprint, lambda: _studio().jobs)  # GET api/jobs, DELETE api/jobs/<id>: every app's two routes
 
     @blueprint.post("/api/runs/<run>/rerun")
     def rerun(run: str) -> Response:
