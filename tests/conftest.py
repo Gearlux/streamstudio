@@ -36,6 +36,18 @@ def no_hub(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(huggingface, "described_columns", lambda path, name=None, revision=None: ())
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _machines_matplotlib_cache() -> None:
+    """matplotlib finds its cache through ``~``, which ``home`` makes a folder of each test's own: asked first in a
+    test, it builds its font list anew there, in every process. matplotlib asks once a process, so asked here, before
+    any test, it keeps the machine's (``tests/test_isolation.py``)."""
+    try:
+        import matplotlib
+    except ImportError:
+        return
+    matplotlib.get_cachedir()
+
+
 @pytest.fixture(autouse=True)
 def home(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The per-user state folder (``~/.streamstudio``: the registry of running editors, the folder served last, the
