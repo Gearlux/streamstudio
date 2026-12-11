@@ -3319,6 +3319,7 @@ class TestFileDialogPlacesAndNewFolder:
         assert page.locator("[data-file-new-folder-name]").count() == 0  # the name field closes once it is made
         assert page.locator("[data-file-name]").input_value() == "pets.yaml"  # the typed file name survives
         page.locator("[data-file-confirm]").click()
+        wait_saves(page, 1)  # the name stays "pets": a wait on it is met before the Save As lands
         wait_ready(page, "pets")
         assert (places / "outputs" / "pets.yaml").read_text() == PETS_TEXT
         assert opened.errors == []
