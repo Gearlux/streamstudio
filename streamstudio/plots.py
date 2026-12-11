@@ -112,21 +112,27 @@ def _reads(contract: Any) -> Any:  # the slot and the item class
 
 
 def plots_of(record: Mapping[str, Any]) -> Dict[str, List[Dict[str, str]]]:
-    """The plot graphs that plot each entry of ``record``: ``{entry: [{name, title}]}`` — every installed one whose
-    input is the entry's type (``title`` its contract's name), entries no plot reads left out. A graph that does not
-    build is passed over, in the log."""
-    readers = []
-    for name, path in plot_graphs().items():
-        try:
-            contract, _ = _built(name, path)
-            readers.append((name, str(contract.name or name), _reads(contract)[1]))
-        except Exception as exc:  # noqa: BLE001 - a plot that does not build plots nothing; asked for, it says why
-            logger.debug(f"the plot {name!r} ({path}) is not offered: {type(exc).__name__}: {exc}")
+    """The plot graphs that plot each entry of ``record``: ``{entry: [{name, title}]}`` — which installed graph draws
+    which entry is recordstream's answer (:func:`recordstream.views.plots_for`, off each contract's input type);
+    ``title`` is the contract's name. A graph that does not build is passed over, in the log."""
+    from recordstream.describe import describe_record
+    from recordstream.views import plots_for
+
+    graphs = plot_graphs()
+    titles: Dict[str, Optional[str]] = {}
     out: Dict[str, List[Dict[str, str]]] = {}
-    for entry, value in record.items():
-        offered = [{"name": name, "title": title} for name, title, kind in readers if isinstance(value, kind)]
-        if offered:
-            out[str(entry)] = offered
+    for entry, names in plots_for(describe_record(record), graphs).items():
+        for name in names:
+            if name not in titles:
+                try:
+                    contract, _ = _built(name, graphs[name])
+                    titles[name] = str(contract.name or name)
+                except Exception as exc:  # noqa: BLE001 - a plot that does not build plots nothing; asked, it says why
+                    logger.debug(f"the plot {name!r} ({graphs[name]}) is not offered: {type(exc).__name__}: {exc}")
+                    titles[name] = None
+            title = titles[name]
+            if title is not None:
+                out.setdefault(str(entry), []).append({"name": name, "title": title})
     return out
 
 

@@ -30,6 +30,8 @@ All notable changes to this project are documented here. The format follows
   with its flow (recordstream's compute backends).
 
 ### Changed
+- **Which plot draws which entry is recordstream's** (`views.plots_for`, off each plot graph's contract): the view
+  popup offers the same plots as before.
 - **The jobs' routes are portail's** (`mount_jobs`, the same in every app): `GET api/jobs` answers `{jobs: [...]}`,
   and a run is stopped with `DELETE api/jobs/<job>`, answering `{job: state}` ([docs/api.md](docs/api.md)).
 - **The editor's run is recordstream's `GraphRun`.** `Run` adds only its id, record and host; the names, the
