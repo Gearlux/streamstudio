@@ -2852,6 +2852,12 @@ step, move a wire) needed the editor installed to reach the first two.
   notes the included files, and `_one_edit` joins several edits into one history entry. `replace_text` clears the
   history after the base accepted the text.
 
+**Rejected.** Moving the edits only the editor calls (copy, paste, templates, cutting steps into a subgraph or a file
+and back) into this package. Measured over `Graph`: those 8 methods are 670 lines, and moved they would still reach
+21 private members of the document's derivation (where a step lives, its level, its list, the commit) — 5 to 8 each.
+An edit that needs the derivation is an edit of the document: recordstream's `Graph` holds every edit, text ones
+included, and this package owns the page and when to call them.
+
 **Consequences.** A rule of the model or of an edit is changed in recordstream, where its test is (the `AGENTS.md`
 structure table says the same). The tests that need only a `Graph` live there (`recordstream/tests/test_flow_document_*.py`);
 the ones here use the history, Save, the layout or the routes. The other records name a model or edit function without
