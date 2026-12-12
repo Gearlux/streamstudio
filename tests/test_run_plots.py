@@ -1,16 +1,14 @@
-"""``POST /api/runs/<run>/plot`` — a traced entry plotted by a plot graph an installed package ships.
+"""``POST /api/runs/<run>/plot`` — a traced entry plotted by a plot graph its item type declares.
 
 A plot graph says in its contract what it reads — ONE input, an item type — and the ONE plot it delivers (a
-``Series``, ``Scatter`` or ``Table``). An installed package offers its plot graphs from a ``streamstudio.plugins``
-module's ``PLOTS``; the editor lists, per entry of a traced snapshot, the plot graphs that read its type (beside the
-views, ``GET …/views``), runs one over the entry and answers the plot in recordstream's JSON form. The plot graph and
-the plugin here are SYNTHETIC, shaped like a domain's: a tone item plotted as its magnitudes over time.
+``Series``, ``Scatter`` or ``Table``). An item type declares its plot graphs (``plots``, recordstream's ``views_of``);
+the editor lists, per entry of a traced snapshot, the plots its type declares (beside the views, ``GET …/views``), runs
+one over the entry and answers the plot in recordstream's JSON form. The plot graph and the item type here are
+SYNTHETIC, shaped like a domain's: a tone item plotted as its magnitudes over time.
 """
 
-import sys
-import types
 from pathlib import Path
-from typing import Any, Dict, Iterator
+from typing import Any, ClassVar, Dict, Iterator, Tuple
 
 import numpy as np
 import pytest
@@ -27,7 +25,9 @@ MOD = __name__
 
 @register_item
 class Tone(NDArrayItem):
-    """A tone: complex samples, one dimension."""
+    """A tone: complex samples, one dimension. The tests set the plot graphs it declares (``plots``)."""
+
+    plots: ClassVar[Tuple[str, ...]] = ()
 
 
 @configurable(category="op", group="run-plots-test")
@@ -89,14 +89,14 @@ NODE = "stream.ops[0]"
 
 @pytest.fixture(autouse=True)
 def plugin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Dict[str, Path]:
-    """The installed plot graphs as a plugin offers them — ``plots._FOUND`` replaced, never the real plugins'."""
+    """The plot graphs a ``Tone`` declares — one file, named by its absolute path."""
     folder = tmp_path / "plots"
     folder.mkdir()
     (folder / "levels.yaml").write_text(PLOT)
-    found = {"levels": folder / "levels.yaml"}
-    monkeypatch.setattr(plots_module, "_FOUND", found)
+    declared = {"levels": folder / "levels.yaml"}
+    monkeypatch.setattr(Tone, "plots", (str(declared["levels"]),))
     monkeypatch.setattr(catalogue_module.CATALOGUE, "entries", lambda refresh=False: [])
-    return found
+    return declared
 
 
 @pytest.fixture
@@ -144,11 +144,11 @@ class TestWhatIsRefused:
         [
             (
                 {"entry": "tone", "plot": "spectrum"},
-                "no installed package offers the plot 'spectrum'",
+                "no plot 'spectrum' plots the entry 'tone' — the record's plots: levels (tone)",
             ),
             (
                 {"entry": "class", "plot": "levels"},
-                "the plot 'levels' reads a Tone; 'class' is a Label",
+                "no plot 'levels' plots the entry 'class' — the record's plots: levels (tone)",
             ),
             ({"entry": "nothing", "plot": "levels"}, "has no output entry 'nothing'"),
             (
@@ -168,21 +168,22 @@ class TestWhatIsRefused:
         assert "'input' is a Tone, no Series, Scatter or Table" in response.get_json()["error"]
 
 
-class TestThePlotGraphsAPluginOffers:
-    def test_they_are_its_plots_files_beside_it(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        (tmp_path / "signal").mkdir()
-        (tmp_path / "signal" / "levels.yaml").write_text(PLOT)
-        module = types.ModuleType("run_plots_plugin")
-        module.__file__ = str(tmp_path / "__init__.py")
-        module.PLOTS = {"levels": "signal/levels.yaml", "gone": "signal/gone.yaml"}  # type: ignore[attr-defined]
-        monkeypatch.setitem(sys.modules, "run_plots_plugin", module)
-        monkeypatch.setattr(plots_module, "_FOUND", None)
-        monkeypatch.setattr(
-            plots_module,
-            "_entry_points",
-            lambda: [types.SimpleNamespace(name="tones", value="run_plots_plugin")],
-        )
-        assert plots_module.plot_graphs() == {"levels": (tmp_path / "signal" / "levels.yaml").resolve()}
+class TestPlotsComeFromTheRecordSTypes:
+    def test_a_type_declaring_no_plots_offers_none(self, client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(Tone, "plots", ())
+        answer = client.get(f"/api/runs/{_run(client)}/views", query_string={"node": NODE}).get_json()
+        assert answer["plots"] == {}
+
+    def test_a_plot_the_graph_of_another_type_reads_is_not_offered(self, client: Any, plugin: Dict[str, Path]) -> None:
+        plugin["levels"].write_text(PLOT.replace("inputs: {input: Tone}", "inputs: {input: Label}"))
+        assert plots_module.plots_of({"tone": Tone(np.zeros(4, dtype=np.complex64))}) == {}
+
+    def test_a_graph_that_does_not_build_is_passed_over(self, plugin: Dict[str, Path]) -> None:
+        plugin["levels"].write_text(PLOT.replace("records: {levels: '*'}", "records: {}"))
+        assert plots_module.plots_of({"tone": Tone(np.zeros(4, dtype=np.complex64))}) == {}
+
+    def test_no_plugin_group_is_read_for_plots(self) -> None:
+        assert not hasattr(plots_module, "plot_graphs") and not hasattr(plots_module, "PLOTS_ATTRIBUTE")
 
 
 class TestTheDrawer:

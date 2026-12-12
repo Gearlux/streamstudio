@@ -16,6 +16,7 @@ import base64
 import threading
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from confluid import qualname, sanitize_schema, to_pydantic
 from confluid.registry import resolve_class
 from recordstream import views as recordstream_views
 from recordstream.describe import describe_record
@@ -82,13 +83,39 @@ def _popup_settings(settings: Mapping[str, Any]) -> List[Dict[str, Any]]:
     return out
 
 
+def _described(view: type) -> Dict[str, Any]:
+    """One view class as recordstream's ``describe_views`` lists it — ``{name, class_path, doc, settings}`` — for the
+    drawing a type names that ``views_for`` does not offer for the entry."""
+    import warnings
+
+    with warnings.catch_warnings():  # a default pydantic cannot serialise is a lost default, not a view
+        warnings.filterwarnings("ignore", module=r"pydantic\.json_schema")
+        schema = sanitize_schema(to_pydantic(view).model_json_schema())
+    return {
+        "name": view.__name__,
+        "class_path": qualname(view),
+        "doc": (view.__doc__ or "").strip().split("\n", 1)[0],
+        "settings": {name: one for name, one in schema.get("properties", {}).items() if name != "entry"},
+    }
+
+
 def views_of(record: Mapping[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
     """The views that draw each entry of ``record``: ``{entry: [{name, class_path, doc, settings}]}``, entries no view
     draws left out — recordstream's ``describe_views`` over the record's described fields, the settings as the popup
-    lists them."""
+    lists them. The class of the drawing recordstream's :func:`~recordstream.views.views_of` names for the record
+    (what the record's type says draws it) comes first for the entry it draws, the others after in their order; a
+    drawing ``views_for`` does not offer for that entry is listed all the same."""
+    fields = describe_record(dict(record))
+    listed = describe_views(fields)
+    drawing = recordstream_views.views_of(dict(record)).drawing
+    if drawing is not None and drawing.entry:
+        offered = listed.get(drawing.entry, [])
+        path = qualname(type(drawing))
+        own = [view for view in offered if view["class_path"] == path] or [_described(type(drawing))]
+        listed = {**listed, drawing.entry: own + [view for view in offered if view["class_path"] != path]}
     return {
         entry: [{**view, "settings": _popup_settings(view["settings"])} for view in views]
-        for entry, views in describe_views(describe_record(dict(record))).items()
+        for entry, views in listed.items()
     }
 
 

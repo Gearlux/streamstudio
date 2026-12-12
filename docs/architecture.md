@@ -2108,9 +2108,8 @@ recordstream's `tests/test_views.py::TestARecordDrawnAsAPng`, `tests/test_trace.
 curaitor and annotaide by GRAPHS (annotaide's pane graphs, curaitor's record views), not by drawing views: each runs
 one Stream over the record and writes one recordstream payload (`Series`, `Scatter`) that portail's drawer draws by
 the word it carries. The popup shows them by the same graphs (user decision: "option 1, if it also allows turning
-on/off the layers"): a package names its plot graphs in its `streamstudio.plugins` module's `PLOTS`
-(`plots.plot_graphs`), the popup is offered every one whose contract's one input is the entry's type
-(`plots.plots_of`), and `POST /api/runs/<run>/plot` runs it over the traced snapshot with the entry in the input's
+on/off the layers"): an item type declares its plot graphs (`plots`; no plugin names them), the popup
+is offered those recordstream's `views_of(record).plots` answers for the entry (`plots.plots_of`), and `POST /api/runs/<run>/plot` runs it over the traced snapshot with the entry in the input's
 place, every other entry of that type left out — the editor runs the package's graph, it plots nothing itself. The page
 draws the answer with portail's `payloads.js`, served beside the editor's routes (`GET /api/plots/drawer.js`): a host
 that mounts the editor serves no portail file under the editor's address; the page gives the script the `escape` it

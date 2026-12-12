@@ -1,4 +1,4 @@
-"""A traced entry's PLOTS — the graphs an installed package ships that plot one entry, drawn in the view popup.
+"""A traced entry's plots — the graphs its item type declares that plot it, drawn in the view popup.
 
 A drawing view draws an entry as a picture (``views.py``). A PLOT GRAPH draws it as a plot: a graph whose contract says
 what it reads and what it delivers — ONE input, an item type (``inputs: {input: Signal}``), and ONE plot in its
@@ -7,75 +7,21 @@ what it reads and what it delivers — ONE input, an item type (``inputs: {input
 place, and answers the plot in its JSON form (``payload_json``); the page draws it with portail's drawer
 (``Portail.drawPayload``, served by :func:`drawer`) and never by the shapes of its arrays.
 
-An installed package offers its plot graphs from a module it names in the ``streamstudio.plugins`` entry-point group
-(the group :mod:`streamstudio.lookups` reads its lists from)::
-
-    PLOTS = {"psd": "signal/psd.yaml", "constellation": "signal/constellation.yaml"}
-
-each a graph file, relative to the module's folder. The editor names none: it offers, for an entry, every plot graph
-whose input is the entry's type (:func:`plots_of`), and runs one (:func:`plotted`).
+An item type declares its plot graphs (``plots``, read beside its module — recordstream's ``views_of``): the editor
+offers, for an entry, the plots its type declares (:func:`plots_of`), and runs one (:func:`plotted`). Nothing names a
+plot to the editor from outside the record's types.
 """
 
-import importlib
-import importlib.metadata
-import threading
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping
 
 from loggair import get_logger
-
-from streamstudio.lookups import PLUGIN_GROUP
+from recordstream import views as recordstream_views
 
 logger = get_logger(__name__)
 
-#: The module attribute a plugin's plot graphs are read from: ``{name: graph file}``, a file relative to the module.
-PLOTS_ATTRIBUTE = "PLOTS"
 #: The portail script that draws a plot from its JSON form, served beside the editor's routes (:func:`drawer`).
 DRAWER = "payloads.js"
-
-_FOUND: Optional[Dict[str, Path]] = None  # every plugin's plot graphs, by name — read once per process
-_FOUND_LOCK = threading.Lock()
-
-
-def _entry_points() -> Iterable[Any]:  # importlib.metadata.EntryPoint
-    return importlib.metadata.entry_points(group=PLUGIN_GROUP)
-
-
-def plot_graphs() -> Dict[str, Path]:
-    """Every installed plot graph, by name — the ``PLOTS`` of each ``streamstudio.plugins`` module, read once per
-    process. A plugin that fails to import is a ``warning`` naming it, a file that is not there one naming the file,
-    and a name a plugin read earlier already offers is kept as that plugin's."""
-    global _FOUND
-    with _FOUND_LOCK:
-        if _FOUND is not None:
-            return _FOUND
-        found: Dict[str, Path] = {}
-        for entry in _entry_points():
-            try:
-                module = importlib.import_module(entry.value)
-            except Exception as exc:  # noqa: BLE001 - one broken plugin never costs the others their plots
-                logger.warning(
-                    f"StreamStudio plugin {entry.name} ({entry.value}) failed to load: {type(exc).__name__}: {exc}"
-                )
-                continue
-            table = getattr(module, PLOTS_ATTRIBUTE, None)
-            if not isinstance(table, Mapping) or getattr(module, "__file__", None) is None:
-                continue
-            folder = Path(str(module.__file__)).resolve().parent
-            for name, file in table.items():
-                path = folder / str(file)
-                if not path.is_file():
-                    logger.warning(
-                        f"StreamStudio plugin {entry.name}: the plot {name!r} names {path}, which is not there"
-                    )
-                elif str(name) in found:
-                    logger.warning(
-                        f"StreamStudio plugin {entry.name}: the plot {name!r} is {found[str(name)]}'s already"
-                    )
-                else:
-                    found[str(name)] = path
-        _FOUND = found
-        return found
 
 
 def _built(name: str, path: Path) -> Any:
@@ -112,45 +58,37 @@ def _reads(contract: Any) -> Any:  # the slot and the item class
 
 
 def plots_of(record: Mapping[str, Any]) -> Dict[str, List[Dict[str, str]]]:
-    """The plot graphs that plot each entry of ``record``: ``{entry: [{name, title}]}`` — which installed graph draws
-    which entry is recordstream's answer (:func:`recordstream.views.plots_for`, off each contract's input type);
-    ``title`` is the contract's name. A graph that does not build is passed over, in the log."""
-    from recordstream.describe import describe_record
-    from recordstream.views import plots_for
-
-    graphs = plot_graphs()
-    titles: Dict[str, Optional[str]] = {}
+    """The plots of each entry of ``record``: ``{entry: [{name, title}]}`` — the plot graphs the entry's item type
+    declares (recordstream's :func:`~recordstream.views.views_of`), in the order the type declares them; ``title`` is
+    the contract's name. A graph that does not build is passed over, in the log."""
     out: Dict[str, List[Dict[str, str]]] = {}
-    for entry, names in plots_for(describe_record(dict(record)), graphs).items():
-        for name in names:
-            if name not in titles:
-                try:
-                    contract, _ = _built(name, graphs[name])
-                    titles[name] = str(contract.name or name)
-                except Exception as exc:  # noqa: BLE001 - a plot that does not build plots nothing; asked, it says why
-                    logger.debug(f"the plot {name!r} ({graphs[name]}) is not offered: {type(exc).__name__}: {exc}")
-                    titles[name] = None
-            title = titles[name]
-            if title is not None:
-                out.setdefault(str(entry), []).append({"name": name, "title": title})
+    for plot in recordstream_views.views_of(dict(record)).plots:
+        try:
+            contract, _ = _built(plot.name, plot.file)
+        except Exception as exc:  # noqa: BLE001 - a plot that does not build plots nothing; asked, it says why
+            logger.debug(f"the plot {plot.name!r} ({plot.file}) is not offered: {type(exc).__name__}: {exc}")
+            continue
+        out.setdefault(str(plot.entry), []).append({"name": plot.name, "title": str(contract.name or plot.name)})
     return out
 
 
 def plotted(record: Mapping[str, Any], entry: str, plot: str) -> Dict[str, Any]:
     """``entry`` of ``record`` plotted by the plot graph ``plot``: ``{name, payload}``, the plot in its JSON form.
 
-    The graph's stream runs over the record with the entry in its input's place and every other entry of that type
-    left out, so the graph reads this one. Refused in words (a ``ValueError``): a plot no package offers, an entry of
-    another type, a graph that does not build or writes no plot, and what its ops raise.
+    ``plot`` is one of the record's plots for ``entry`` (:func:`plots_of`'s names). The graph's stream runs over the
+    record with the entry in its input's place and every other entry of that type left out, so the graph reads this
+    one. Refused in words (a ``ValueError``): a plot the record's types do not declare for the entry, a graph that does
+    not build or writes no plot, and what its ops raise.
     """
     from recordstream.core.stream import Stream
     from recordstream.flow.session import plot_of
 
-    path = plot_graphs().get(plot)
-    if path is None:
-        raise ValueError(
-            f"no installed package offers the plot {plot!r} — the plots: {', '.join(plot_graphs()) or 'none'}"
-        )
+    plots = recordstream_views.views_of(dict(record)).plots
+    found = [one for one in plots if one.entry == entry and one.name == plot]
+    if not found:
+        listed = ", ".join(f"{one.name} ({one.entry})" for one in plots) or "none"
+        raise ValueError(f"no plot {plot!r} plots the entry {entry!r} — the record's plots: {listed}")
+    path = found[0].file
     try:
         contract, stream = _built(plot, path)
         slot, kind = _reads(contract)
@@ -181,4 +119,4 @@ def drawer() -> str:
     return (STATIC / DRAWER).read_text(encoding="utf-8")
 
 
-__all__ = ["DRAWER", "PLOTS_ATTRIBUTE", "drawer", "plot_graphs", "plots_of", "plotted"]
+__all__ = ["DRAWER", "drawer", "plots_of", "plotted"]

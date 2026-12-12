@@ -12,9 +12,9 @@ All notable changes to this project are documented here. The format follows
   as a trial — and a mapping or a list has **⤢**, a window showing it as a folding tree. Each shows its entry of
   every later run: the next record, a step, a rerun. Routes `GET /api/runs/<run>/views` and
   `POST /api/runs/<run>/view` ([docs/editor.md](docs/editor.md), [docs/api.md](docs/api.md)).
-- **Plots in the view popup**: an installed package names its plot graphs in its `streamstudio.plugins` module's
-  `PLOTS`; an entry of the type a plot graph reads shows each plot under its drawing (a signal's PSD, power,
-  constellation, I/Q trace), run over the traced entry and drawn by portail's drawer (needs portail 0.1.0a4, the first
+- **Plots in the view popup**: an item type declares its plot graphs (`plots`, read by recordstream's `views_of`; no plugin
+  names them); an entry of that type shows each plot under its drawing (a signal's PSD, power,
+  constellation, I/Q trace), and the drawing its type names is offered first in the view list, run over the traced entry and drawn by portail's drawer (needs portail 0.1.0a4, the first
   with `payloads.js`). The **plots** row switches each plot on and off, a plot's lines under it; the drawing's own
   **picture** is a layer beside its boxes and masks — unticked, the boxes lie on black. Routes
   `POST /api/runs/<run>/plot`, `GET /api/plots/drawer.js` ([docs/settings.md](docs/settings.md)).

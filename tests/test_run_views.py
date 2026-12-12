@@ -8,7 +8,7 @@ drawn as one row of its magnitudes over a time axis.
 """
 
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Literal, Optional, Tuple, cast
+from typing import Any, ClassVar, Dict, Iterator, List, Literal, Optional, Tuple, cast
 
 import numpy as np
 import pytest
@@ -114,6 +114,61 @@ def _views(client: Any, run: str, **query: Any) -> Any:
 
 def _view(client: Any, run: str, **body: Any) -> Any:
     return client.post(f"/api/runs/{run}/view", json=body)
+
+
+@register_item
+class Hum(NDArrayItem):
+    """A hum: samples that name the view drawing them first (``drawing``)."""
+
+    drawing: ClassVar[str] = f"{MOD}.HumView"
+
+
+@register_item
+class Hiss(NDArrayItem):
+    """A hiss: samples that name a drawing no view offers for them."""
+
+    drawing: ClassVar[str] = f"{MOD}.HissView"
+
+
+@configurable(category="view")
+class HumPlainView(View):
+    """A hum drawn plainly — registered before the view the type names."""
+
+    @classmethod
+    def draws(cls, field: Field) -> bool:
+        return field.type == Hum.__name__
+
+    def render(self, record: Record, *, size: Any = None) -> Raster:
+        return Raster(data=np.zeros((1, 2), dtype=np.float32), kind="values", low=0.0, high=1.0)
+
+
+@configurable(category="view")
+class HumView(HumPlainView):
+    """A hum drawn as the type means it to be."""
+
+
+@configurable(category="view")
+class HissView(HumPlainView):
+    """A hiss drawn as the type means it to be — a view that does not draw a Hiss entry as offered."""
+
+    @classmethod
+    def draws(cls, field: Field) -> bool:
+        return False
+
+
+class TestTheTypesDrawingIsOfferedFirst:
+    def test_the_view_the_type_names_leads_the_others(self) -> None:
+        offered = views_module.views_of({"hum": Hum(np.zeros(4, dtype=np.complex64))})["hum"]
+        assert [one["name"] for one in offered][:2] == ["HumView", "HumPlainView"]
+        assert offered[0]["class_path"] == f"{MOD}.HumView"
+
+    def test_a_drawing_the_views_for_does_not_offer_is_listed_first_all_the_same(self) -> None:
+        offered = views_module.views_of({"hiss": Hiss(np.zeros(4, dtype=np.complex64))})["hiss"]
+        assert [one["name"] for one in offered] == ["HissView"]
+        assert offered[0]["class_path"] == f"{MOD}.HissView" and offered[0]["doc"].startswith("A hiss drawn")
+
+    def test_a_record_nothing_draws_lists_nothing(self) -> None:
+        assert views_module.views_of({"class": Label("tone")}) == {}
 
 
 class TestWhichEntriesAViewDraws:

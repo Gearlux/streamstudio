@@ -2151,7 +2151,7 @@ class Studio:
         )
 
     def plot(self, run_id: str, node: str, entry: str, plot: str, side: str = "output") -> Dict[str, Any]:
-        """``entry`` of ``node``'s input or output in the run plotted by the installed plot graph ``plot``:
+        """``entry`` of ``node``'s input or output in the run plotted by the plot graph ``plot`` its item type declares:
         ``{name, payload}`` (``plots.plotted``), run over the run's own objects outside the editor's turn.
         """
         if side not in ("input", "output"):
@@ -3203,7 +3203,7 @@ def editor_blueprint(
 
     @blueprint.post("/api/runs/<run>/plot")
     def run_plot(run: str) -> Response:
-        """``{node, entry, plot, side?}`` → the entry plotted by the installed plot graph: ``{name, payload}``."""
+        """``{node, entry, plot, side?}`` → the entry plotted by its type's plot graph: ``{name, payload}``."""
         body = _body()
         return jsonify(
             _studio().plot(

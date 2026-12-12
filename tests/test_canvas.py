@@ -5523,7 +5523,7 @@ class TestTheEmbeddedPanelsFields:
         assert opened.errors == []
 
     def test_rerun_of_a_step_the_host_filled_keeps_the_hosts_window(self, browser: Any, hosted: Hosted) -> None:
-        """Measured before (``power_time_view``): the rerun form showed the document's ``0`` / ``0``, "rerun this node"
+        """Measured before (the ``power`` plot graph): the rerun form showed the document's ``0`` / ``0``, "rerun this node"
         sent them, and the window became the whole capture while the panel still said the host's window ran."""
         (hosted.folder / "spelled.yaml").write_text(SPELLED_WINDOW_TEXT)
         opened = open_hosted(browser, hosted, "graph=spelled&embed=1")

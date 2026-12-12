@@ -290,8 +290,8 @@ for that entry of that step: **view** draws it by the view (a signal as its spec
 window's size, with its axes under it, its layers to switch (the picture itself — untick it and the boxes lie on
 black — sets of boxes on, masks off until ticked; with every layer off the drawing is hidden; each box is drawn in
 its type's colour, named in a legend beside the drawing for each layer drawn) and the view's
-settings — tried in the window, never written; **⤢** shows the mapping as a tree whose branches fold. An entry an
-installed package also PLOTS (a signal's PSD, power over time, constellation and I/Q trace) shows each plot under the
+settings — tried in the window, never written; **⤢** shows the mapping as a tree whose branches fold. An entry whose item type
+declares plots (a signal's PSD, power over time, constellation and I/Q trace) shows each plot under the
 drawing, and **view** is offered for an entry that has plots and no drawing view. The row **plots** switches each plot
 on and off; a plot of several lines (I and Q) has a switch per line under it. The windows stay
 open while you run the next record, step or rerun a step, and show that run's entry each time — the title says which
