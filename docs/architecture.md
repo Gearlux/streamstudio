@@ -2120,7 +2120,8 @@ drawn as gaps so the others keep their colours); a switch is the page's alone an
 picture is a LAYER of it, listed first (`picture`, kind `base`) beside its boxes and masks, as rederai's data page
 lists it (user report: "I can't hide the picture"): switched off, recordstream draws the layers shown on black
 (`drawn_png(picture=False)`), the axes and range unchanged; with every layer off the drawing is hidden and asked for no
-more (`popups.drawingShown`).
+more (`popups.drawingShown`). The list is recordstream's (`views.layers`), the one rederai answers too: a drawing with no
+box or mask on it lists no layer at all.
 
 **What you may change.** Which plots start switched on, how they are laid out. What must hold: a plot is the package's
 graph run over the entry, drawn by portail's drawer from its JSON form — never a plot of the editor's own, never drawn by

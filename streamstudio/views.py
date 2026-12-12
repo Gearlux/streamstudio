@@ -17,8 +17,18 @@ import threading
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from confluid.registry import resolve_class
+from recordstream import views as recordstream_views
 from recordstream.describe import describe_record
-from recordstream.views import VIEW_CATEGORY, View, ViewError, describe_views, drawn_png, layer_shown, views_for
+from recordstream.views import (
+    PICTURE_LAYER,
+    VIEW_CATEGORY,
+    View,
+    ViewError,
+    describe_views,
+    drawn_png,
+    layer_shown,
+    views_for,
+)
 
 from streamstudio import palette
 
@@ -27,10 +37,6 @@ from streamstudio import palette
 MOST_CELLS = 4096
 #: A popup's drawing when nothing asks another size: ``(width, height)`` cells.
 DEFAULT_CELLS = (640, 480)
-#: The layer the drawing ITSELF is switched by — a spectrogram under its boxes — listed first, with its kind. Switched
-#: off, what lies on it is drawn on black.
-PICTURE_LAYER = "picture"
-PICTURE_KIND = "base"
 
 _IMPORTED: Dict[str, bool] = {}  # class path → imported (or tried) once in this process
 _LOCK = threading.Lock()
@@ -126,12 +132,12 @@ def drawn(
 
     Answers ``{view, entry, png, width, height, x, y, low, high, layers}``: ``png`` a ``data:`` address, ``x`` / ``y``
     the axes (:func:`_axis`), ``low`` / ``high`` the range its colours span, ``layers`` ``[{name, kind, shown,
-    colours}]`` — the drawing itself first (:data:`PICTURE_LAYER`: switched off, what lies on it is drawn on black),
-    then each set of boxes or mask lying on it, drawn as ``layers`` switches it (``{layer: shown}``) and, one it does
-    not name, a set of boxes shown and a mask not (recordstream's :func:`~recordstream.views.layer_shown`), with the
-    colour each of its types is drawn in (``colours``, recordstream's ``Raster.legend``: ``[{label, colour}]``, a
-    mask's with each class's ``value``). A
-    setting the view refuses, and an entry it cannot draw, are a ``ValueError`` in the view's words."""
+    colours}]`` — recordstream's :func:`~recordstream.views.layers`: the drawing itself first (``picture``: switched
+    off, what lies on it is drawn on black; no layer at all when nothing lies on the drawing), then each set of boxes
+    or mask lying on it, drawn as ``layers`` switches it (``{layer: shown}``) and, one it does not name, a set of boxes
+    shown and a mask not (recordstream's :func:`~recordstream.views.layer_shown`), with the colour each of its types is
+    drawn in (``colours``, recordstream's ``Raster.legend``: ``[{label, colour}]``, a mask's with each class's
+    ``value``). A setting the view refuses, and an entry it cannot draw, are a ``ValueError`` in the view's words."""
     cls = _view_class(record, entry, view)
     try:
         built: View = cls(entry=entry, **dict(settings or {}))
@@ -146,10 +152,10 @@ def drawn(
             shown=lambda overlay: layer_shown(overlay, switched),
             picture=bool(switched.get(PICTURE_LAYER, True)),
         )
+        listed = recordstream_views.layers(picture.raster, switched)
     except (ViewError, TypeError, ValueError) as refused:  # a setting the view reads only as it draws, too
         raise ValueError(f"{cls.__name__}: {refused}") from refused
     raster = picture.raster
-    legend = raster.legend()
     rows, cols = raster.data.shape[:2]
     return {
         "view": cls.__name__,
@@ -161,19 +167,8 @@ def drawn(
         "y": _axis(raster.y, int(rows)),
         "low": raster.low,
         "high": raster.high,
-        "layers": [
-            {"name": PICTURE_LAYER, "kind": PICTURE_KIND, "shown": bool(switched.get(PICTURE_LAYER, True))},
-            *(
-                {
-                    "name": one.name,
-                    "kind": one.kind,
-                    "shown": layer_shown(one, switched),
-                    "colours": legend.get(one.name, []),
-                }
-                for one in raster.overlays
-            ),
-        ],
+        "layers": listed,
     }
 
 
-__all__ = ["DEFAULT_CELLS", "MOST_CELLS", "PICTURE_LAYER", "drawn", "import_views", "views_of"]
+__all__ = ["DEFAULT_CELLS", "MOST_CELLS", "drawn", "import_views", "views_of"]

@@ -16,7 +16,7 @@ from confluid import configurable
 from recordstream.describe import Field
 from recordstream.items import Boxes, Label, NDArrayItem, Record, register_item
 from recordstream.payloads import Axis, Overlay, Raster
-from recordstream.views import View
+from recordstream.views import View, layers
 
 from streamstudio import catalogue as catalogue_module
 from streamstudio import views as views_module
@@ -141,7 +141,7 @@ class TestTheEntryDrawn:
         assert answer["png"].startswith("data:image/png;base64,")
         assert (answer["width"], answer["height"]) == (16, 4)
         assert answer["x"] == {"label": "time", "unit": "s", "start": 0.0, "end": pytest.approx(0.016)}
-        assert answer["layers"] == [{"name": "picture", "kind": "base", "shown": True}]
+        assert answer["layers"] == []  # nothing lies on the drawing: recordstream lists no layer
 
     def test_a_setting_changes_the_drawing(self, client: Any) -> None:
         answer = _view(client, _run(client), node=NODE, entry="wave", view="WaveView", settings={"rows": 2}).get_json()
@@ -162,7 +162,11 @@ class TestThePictureIsALayer:
         ).get_json()
         assert hidden["png"] != shown["png"]
         assert (hidden["x"], hidden["high"]) == (shown["x"], shown["high"])
-        assert hidden["layers"][0] == {"name": "picture", "kind": "base", "shown": False}
+
+    def test_the_picture_is_listed_first_as_switched_when_a_set_lies_on_it(self) -> None:
+        record = {"marked": Marked(np.zeros((16, 16), dtype=np.float32))}
+        hidden = views_module.drawn(record, "marked", "MarkedView", width=16, height=16, layers={"picture": False})
+        assert hidden["layers"][0] == {"name": "picture", "kind": "base", "shown": False, "colours": []}
 
 
 @register_item
@@ -231,6 +235,21 @@ class TestEachTypeIsOneColour:
         assert hidden["layers"][2]["colours"] == shown["layers"][2]["colours"]
         assert self._pixel(hidden, 0, 0) == self._pixel(shown, 2, 2) != self._pixel(shown, 0, 0)  # truth not drawn
         assert self._pixel(hidden, 0, 8) == self._pixel(shown, 0, 8)
+
+
+class TestTheLayersAreRecordstreams:
+    def test_the_popups_layers_are_recordstreams_list(self) -> None:
+        record = TestEachTypeIsOneColour.RECORD
+        switched = {"truth": False}
+        answer = views_module.drawn(record, "marked", "MarkedView", width=16, height=16, layers=switched)
+        raster = MarkedView(entry="marked").render(record)
+        assert answer["layers"] == layers(raster, switched)
+        assert [one["name"] for one in answer["layers"]] == ["picture", "truth", "blocks"]
+
+    def test_a_layer_switched_by_a_word_is_refused_in_recordstreams_words(self) -> None:
+        record = TestEachTypeIsOneColour.RECORD
+        with pytest.raises(ValueError, match="MarkedView: .*true or false"):
+            views_module.drawn(record, "marked", "MarkedView", layers={"picture": "yes"})  # type: ignore[dict-item]
 
 
 class TestWhatIsRefused:
