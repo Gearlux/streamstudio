@@ -120,9 +120,13 @@ def views_of(record: Mapping[str, Any]) -> Dict[str, List[Dict[str, Any]]]:
 
 
 def _view_class(record: Mapping[str, Any], entry: str, name: str) -> type:
-    """The view called ``name`` (its class name or its path) among those that draw ``entry`` — refused in words
-    naming the ones that do."""
-    allowed = views_for(describe_record(dict(record))).get(entry, [])
+    """The view called ``name`` (its class name or its path) among those that draw ``entry`` — the ones ``views_for``
+    offers and the drawing the record's item type declares, as :func:`views_of` lists them — refused in words naming
+    the ones that do."""
+    allowed = list(views_for(describe_record(dict(record))).get(entry, []))
+    drawing = recordstream_views.views_of(dict(record)).drawing
+    if drawing is not None and drawing.entry == entry and type(drawing) not in allowed:
+        allowed.insert(0, type(drawing))
     for view in allowed:
         if name in (view.__name__, palette.class_path_of(view)):
             return view

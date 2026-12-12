@@ -167,6 +167,16 @@ class TestTheTypesDrawingIsOfferedFirst:
         assert [one["name"] for one in offered] == ["HissView"]
         assert offered[0]["class_path"] == f"{MOD}.HissView" and offered[0]["doc"].startswith("A hiss drawn")
 
+    def test_a_declared_drawing_the_views_for_does_not_offer_is_drawn_when_listed(self) -> None:
+        record = {"hiss": Hiss(np.zeros(4, dtype=np.complex64))}
+        answer = views_module.drawn(record, "hiss", "HissView")
+        assert answer["view"] == "HissView"
+
+    def test_an_undeclared_view_the_views_for_does_not_offer_is_still_refused(self) -> None:
+        record = {"hiss": Hiss(np.zeros(4, dtype=np.complex64))}
+        with pytest.raises(ValueError, match="no view 'HumPlainView' draws the entry 'hiss'"):
+            views_module.drawn(record, "hiss", "HumPlainView")
+
     def test_a_record_nothing_draws_lists_nothing(self) -> None:
         assert views_module.views_of({"class": Label("tone")}) == {}
 
@@ -209,14 +219,21 @@ class TestTheEntryDrawn:
 
 
 class TestThePictureIsALayer:
-    def test_switched_off_the_drawing_is_black_and_keeps_its_axes(self, client: Any) -> None:
-        run = _run(client)
-        shown = _view(client, run, node=NODE, entry="wave", view="WaveView", width=16, height=4).get_json()
-        hidden = _view(
-            client, run, node=NODE, entry="wave", view="WaveView", width=16, height=4, layers={"picture": False}
-        ).get_json()
+    def test_switched_off_where_a_set_lies_on_it_the_drawing_is_black_and_keeps_its_axes(self) -> None:
+        record = {"marked": Marked(np.ones((16, 16), dtype=np.float32))}
+        shown = views_module.drawn(record, "marked", "MarkedView", width=16, height=16)
+        hidden = views_module.drawn(record, "marked", "MarkedView", width=16, height=16, layers={"picture": False})
         assert hidden["png"] != shown["png"]
         assert (hidden["x"], hidden["high"]) == (shown["x"], shown["high"])
+
+    def test_a_record_with_no_regions_is_drawn_with_its_picture_whatever_the_page_switched(self, client: Any) -> None:
+        run = _run(client)
+        shown = _view(client, run, node=NODE, entry="wave", view="WaveView", width=16, height=4).get_json()
+        asked = _view(
+            client, run, node=NODE, entry="wave", view="WaveView", width=16, height=4, layers={"picture": False}
+        ).get_json()
+        assert asked["png"] == shown["png"]  # not all black: nothing lies on it, so no tick could bring it back
+        assert asked["layers"] == []
 
     def test_the_picture_is_listed_first_as_switched_when_a_set_lies_on_it(self) -> None:
         record = {"marked": Marked(np.zeros((16, 16), dtype=np.float32))}
