@@ -410,6 +410,24 @@ class TestTheHostsRecord:
         assert rows["band"]["params"] == BAND
         assert rows["gain"]["output"]["image"]["max"] == pytest.approx(1.0)
 
+    def test_a_shipped_graph_never_changed_names_the_host_the_file_it_ships(
+        self, client: Any, host: FakeHost, folder: Path, tmp_path: Path
+    ) -> None:
+        """The folder holds no file of it, and a host reads the graph's file to say what its window fills: the
+        folder's own path was handed over, and the host could not open it. A folder's copy is named once it is there."""
+        shipped = tmp_path / "shipped" / "extra.yaml"
+        shipped.parent.mkdir()
+        shipped.write_text(PANE_TEXT)
+        host.shipped = lambda: {"extra": shipped}  # type: ignore[method-assign]
+        body = _ok(client.post(f"{PREFIX}/api/graphs/extra/trace", json={}))
+        assert host.asked == [("extra", shipped)]
+        assert body["host"] == {"label": LABEL, "filled": {"window": WINDOW, "band": BAND}}
+        assert not (folder / "extra.yaml").exists(), "a Run writes nothing"
+
+        (folder / "extra.yaml").write_text(PANE_TEXT)
+        _ok(client.post(f"{PREFIX}/api/graphs/extra/trace", json={}))
+        assert host.asked[-1] == ("extra", folder / "extra.yaml")
+
     def test_the_run_uses_the_unsaved_value_the_editor_shows(self, client: Any, folder: Path) -> None:
         _ok(client.post(f"{PREFIX}/api/graphs/pane/param", json={"node": "gain", "param": "gain", "value": 3.0}))
         assert (folder / "pane.yaml").read_text() == PANE_TEXT

@@ -125,7 +125,8 @@ The Run asked the host for its record and set its fill on `mask` (`Threshold` ha
   file in the new one: the list follows, and a graph held unsaved keeps its edits and its undo history and saves
   into the new folder. A graph opened from elsewhere (File ▸ Open) stays where it is.
 - **`record(graph, path)`** answers what a **Run** of a graph WITHOUT a source of its own runs — a `flow:` alone, a
-  `Stream` whose `source` is empty. The run takes it through the text the editor holds, unsaved values included,
+  `Stream` whose `source` is empty. `path` is the file the graph is read from: the folder's, else the one `shipped()`
+  names for a graph the folder holds no file of. The run takes it through the text the editor holds, unsaved values included,
   on the same tracer as a graph's own record (step, pause before a node, rerun a node all work). Each `fills` group
   is set on every op holding ALL its attributes, on the graph's own level, before the run: the window above fills
   an op that has both `start_s` and `stop_s`, and an op with `start_s` alone gets nothing. A rerun keeps them — it rebuilds a node from its current values. The run answers

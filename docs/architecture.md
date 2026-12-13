@@ -796,7 +796,9 @@ it is mounted. How to write one: [`docs/hosting.md`](hosting.md).
 - **`record(graph, path) -> HostRecord`** runs a graph with no source of its own, through the texts the editor holds,
   on recordstream's tracer. The host's `fills` are set on every top-level op (a flow's steps, a Stream's `ops`) that
   holds EVERY attribute of a group (`app._fill`), so pause, step and rerun work as for a graph's own record, and the
-  run says what it filled.
+  run says what it filled. `path` is a file that is there: for a shipped graph the folder holds no file of, the one
+  the host ships. A host reads it to say which parameters its window fills; handed the folder's path of such a graph,
+  its answer was a `FileNotFoundError`, and Run was refused on every graph nobody had changed.
 - **`saved(paths)`** hears every document file a Save or New… wrote (never the sidecar). A host raising on the news
   never turns a written file into a refused Save. Every path handed to a host is spelled under `folder()` as the host
   spelled it (`Studio._spelled`; resolved only for a file outside the folder): measured, `record()` got

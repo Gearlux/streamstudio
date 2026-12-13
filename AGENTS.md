@@ -296,8 +296,9 @@ there. The editor's part (`tests/test_graph_settings.py`):
   `editor_blueprint` takes exactly one of `graph_dir` and `host`. (`tests/test_host.py`)
 - **`folder()` is asked at EACH request,** never cached. A moved folder rebases every held document WITH its
   unsaved texts and history (`Document.moved`, `document.follow_includes`); documents are never re-opened on a move.
-- **`record()`** runs only a graph with no source of its own, through the texts the editor holds. Any host failure
-  is a `400` in words naming the host, never an HTML 500.
+- **`record()`** runs only a graph with no source of its own, through the texts the editor holds. Its `path` is the
+  file the graph is read from — the shipped one while the folder holds none — never a file that is not there. Any host
+  failure is a `400` in words naming the host, never an HTML 500. (`tests/test_host.py::TestTheHostsRecord`)
 - **`saved()`** hears only document files actually written (never the sidecar), New… included; a host that raises
   does not undo the write. Every path handed to the host is spelled under `folder()` as the host spelled it
   (`Studio._spelled`). A document holding nothing unsaved is re-read when its file changed on disk; a dirty one never.

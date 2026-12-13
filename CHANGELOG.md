@@ -125,6 +125,9 @@ All notable changes to this project are documented here. The format follows
 - `palette.types_meet`, which nothing called.
 
 ### Fixed
+- **Run works on a graph the host ships that nobody has changed.** The host was handed the path of a file its folder
+  does not hold, and a host reading that file answered *could not give a record: FileNotFoundError*. `record(graph,
+  path)` now names the file the graph is read from.
 - **An unset `(min, max)` pair can be filled in**: leaving one box while the other is empty writes nothing and keeps
   what was typed (`pickers.pairEntry`); before, the box went back to the value held, so an optional range left at
   `null` could never be entered.

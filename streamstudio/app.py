@@ -244,9 +244,10 @@ class EditorHost(Protocol):
     every graph of the old folder is the same file in the new one: the list follows, and a graph held unsaved keeps
     its edits and its undo history and saves into the new folder (:meth:`Document.moved`).
 
-    ``record(graph, path)`` answers the record a Run of ``graph`` (its list name and file) runs, for a graph with no
-    source of its own (:class:`HostRecord`). A host that has none to give raises ``ValueError`` with the reason in
-    the page's words — it is the run's refusal, ``400 {error}``, as written.
+    ``record(graph, path)`` answers the record a Run of ``graph`` (its list name and the file it is read from: the
+    folder's, else the one the host ships) runs, for a graph with no source of its own (:class:`HostRecord`). A host
+    that has none to give raises ``ValueError`` with the reason in the page's words — it is the run's refusal, ``400
+    {error}``, as written.
 
     ``saved(paths)`` is told, after every Save and Save As that wrote a document file, which ones it wrote (resolved,
     the graph's own last; a Save of positions alone writes only the layout sidecar and tells nothing). A failure
@@ -1967,6 +1968,7 @@ class Studio:
                 graph, prefix = _host_graph(_built(document, scopes, passed), document.model, f"{name}.yaml")
                 where = str(document.path) if not prefix else f"{document.path}:{prefix[:-1]}"
                 spelled = self._spelled(document.path)
+                shipped = document.shipped if document.is_shipped else None  # the folder holds no file of it
             else:
                 built = _built(document, scopes, passed)
                 stream = _object_at(built, stream_node.name)
@@ -1975,7 +1977,7 @@ class Studio:
                 where = f"{document.path}:{stream_node.name}"
             run_id = self._new_run_id()
         if stream_node is None:
-            return self._host_trace(name, run_id, graph, prefix, where, spelled, until)
+            return self._host_trace(name, run_id, graph, prefix, where, spelled, shipped, until)
         drawn = list(itertools.islice(iter(stream.source), record + 1))
         if not drawn:
             raise ValueError(self._empty_source(name, stream_node.name, stream.source, record))
@@ -2016,6 +2018,7 @@ class Studio:
         prefix: str,
         where: str,
         spelled: Path,
+        shipped: Optional[Path],
         until: Optional[str],
     ) -> Dict[str, Any]:  # graph: the built flow or Stream of the document, as `_host_graph` answers it
         """Run the record the host supplies (:meth:`EditorHost.record`) through ``graph`` — built from the document
@@ -2024,7 +2027,7 @@ class Studio:
         step and a rerun work as for a graph's own record. Runs outside the editor's turn: the host may take long.
         """
         assert self.host is not None
-        supplied = _host_record(self.host, name, spelled, where)
+        supplied = _host_record(self.host, name, shipped or spelled, where)
         filled = _fill(_top_ops(graph, prefix), supplied.fills, where)
         tracer = Tracer(graph, where=where)
         run = Run(
