@@ -125,6 +125,9 @@ All notable changes to this project are documented here. The format follows
 - `palette.types_meet`, which nothing called.
 
 ### Fixed
+- **A host's change of many settings is fast, and one undo.** `Studio.set_settings` derived the whole graph once per
+  setting: a saved set of 36 settings took 4 s, and one undo took back one of them. It is one edit now
+  (recordstream's `Graph.set_settings`).
 - **Run works on a graph the host ships that nobody has changed.** The host was handed the path of a file its folder
   does not hold, and a host reading that file answered *could not give a record: FileNotFoundError*. `record(graph,
   path)` now names the file the graph is read from.

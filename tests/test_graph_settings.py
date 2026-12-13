@@ -32,6 +32,7 @@ import pytest
 from confluid import configurable
 from flask import Flask
 from recordstream import Image, Record
+from recordstream.flow import document as flow_document
 
 from streamstudio.app import EditorHost, HostRecord, create_app, editor_blueprint, studio_of
 
@@ -918,6 +919,33 @@ class TestAHostSetsSeveralSettings:
         assert (folder / "pane.settings.yaml").read_text() == "flow.first.op.level: 0.5\nflow.third.op.level: 0.6\n"
         assert (held["flow.first.op.level"], held["flow.third.op.level"]) == (0.5, 0.6)
         assert studio.dirty("pane") is False and held == studio.settings("pane")
+
+    def test_the_graph_is_derived_once_however_many_settings_change(
+        self, client: Any, folder: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Counted, not timed: one edit a setting derived a pane's graph 36 times for its 36 settings, 4 s a click."""
+        studio = studio_of(client.application)
+        values = dict(zip(PANE_SETTINGS, [0.5, [0.2, 0.8], -40.0, 0.6, [0.3, 0.7]]))
+        studio.settings("pane")  # the graph as it is, derived already: what an open editor holds
+        derived: List[Path] = []
+        derive = flow_document.derive
+
+        def counted(path: Path, *rest: Any) -> Any:  # answers what derive answers
+            derived.append(path)
+            return derive(path, *rest)
+
+        monkeypatch.setattr(flow_document, "derive", counted)
+        assert studio.set_settings("pane", values) == values
+        assert len(derived) == 1
+
+    def test_one_undo_takes_every_setting_back(self, client: Any, folder: Path) -> None:
+        studio = studio_of(client.application)
+        before = studio.settings("pane")
+        studio.set_settings("pane", {"flow.first.op.level": 0.5, "flow.third.op.level": 0.6})
+        _ok(client.post("/api/graphs/pane/undo"))
+        assert studio.settings("pane") == before
+        _ok(client.post("/api/graphs/pane/redo"))
+        assert studio.settings("pane") == {**before, "flow.first.op.level": 0.5, "flow.third.op.level": 0.6}
 
     def test_a_key_the_graph_does_not_declare_sets_nothing(self, client: Any, folder: Path) -> None:
         studio = studio_of(client.application)

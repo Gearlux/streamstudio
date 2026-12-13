@@ -1449,31 +1449,21 @@ class Studio:
 
     def set_settings(self, name: str, values: Mapping[str, Any]) -> Dict[str, Any]:  # a value: as above
         """Set the settings ``values`` names by their KEY and save the graph's settings file alone — one gesture of a
-        HOST (a knob of its page, a remembered run picked), in ONE turn of the editor. Answers :meth:`settings`.
+        HOST (a knob of its page, a saved set of settings picked), in ONE turn of the editor and as ONE edit: one
+        derivation of the graph however many settings it names, one undo (``Graph.set_settings``). Answers
+        :meth:`settings`.
 
         A key the graph does not declare is refused naming its settings, and nothing is set. A refused save (a file
-        changed on disk, a disk that will not take it) UNDOES every setting it set before it raises, as
-        :meth:`set_param` with ``save="settings"`` does for one: saved, or nothing left held. No values change
-        nothing and write nothing."""
+        changed on disk, a disk that will not take it) UNDOES the edit before it raises, as :meth:`set_param` with
+        ``save="settings"`` does for one: saved, or nothing left held. No values change nothing and write nothing."""
         with self.lock:
             document = self.document(name)
-            fields = {field.key: field for field in document.declared().fields}
-            unknown = [key for key in values if key not in fields]
-            if unknown:
-                raise ValueError(
-                    f"{', '.join(unknown)} is not a setting of {name} — its settings are: {', '.join(fields) or 'none'}"
-                )
-            edits = 0
-            try:
-                for key, value in values.items():
-                    document.set_param(fields[key].node, fields[key].param, value)
-                    edits += 1
-                if edits:
+            if document.set_settings(values):
+                try:
                     self.save(name, only="settings")
-            except (ValueError, OSError):
-                for _ in range(edits):
+                except (ValueError, OSError):
                     document.undo()
-                raise
+                    raise
             return self.settings(name)
 
     def reset_settings(self, name: str) -> bool:

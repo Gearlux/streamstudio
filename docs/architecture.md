@@ -825,8 +825,9 @@ nothing lower:
 | `Studio.forget(name)` | deleting from `Studio._documents`; answers whether unsaved edits went with it |
 | `Studio.settings`, `set_settings`, `reset_settings` | a loop of `set_param` followed by `save` |
 
-`set_settings` is one turn of the editor (`Studio.lock` across read, change and save) and one undo; a refused save
-undoes the change before it answers, as the page's `POST …/param {save: "settings"}` does. Measured across two
+`set_settings` is one turn of the editor (`Studio.lock` across read, change and save) and one edit
+(`Graph.set_settings`): one derivation of the graph however many settings it names, one undo
+(`tests/test_graph_settings.py::TestAHostSetsSeveralSettings`). A refused save undoes the change before it answers, as the page's `POST …/param {save: "settings"}` does. Measured across two
 hosts before: each built the link by hand, one imported the other's stop helper, one reached into
 `Studio._documents`, and both looped `set_param` + `save` — never one undo, and a save refused as changed on disk
 left the edit held, so the next start offered to restore a change the person never saw land.
