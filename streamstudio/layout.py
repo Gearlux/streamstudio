@@ -268,12 +268,15 @@ def _layers(model: GraphLike, directions: Mapping[str, str] = {}) -> Dict[str, i
 def card_height(node: Named) -> int:
     """How tall the page draws ``node``'s card, in canvas pixels — an upper bound (see ``CARD_TITLE``).
 
-    Counted from what the card draws: the title, one row per input socket, parameter and output socket, the note
-    line when there is a note, the inner-steps bar of a subgraph. The counts are read from the node's ``inputs``,
-    ``params``, ``outputs``, ``note`` and ``kind`` when it has them and as none when it does not, so this module
-    still needs only a node's NAME (``Named``): a shape without them is a title alone, which keeps ``ROW_DY``.
+    Counted from what the card draws: the title, one row per input socket, parameter and output socket — a record in
+    and a record out share one — the note line when there is a note, the inner-steps bar of a subgraph. The counts are
+    read from the node's ``inputs``, ``params``, ``outputs``, ``note`` and ``kind`` when it has them and as none when
+    it does not, so this module still needs only a node's NAME (``Named``): a shape without them is a title alone,
+    which keeps ``ROW_DY``.
     """
     rows = sum(len(getattr(node, part, ())) for part in ("inputs", "params", "outputs"))
+    if all(any(getattr(s, "name", "") == "record" for s in getattr(node, part, ())) for part in ("inputs", "outputs")):
+        rows -= 1
     height = CARD_TITLE + rows * CARD_ROW
     if getattr(node, "note", ""):
         height += CARD_NOTE

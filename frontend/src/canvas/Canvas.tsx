@@ -73,6 +73,7 @@ import {
   useReactFlow,
   useStoreApi,
   type EdgeChange,
+  type EdgeTypes,
   type NodeChange,
   type NodeTypes,
   type OnConnectEnd,
@@ -121,10 +122,12 @@ import { entryDropMap } from "../maps";
 import { GenericNodeView } from "./GenericNode";
 import { GroupNodeView } from "./GroupNode";
 import { SequenceNodeView } from "./SequenceNode";
+import { WireEdgeView } from "./WireEdge";
 
 const NO_SIDES: SidesMap = {};
 
 const nodeTypes = { generic: GenericNodeView, group: GroupNodeView, sequence: SequenceNodeView } satisfies NodeTypes;
+const edgeTypes = { wire: WireEdgeView } satisfies EdgeTypes;
 
 /**
  * Zoom 1 — a screen pixel is a flow pixel, which is what makes a drag's effect measurable — and the flow's origin
@@ -588,6 +591,7 @@ export function Canvas({
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
           onNodesChange={onNodesChange}
           onEdgesChange={onEdgesChange}
           onConnect={onConnect}

@@ -4,7 +4,7 @@ A node spec is DERIVED, never written: the kind from the class's shape (an ``Alg
 ``@configurable`` category, a no-arg ``run()`` or ``__call__``), the parameter widgets from
 ``confluid.to_pydantic`` (so an ``Interval`` mark is ``minimum``/``maximum`` and a ``Literal`` is an
 ``enum`` exactly as every other introspecting consumer sees them), the sockets from the declarations
-recordstream already has — ``algorithm_spec`` for an Algorithm's Input/Output slots, ``consumes`` /
+recordstream already has — ``algorithm_spec`` for an Algorithm's inputs and outputs, ``consumes`` /
 ``produces`` / ``flags`` / ``reports`` for any other op, the constructor annotations for what a node
 can be wired INTO (a ``Stream``, an ``Iterable`` source, ``Any``). A class whose introspection fails is
 still listed, with the reason in ``problem`` — the palette never drops a class and never crashes on one.
@@ -15,12 +15,12 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Annotated, Any, Callable, Dict, Iterable, List, Literal, Mapping, Optional
+from typing import Annotated, Any, Callable, Dict, Iterable, List, Literal, Optional
 
 import pytest
 from annotated_types import Interval
 from confluid import configurable
-from recordstream.algorithm import Algorithm, Input, Output, Param
+from recordstream.algorithm import Algorithm, returns
 from recordstream.core.stream import JointStream, Stream
 from recordstream.items import Image, Mask
 from recordstream.ops.contract import ClassNamesOutput, GraphContract
@@ -46,15 +46,26 @@ class Brightness(Algorithm):
     """Mean brightness of a picture, as a plain number.
 
     A second paragraph the palette must NOT show as the summary.
+
+    Args:
+        percentile: Which percentile to read.
+        mode: How the rows are combined.
     """
 
-    percentile: Annotated[float, Interval(ge=0.0, le=100.0)] = Param(default=50.0, doc="Which percentile to read.")
-    mode: Literal["mean", "median"] = Param(default="mean", doc="How the rows are combined.")
-    image: Image = Input(doc="The picture to read.")
-    brightness: float = Output(doc="The level found.")
+    percentile: Annotated[float, Interval(ge=0.0, le=100.0)] = 50.0
+    mode: Literal["mean", "median"] = "mean"
 
-    def compute(self) -> Mapping[str, Any]:
-        return {"brightness": 0.0}
+    @returns("brightness")
+    def compute(self, image: Image) -> float:
+        """One record's ``brightness``.
+
+        Args:
+            image: The picture to read.
+
+        Returns:
+            brightness: The level found.
+        """
+        return 0.0
 
 
 class Broken:
@@ -100,17 +111,17 @@ class TestKindsAndSockets:
             "subgraph",
         }
 
-    def test_threshold_is_an_op_whose_tuple_declaration_yields_no_entry_sockets(self) -> None:
+    def test_threshold_is_an_algorithm_with_a_socket_per_input_and_output(self) -> None:
         spec = describe(Threshold)
-        assert spec.kind == "op"
+        assert spec.kind == "algorithm"
         assert spec.class_path == "recordstream.ops.numpy.Threshold"
         assert spec.name == "Threshold"
         assert (spec.category, spec.group) == ("op", "numpy")
-        assert sockets(spec, "inputs") == {"record": "Record"}
-        assert sockets(spec, "outputs") == {"record": "Record", "op": "Op"}
-        assert spec.tuple_form is True
-        assert spec.consumes == {} and spec.produces == {}
-        assert spec.consumes_types == ["NDArrayItem"] and spec.produces_types == ["Mask"]
+        assert sockets(spec, "inputs") == {"record": "Record", "array": "NDArrayItem"}
+        assert sockets(spec, "outputs") == {"record": "Record", "op": "Op", "mask": "Mask"}
+        assert spec.tuple_form is False
+        assert spec.consumes == {"array": "NDArrayItem"} and spec.produces == {"mask": "Mask"}
+        assert spec.consumes_types == [] and spec.produces_types == []
         assert spec.problem == ""
         assert spec.doc == "An array-bearing field → a boolean ``Mask`` item."
 
@@ -118,7 +129,7 @@ class TestKindsAndSockets:
         spec = describe(Threshold)
         assert spec.params_schema["low_op"]["enum"] == [">", ">="]
         assert spec.params_schema["low_op"]["default"] == ">"
-        assert spec.params_schema["field"]["type"] == "string"
+        assert "array" not in spec.params_schema  # an input is wired, never set
 
     def test_scale_declares_only_what_it_handles(self) -> None:
         spec = describe(Scale)
@@ -130,9 +141,8 @@ class TestKindsAndSockets:
     def test_connected_components_has_the_sockets_its_class_declares(self) -> None:
         """The sockets are recordstream's declaration, whatever it names — the op's own, never a copy kept here."""
         spec = describe(ConnectedComponents)
-        assert spec.consumes_types == [kind.__name__ for kind in ConnectedComponents.consumes] == ["Mask"]
-        assert spec.produces_types == [kind.__name__ for kind in ConnectedComponents.produces]
-        assert "Boxes" in spec.produces_types
+        assert sockets(spec, "inputs")["mask"] == "Mask"
+        assert sockets(spec, "outputs")["boxes"] == "Boxes"
         assert spec.params_schema["min_area_bins"]["type"] == "integer"
 
     def test_a_plain_op_has_the_record_sockets_and_nothing_else(self) -> None:
@@ -342,7 +352,7 @@ class TestPaletteAndLookup:
         by_path = spec_for("recordstream.ops.numpy.Threshold")
         by_key = spec_for("Threshold")
         assert by_path is by_key
-        assert by_path.kind == "op"
+        assert by_path.kind == "algorithm"
 
     def test_spec_for_an_unknown_class_names_close_matches(self) -> None:
         palette(refresh=True, scan=False)
@@ -410,7 +420,7 @@ def test_the_full_scan_lists_every_installed_class(monkeypatch: pytest.MonkeyPat
     assert palette() is specs
     by_path = {s.class_path: s for s in specs}
     threshold = by_path["recordstream.ops.numpy.Threshold"]
-    assert threshold.kind == "op"
-    assert sockets(threshold, "outputs") == {"record": "Record", "op": "Op"}
+    assert threshold.kind == "algorithm"
+    assert sockets(threshold, "outputs") == {"record": "Record", "op": "Op", "mask": "Mask"}
     assert threshold.params_schema["low_op"]["enum"] == [">", ">="]
     assert all(s.kind == "op" and s.inputs == [] for s in specs if s.problem)

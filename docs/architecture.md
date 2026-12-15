@@ -146,7 +146,7 @@ doc.set_param("size", "max_band_hz", 30e6)        # ONE line: '      max_band_hz
 doc.save()                                        # every comment line still there; '$DATA_ROOT' still spelled
 doc.set_param("count", "field", "image")          # ValueError: cannot wire decode.image (Image) into count.label (Label)
                                                   #             at pane.yaml:4:9: the types do not meet   (file untouched)
-layout.card_height(model.node("known"))           # a card of 1 input, 10 parameters, 3 outputs: 373 = 37 + 14 × 24
+layout.card_height(model.node("known"))           # 1 input, 10 parameters, 3 outputs, the record in and out on one row: 349 = 37 + 13 × 24
 ```
 
 **What you may change.** The patcher's spellings (block or flow form, how an inserted step is laid out), which
@@ -2393,6 +2393,35 @@ PUT /api/graphs/demo/sides {sides: {files: {outputs: middle}}}   → 400 demo.ya
 never the YAML's; a node without an entry follows the drawing; the sides follow every re-keying of positions. Pins:
 `tests/test_connector_sides.py`, `tests/test_canvas.py::TestConnectorSides`, `frontend/src/__tests__/sides.test.ts`,
 `menus.test.ts`.
+
+## The record is a card's top row, and a wire goes around the cards in its way (`GenericNode`, `routes.ts`)
+
+**Context.** User request: graphs did not show which data a node needs and which it produces, and "keep the order clear
+(record always at the top or bottom)". The record came in on the first row and left on one further down, so its line
+zigzagged; the source's entries were not wired at all; and a wire from the source to the third op ran behind the two
+between, indistinguishable from a wire into one of them.
+
+**Decision.**
+
+- A card with a `record` input on its left and a `record` output on its right draws both on ONE row, the first
+  (`through`); a card with only the output draws that row first. `layout.card_height` counts the row once.
+- recordstream's document wires a stream's source to the ops that read its entries (`stream_entry_wires`).
+- Every wire is the edge type `wire` (`canvas/WireEdge.tsx`): React Flow's curve, unless that curve passes behind a
+  card, then `routes.wayAround`'s line: down beside the first card, along under the cards in between, up to the socket.
+  Over them only when the way under is 300 px longer. `EdgeData.lane` (one per output) keeps lines apart.
+
+Rejected: a layout library's edge routing (elk) computes the cards' places with the wires, and the places are the
+person's. Wires drawn over the cards hide the rows they cross.
+
+**Consequences.** A wire that runs right to left, or out of a top or bottom connector, is drawn as before. Two outputs
+five lanes apart share a lane.
+
+**Example.** `source → Spectrogram → ConvertToImage → RegionsToDetectionBoxes`, the last reading the source's
+`annotations`: `wayAround(from, to, [spectrogram, image], 0)` answers six corners, the lane 18 px under the taller card.
+
+**What you may change.** The distances, the corner's radius, the colours. What must hold: the record is the top row; a
+wire never runs behind a card it does not end at, left to right. Pins: `frontend/src/__tests__/routes.test.ts`,
+`tests/test_canvas.py::TestTheRecordIsTheTopRow`.
 
 ## VS Code shows the files, the editor reads them back (`vscode.py`, `Studio.open_in_vscode`, `App.followDisk`)
 

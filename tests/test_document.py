@@ -22,7 +22,7 @@ import yaml
 from annotated_types import Interval
 from confluid import configurable
 from pydantic import Field
-from recordstream import Algorithm, Image, Input, Label, Mask, Output, Param, Record, register_item
+from recordstream import Algorithm, Image, Label, Mask, Record, register_item, returns
 from recordstream.flow.document import Model
 from recordstream.flow.settings import settings_path
 
@@ -150,47 +150,79 @@ class DocNeedsSpectrogram:
 
 @configurable(category="op", group="doc-test")
 class DocBackground(Algorithm):
-    """The background level of the image."""
+    """The background level of the image.
 
-    percentile: float = Param(default=25.0, doc="Percentile rank across the per-row medians.")
-    image: Image = Input(doc="The image to read.")
-    background: float = Output(doc="The background level.")
+    Args:
+        percentile: Percentile rank across the per-row medians.
+    """
 
-    def compute(self) -> Dict[str, Any]:
-        return {"background": 1.0}
+    percentile: float = 25.0
+
+    @returns("background")
+    def compute(self, image: Image) -> float:
+        """One record's ``background``.
+
+        Args:
+            image: The image to read.
+
+        Returns:
+            background: The background level.
+        """
+        return 1.0
 
 
 @configurable(category="op", group="doc-test")
 class DocMaskFrom(Algorithm):
-    """Cells above a threshold, as a mask."""
+    """Cells above a threshold, as a mask.
 
-    threshold: float = Param(default=0.5, doc="Cells above it are set.")
-    image: Image = Input(doc="The image to threshold.")
-    mask: Mask = Output(doc="True where the cell is above the threshold.")
+    Args:
+        threshold: Cells above it are set.
+    """
 
-    def compute(self) -> Dict[str, Any]:
-        return {"mask": Mask(self.image > self.threshold)}
+    threshold: float = 0.5
+
+    @returns("mask")
+    def compute(self, image: Image) -> Mask:
+        """One record's ``mask``.
+
+        Args:
+            image: The image to threshold.
+
+        Returns:
+            mask: True where the cell is above the threshold.
+        """
+        return Mask(image > self.threshold)
 
 
 @configurable(category="op", group="doc-test")
 class DocDecodeImage(Algorithm):
     """Produce an image (a stand-in decoder)."""
 
-    image: Image = Output(doc="The decoded image.")
+    @returns("image")
+    def compute(self) -> Image:
+        """What it gives.
 
-    def compute(self) -> Dict[str, Any]:
-        return {"image": Image([[0]])}
+        Returns:
+            image: The decoded image.
+        """
+        return Image([[0]])
 
 
 @configurable(category="op", group="doc-test")
 class DocCountLabel(Algorithm):
     """Consume a label (a stand-in counter)."""
 
-    label: Label = Input(doc="The label to count.")
-    count: int = Output(doc="How many.")
+    @returns("count")
+    def compute(self, label: Label) -> int:
+        """One record's ``count``.
 
-    def compute(self) -> Dict[str, Any]:
-        return {"count": 1}
+        Args:
+            label: The label to count.
+
+        Returns:
+            count: How many.
+        """
+        return 1
 
 
 @register_item
@@ -202,10 +234,14 @@ class DocBigImage(Image):
 class DocDecodeBig(Algorithm):
     """Produce a DocBigImage under the entry ``image``."""
 
-    image: DocBigImage = Output(doc="The decoded big image.")
+    @returns("image")
+    def compute(self) -> DocBigImage:
+        """What it gives.
 
-    def compute(self) -> Dict[str, Any]:
-        return {"image": DocBigImage([[0]])}
+        Returns:
+            image: The decoded big image.
+        """
+        return DocBigImage([[0]])
 
 
 @configurable(category="source", group="doc-test")

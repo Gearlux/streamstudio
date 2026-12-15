@@ -11,7 +11,7 @@ is approved, then the tests, then the code.*
 - The **confluid YAML document is the only truth**; the canvas is a drawing of it.
 - An **engine executes and debugs** a graph: run one record through it, stop at a node,
   inspect what every node received and produced, rerun one node with new parameters.
-- Nodes are typed from the per-node `Input`/`Output` declarations (`recordstream.algorithm`)
+- Nodes are typed from the signature of a node's `compute` (`recordstream.algorithm`)
   and the per-graph `GraphContract` (`recordstream.ops.contract`).
 - the annotation workspace **mounts** the editor inside its own Flask app; streamstudio also serves it
   standalone.

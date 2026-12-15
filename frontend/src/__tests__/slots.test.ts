@@ -99,6 +99,10 @@ describe("slotCandidates — the classes a Source slot takes", () => {
       { name: "record", type: "Record" },
       { name: "op", type: "Op" },
     ]),
+    spec("EncodeTarget", "algorithm", [
+      { name: "record", type: "Record" },
+      { name: "label", type: "*" }, // an entry of any type: no source
+    ]),
     { ...spec("Subgraph", "op", [{ name: "op", type: "Op" }]), class_path: "recordstream.flow.subgraph.Subgraph" },
   ];
 

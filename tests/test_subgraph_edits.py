@@ -185,6 +185,7 @@ class TestPositions:
         positions = _doc(tmp_path, DEMO_TEXT).positions
         column = 340.0
         assert positions == {
+            "<host>": (MARGIN, 240.0),  # gives the array `mask` reads
             "prep": (MARGIN, MARGIN),
             "mask": (MARGIN + column, MARGIN),
             "prep/<in>": (MARGIN, MARGIN),

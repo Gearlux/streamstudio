@@ -16,7 +16,7 @@ declarations that already exist for other reasons, and each reading names its so
   is already ``minimum``/``maximum`` there and a ``Literal`` already an ``enum``, so a form, a tool
   schema and this palette cannot disagree about a range or an option list;
 * the **entry sockets** are the declarations the chain checker reads — ``algorithm_spec`` for an
-  Algorithm's ``Input``/``Output`` slots, ``consumes`` / ``produces`` / ``flags`` / ``reports`` for any
+  Algorithm's inputs and outputs, ``consumes`` / ``produces`` / ``flags`` / ``reports`` for any
   other op. An op that declares TYPES rather than entry names (``consumes = (Mask,)``, the
   ``Transform`` spelling) gets no entry socket: the palette records the types and marks the node
   ``tuple_form``, and the run shows the truth (``docs/rewrite.md`` §5);
@@ -70,7 +70,7 @@ from confluid import get_registry, load_configurables, marks, output_specs, pars
 from confluid.introspect import NO_DEFAULT, slots
 from confluid.mandatory import is_mandatory_annotation
 from confluid.registry import resolve_class
-from recordstream.algorithm import algorithm_spec
+from recordstream.algorithm import algorithm_spec, contract_type, item_class
 from recordstream.core.stream import JointStream, Stream
 from recordstream.flow import FlowGraph
 from recordstream.flow.document import class_kind
@@ -238,7 +238,7 @@ def _declared_types() -> Dict[str, type]:
     """The item vocabulary by name: every registered item type, plus ``NDArrayItem``, the array-item base.
 
     ``NDArrayItem`` is not registered (nothing is stored AS one) but it is what the shipped array ops
-    declare — ``Threshold.consumes = (NDArrayItem,)`` means "any array item" — so a socket typed by it
+    declare — ``Threshold`` reads an ``array: NDArrayItem``, "any array item" — so a socket typed by it
     must meet an ``Image`` or a ``Mask``, which are its subclasses. Read live, because item types are
     registered by whichever packages are imported.
     """
@@ -376,8 +376,11 @@ def value_socket_type(annotation: Any) -> SocketType:
 
     A wireable annotation answers as :func:`socket_type` does; a scalar takes its JSON-schema word,
     a mapping is ``object``, a list of strings is ``List[str]`` (the contract vocabulary's spelling);
-    anything else is the wildcard.
+    anything else is the wildcard. Several types one of which is an item (``Union[Image, np.ndarray]``) are that
+    item, as recordstream's drawing of a node reads them.
     """
+    if item_class(annotation) is not None:
+        return contract_type(annotation)
     wired = socket_type(annotation)
     if wired is not None:
         return wired
@@ -401,13 +404,9 @@ def slot_socket_type(kind: str) -> SocketType:
 
 
 def _item_or_any(annotation: Any) -> str:
-    """The chain checker's vocabulary for a declared slot: the registered item type name, else ``*``."""
-    plain = _strip(annotation)
-    if isinstance(plain, type):
-        item = _item_class_name(plain)
-        if item is not None:
-            return item
-    return ANY
+    """The chain checker's vocabulary for a declared slot: the item type's name, else ``*`` — recordstream's own
+    reading of it, so an input listed here and drawn on a card carries one type."""
+    return contract_type(annotation)
 
 
 # ----------------------------------------------------------------------------------------------

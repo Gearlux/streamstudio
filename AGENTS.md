@@ -69,7 +69,7 @@ Each is a record of `docs/architecture.md`; its heading starts with the words qu
   opens it, and the bar holds the scope" · "The canvas shows the graph under the ticked scope" · "A config a step
   opened is drawn with the step's settings" · "The strip takes a row of its own".
 - **Boxes, sides and cards:** "A sequence is a box of runnables chained in list order" · "A stream is a box from
-  source to sink" · "A box runs left to right or top to bottom" · "A node's connectors can be put on any side" ·
+  source to sink" · "A box runs left to right or top to bottom" · "A node's connectors can be put on any side" · "The record is a card's top row" ·
   "What a top-level key hands a parameter by its name is drawn" · "An empty `steps` list is a sequence with no
   member" · "Several members dragged together move as one group" · "Delete removes a card" · "VS Code shows the
   files, the editor reads them back".

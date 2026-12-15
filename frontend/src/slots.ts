@@ -54,11 +54,14 @@ export function sourceSlots(model: Model, node: ModelNode): Slot[] {
     }));
 }
 
+/** A step's outputs are the entries it writes on a record: one whose type is open (`*`) is never a source. */
+const STEP_KINDS = new Set(["op", "algorithm"]);
+
 /** The classes a slot of `type` takes, sources first, then by name — `query` narrowing them as the palette's search does. */
 export function slotCandidates(specs: NodeSpec[], type: SocketType, types: Supertypes, query = ""): NodeSpec[] {
   const rank = (spec: NodeSpec) => (spec.kind === "source" ? 0 : 1);
   return specs
-    .filter((spec) => spec.class_path !== SUBGRAPH_CLASS && paletteMatches(spec, { type, side: "outputs" }, types) && searchMatches(spec, query))
+    .filter((spec) => spec.class_path !== SUBGRAPH_CLASS && !STEP_KINDS.has(spec.kind) && paletteMatches(spec, { type, side: "outputs" }, types) && searchMatches(spec, query))
     .sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name) || a.class_path.localeCompare(b.class_path));
 }
 

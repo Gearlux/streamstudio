@@ -1056,6 +1056,17 @@ the cards are.
 Each is saved like a drag and undone with `Ctrl+Z`. Delete a line of the positions file to lay that node out again,
 the file to lay out everything.
 
+## How a card and its wires read
+
+- **The record is the top row**: in on the left, out on the right. Its yellow line runs straight through a chain.
+- **The entries stand below it**: what the card reads on the left, each with its type, `*` where it is required; then
+  its settings; what it writes on the right.
+- **A grey wire is an entry**: from the card that writes it — a stream's source included — to each card that reads it.
+  An input is wired to the entry it will read: the one of its own name, else the one found by its type
+  ([how an input is found](https://github.com/Gearlux/recordstream/blob/main/docs/algorithm.md#how-an-input-is-found)).
+- **A wire that would pass behind a card goes around it**, under the cards in between (over them when that is much
+  shorter). The wires of one output share their line and branch off it.
+
 ## Which side a card's connectors are on
 
 Right-click a node and pick **Inputs on ▸** or **Outputs on ▸**: **Left**, **Right**, **Top** or **Bottom**. The two

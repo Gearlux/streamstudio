@@ -31,6 +31,12 @@ All notable changes to this project are documented here. The format follows
   with its flow (recordstream's compute backends).
 
 ### Changed
+- **A card shows its record on the top row**, in on the left and out on the right, so the records' line runs straight
+  through a chain and the entries each card reads and writes stand below it.
+- **A source's entries are wired to the ops that read them**, and a wire that would pass behind a card goes around it.
+- **An input that takes any array says so in the node list** (`NDArrayItem`), as its card does, where it said `*`.
+- **A step is never offered for a `source` slot**: one whose result may be of any type was.
+- **A subgraph's card is as wide as any other**: its list of steps is cut off, and whole in its tooltip.
 - **A view's settings come from recordstream's `describe_views`**: the popup lists them as before.
 - **Which plot draws which entry is recordstream's** (`views.plots_for`, off each plot graph's contract): the view
   popup offers the same plots as before.

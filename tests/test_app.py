@@ -34,7 +34,7 @@ import numpy as np
 import pytest
 from confluid import configurable
 from flask import Flask
-from recordstream import Algorithm, Image, Input, Label, Output, Record, items
+from recordstream import Algorithm, Image, Label, Record, items, returns
 from recordstream.flow import document as graph_module
 from recordstream.items import item_type_names
 from recordstream.ops.contract import ClassNamesOutput
@@ -109,21 +109,31 @@ class NeedsSpectrogram:
 class TinyDecode(Algorithm):
     """Produce an image (a stand-in decoder)."""
 
-    image: Image = Output(doc="The decoded image.")
+    @returns("image")
+    def compute(self) -> Image:
+        """What it gives.
 
-    def compute(self) -> Dict[str, Any]:
-        return {"image": Image([[0]])}
+        Returns:
+            image: The decoded image.
+        """
+        return Image([[0]])
 
 
 @configurable(category="op", group="app-test")
 class TinyCount(Algorithm):
     """Consume a label (a stand-in counter)."""
 
-    label: Label = Input(doc="The label to count.")
-    count: int = Output(doc="How many.")
+    @returns("count")
+    def compute(self, label: Label) -> int:
+        """One record's ``count``.
 
-    def compute(self) -> Dict[str, Any]:
-        return {"count": 1}
+        Args:
+            label: The label to count.
+
+        Returns:
+            count: How many.
+        """
+        return 1
 
 
 # ------------------------------------------------------------------------------------------------
@@ -830,15 +840,15 @@ class TestTypes:
         self, client: Any, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The page cannot know subclasses: ``issubclass`` between REGISTERED items is the one rule, so a
-        subclass names its registered bases — and the unregistered base between them (``NDArrayItem``) never."""
+        subclass names its registered bases, and ``NDArrayItem`` last: what an input taking any array is."""
 
         class TinyPhoto(Image):
             pass
 
         monkeypatch.setitem(items._ITEM_TYPES, "TinyPhoto", TinyPhoto)
         types = client.get("/api/types").get_json()
-        assert types["TinyPhoto"] == ["Image"]
-        assert types["Image"] == []
+        assert types["TinyPhoto"] == ["Image", "NDArrayItem"]
+        assert types["Image"] == ["NDArrayItem"]
         assert "NDArrayItem" not in types
 
     def test_the_route_agrees_with_the_documents_own_meet_rule(

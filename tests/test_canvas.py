@@ -52,7 +52,7 @@ import pytest
 from confluid import configurable
 from flask import Flask
 from PIL import Image as PILImage
-from recordstream import Algorithm, Image, Input, Label, Output, Record
+from recordstream import Algorithm, Image, Label, Record, returns
 from werkzeug.serving import make_server
 
 import streamstudio
@@ -114,6 +114,13 @@ class TinySource:
         for index in range(2):
             image = Image(np.full((self.size, self.size), 0.25 * (index + 1), dtype=np.float32))
             yield {"image": image, "class": Label("cat" if index == 0 else "dog")}
+
+
+@configurable(category="source", group="canvas-test")
+class TinyLabelled(TinySource):
+    """:class:`TinySource` saying what its records carry."""
+
+    produces = {"image": "Image", "class": "Label"}
 
 
 @configurable(category="source", group="canvas-test")
@@ -205,21 +212,31 @@ class TinyClip:
 class TinyDecode(Algorithm):
     """Produce an image (a stand-in decoder)."""
 
-    image: Image = Output(doc="The decoded image.")
+    @returns("image")
+    def compute(self) -> Image:
+        """What it gives.
 
-    def compute(self) -> Dict[str, Any]:
-        return {"image": Image([[0]])}
+        Returns:
+            image: The decoded image.
+        """
+        return Image([[0]])
 
 
 @configurable(category="op", group="canvas-test")
 class TinyCount(Algorithm):
     """Consume a label (a stand-in counter)."""
 
-    label: Label = Input(doc="The label to count.")
-    count: int = Output(doc="How many.")
+    @returns("count")
+    def compute(self, label: Label) -> int:
+        """One record's ``count``.
 
-    def compute(self) -> Dict[str, Any]:
-        return {"count": 1}
+        Args:
+            label: The label to count.
+
+        Returns:
+            count: How many.
+        """
+        return 1
 
 
 #: How many parameters ``TinyWide`` takes — more than a hover card has room for in a 900-px window.
@@ -573,7 +590,8 @@ class TestLoading:
         model = api_get(server, "api/graphs/pets")["model"]
         held = [wire for wire in model["wires"] if wire["kind"] in ("ref", "list") and wire["target"] == "stream"]
         flowing = [wire for wire in model["wires"] if wire["kind"] in ("record", "feed")]
-        assert len(model["wires"]) == 7 and len(held) == 4 and len(flowing) == 3
+        # beside the records' path, the mask Threshold writes goes into ConnectedComponents
+        assert len(model["wires"]) == 8 and len(held) == 4 and len(flowing) == 3
         wait_edges(opened.page, len(model["wires"]) - len(held))
         assert opened.page.locator(".react-flow__edge.wire-feed").count() == 1
         assert opened.errors == []
@@ -808,7 +826,7 @@ class TestWiringTheSourceGraph:
             "hs => hs.map(h => [h.dataset.socket, h.dataset.type])"
         )
         # in its stream box the source's `stream` output is the box's own (not drawn), and its records feed the first op
-        assert outputs == [["image", "Image"], ["class", "Label"], ["class_names", "List[str]"], ["record", "Record"]]
+        assert outputs == [["record", "Record"], ["image", "Image"], ["class", "Label"], ["class_names", "List[str]"]]
         assert opened.errors == []
 
     def test_a_record_entry_read_from_a_key_no_card_writes_shows_the_key_on_its_row(
@@ -1667,12 +1685,11 @@ class TestFirstLayout:
     ) -> None:
         """A 29-step chain with a tall first card, a contract root and its host card — a domain pane's shape. Measured
         2026-10-01 on a real pane before the rule: ``contract`` at (40, 240) under the 373 px head (40..413) — the one
-        overlapping pair; after: ``contract`` at (40, 430), 17 px below the head's bottom, and the host card under the
-        root at (40, 630)."""
+        overlapping pair; after: ``contract`` just below the head's bottom, and the host card under the root."""
         path = graph_dir / "pane_shaped.yaml"
         path.write_text(PANE_SHAPED_TEXT)
         assert not layout.sidecar_path(path).exists()
-        assert layout.card_height(Document.open(path).model.node("head")) == 373
+        assert layout.card_height(Document.open(path).model.node("head")) == 349  # its record in and out share a row
         opened = open_graph("pane_shaped")
         page = opened.page
         names = page.locator(NODE).evaluate_all("ns => ns.map(n => n.dataset.node)")
@@ -1681,8 +1698,8 @@ class TestFirstLayout:
         overlapping = [(a, b) for i, a in enumerate(names) for b in names[i + 1 :] if overlap(boxes[a], boxes[b])]
         assert overlapping == []
         assert node_translate(page, "head") == (40.0, 40.0)
-        assert node_translate(page, "contract") == (40.0, 430.0)
-        assert node_translate(page, "<host>") == (40.0, 630.0)
+        assert node_translate(page, "contract") == (40.0, 410.0)
+        assert node_translate(page, "<host>") == (40.0, 610.0)
         assert opened.errors == []
 
     def test_a_model_graph_with_configured_members_opened_fresh_draws_no_card_over_another(
@@ -2060,7 +2077,7 @@ class TestSettingsForm:
             ">=",
         ]
         assert threshold.locator('input[data-param="low_level"]').input_value() == "0.5"
-        assert threshold.locator('input[data-param="output"]').input_value() == "mask"
+        assert threshold.locator('[data-param="output"]').count() == 0  # what it writes is an output, no setting
         assert opened.errors == []
 
     def test_a_change_in_the_form_is_the_edit_the_canvas_widget_shows_and_back(
@@ -2543,7 +2560,7 @@ class TestSubgraphs:
         (graph_dir / "sub.yaml").write_text(SUB_TEXT)
         opened = open_graph("sub")
         page = opened.page
-        assert drawn_nodes(page) == ["mask", "prep"]
+        assert drawn_nodes(page) == ["<host>", "mask", "prep"]  # the host gives the array `mask` reads
         assert page.locator("[data-breadcrumb]").count() == 0
         enter_subgraph(page, "prep")
         crumbs = page.locator("[data-breadcrumb] [data-crumb]").evaluate_all(
@@ -2561,7 +2578,7 @@ class TestSubgraphs:
         page.wait_for_selector('.app[data-level=""]')
         page.wait_for_selector(node_root("mask"))
         assert page.locator("[data-breadcrumb]").count() == 0
-        assert drawn_nodes(page) == ["mask", "prep"]
+        assert drawn_nodes(page) == ["<host>", "mask", "prep"]  # the host gives the array `mask` reads
         assert opened.errors == []
 
     def test_an_inner_parameter_edit_changes_exactly_that_line_once_saved(
@@ -3031,7 +3048,7 @@ class TestConvertingAGroup:
         page.wait_for_selector(node_root("group_1"))
         body = api_get(server, "api/graphs/chain")
         assert steps_of(body) == ["group_1", "mask", "parts"]
-        assert drawn_nodes(page) == ["group_1", "mask", "parts"]
+        assert drawn_nodes(page) == ["<host>", "group_1", "mask", "parts"]  # the host gives the array `mask` reads
         assert page.locator(node_root("group_1")).get_attribute("data-kind") == "subgraph"
         assert body["groups"] == []
         assert page.locator("[data-group]").count() == 0
@@ -4522,12 +4539,12 @@ flow:
       source: image
       param: low_level
       target: !class:recordstream.ops.numpy.Threshold
-        field: image
+        keys: {{array: image}}
     from: gain
   components:
     op: !class:recordstream.ops.numpy.ConnectedComponents
       min_area_bins: 4
-      output: bin_boxes
+      keys: {{boxes: bin_boxes}}
     from: threshold
   narrowed:
     op: !class:recordstream.ops.structure.SelectFields
@@ -6984,6 +7001,55 @@ class TestOpenInVsCode:
         assert opened.errors == []
 
 
+#: The third op reads the label the source gives, under the source's own name for it (``class``).
+REACHING = f"""stream: !class:recordstream.core.stream.Stream
+  source: !class:{MOD}.TinyLabelled {{}}
+  ops:
+    - !class:{MOD}.TinyGain {{}}
+    - !class:{MOD}.TinyGain {{}}
+    - !class:{MOD}.TinyCount {{}}
+"""
+
+
+class TestTheRecordIsTheTopRow:
+    """User request 2026-12-14: a graph shows what each card reads and where it comes from, the record always on top."""
+
+    def test_the_records_line_is_straight_and_above_every_entry(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path
+    ) -> None:
+        (graph_dir / "reaching.yaml").write_text(REACHING)
+        page = open_graph("reaching").page
+        cards = ["stream.source", "stream.ops[0]", "stream.ops[1]", "stream.ops[2]"]
+        at = [centre(handle(page, name, "record", "out").bounding_box())[1] for name in cards]
+        at += [centre(handle(page, name, "record", "in").bounding_box())[1] for name in cards[1:]]
+        assert max(at) - min(at) < 1
+        for name in cards:
+            rows = page.locator(f"{node_root(name)} .row .react-flow__handle")
+            assert min(centre(row.bounding_box())[1] for row in rows.all()) == pytest.approx(at[0], abs=1)
+
+    def test_a_wire_to_a_card_further_on_passes_behind_none(
+        self, open_graph: Callable[[str], Opened], graph_dir: Path
+    ) -> None:
+        (graph_dir / "reaching.yaml").write_text(REACHING)
+        page = open_graph("reaching").page
+        wire = page.locator('[data-id="wire:stream.source.class->stream.ops[2].label"] .react-flow__edge-path')
+        points = wire.evaluate(
+            """path => Array.from({length: 101}, (_, step) => {
+                const at = path.getPointAtLength(path.getTotalLength() * step / 100);
+                const point = at.matrixTransform(path.getScreenCTM());
+                return [point.x, point.y];
+            })"""
+        )
+        for name in ("stream.ops[0]", "stream.ops[1]"):
+            box = page.locator(node_root(name)).bounding_box()
+            inside = [
+                (x, y)
+                for x, y in points
+                if box["x"] < x < box["x"] + box["width"] and box["y"] < y < box["y"] + box["height"]
+            ]
+            assert inside == [], name
+
+
 class TestConnectorSides:
     """User request 2026-12-03: "it must be possible to put the connectors to the top/bottom/left/right of an
     individual node" — Inputs on ▸ / Outputs on ▸ in a node's menu, kept in the sidecar (`sides:`)."""
@@ -7411,7 +7477,7 @@ class TestTheNodeTabDumpsTheSelectedNode:
         page.wait_for_selector('.app[data-selection="stream.ops[1]"]')
         page.wait_for_selector('pre[data-node-text][data-resolved="true"]')
         lines = dump.inner_text().splitlines()
-        assert lines[0].startswith("# stream.ops[1] — op · pets.yaml:")
+        assert lines[0].startswith("# stream.ops[1] — algorithm · pets.yaml:")
         assert lines[1] == "stream.ops[1]: !class:recordstream.ops.numpy.Threshold"
         assert "  low_level: 0.5" in lines  # the graph writes it: no note
         assert any(line.endswith("# default") for line in lines)

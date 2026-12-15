@@ -32,6 +32,9 @@
  * `data-open-subgraph` and its step list by `data-inner-steps`, a source slot's Set source… button by `data-set-slot`
  * (`slots.ts` — a source goes into a slot as a class and its values, never as a drawn wire).
  *
+ * The record comes first: where the card takes one and gives one, its `record` input and output share the top row, so
+ * the line the records take runs straight through a chain of cards, above the entries each of them reads and writes.
+ *
  * Where the input and output sockets sit is `sides.ts`'s: the side chosen for the node (`SidesContext`), else the
  * level's direction — on a level drawn top to bottom (`DownContext`, `layout.runsDown`, `down` on the card) the top and
  * bottom edges, else the left and right ones. On a top or bottom edge they leave their rows and are spread evenly
@@ -46,7 +49,7 @@
  * own `name` (else its `title`) with its place (`step 3`), the class line its node name and class. The holder does not
  * draw its list's item inputs (`steps[0]`, …): the box holds them.
  */
-import { useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { Fragment, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
 import { DownContext, SidesContext, useEditor } from "../context";
 import { hostCardTitle } from "../host";
@@ -61,6 +64,7 @@ import {
   type HandleKind,
   type Json,
   type ModelNode,
+  type Socket,
 } from "../model";
 import { editsAsMap } from "../maps";
 import { fullValue, nodeBy, nodeMark, paramLock, setBy } from "../scopes";
@@ -114,7 +118,9 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
   const slot = data.sequenceSlot;
   const isItem = (name: string): boolean => slot !== undefined && name.startsWith(`${slot}[`) && /\[\d+\]$/.test(name);
   const inputs = node.inputs.filter((socket) => socket.type !== RUN && !isItem(socket.name) && !hidden.has(`in:${socket.name}`));
-  const outputs = node.outputs.filter((socket) => socket.type !== RUN && !hidden.has(`out:${socket.name}`));
+  const given = node.outputs.filter((socket) => socket.type !== RUN && !hidden.has(`out:${socket.name}`));
+  const recordOut = given.find((socket) => socket.name === "record");
+  const outputs = recordOut ? [recordOut, ...given.filter((socket) => socket !== recordOut)] : given;
   // a member that holds a sequence of its own: its box's title bar carries its place in the outer order
   const runIn = slot === undefined ? node.inputs.find((socket) => socket.type === RUN) : undefined;
   const runOut = slot === undefined ? node.outputs.find((socket) => socket.type === RUN) : undefined;
@@ -161,6 +167,29 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
     const across = which === "inputs" ? "right" : "left";
     return `row ${end}${onEdge(side) ? " on-edge" : side === across ? ` on-${across}` : ""}`;
   };
+  // the record in and out share the card's top row, each at its own side of it
+  const through =
+    recordOut !== undefined &&
+    inputs[0]?.name === "record" &&
+    sideOf("inputs", "record") === "left" &&
+    sideOf("outputs", "record") === "right";
+  const outputRow = (socket: Socket, index: number) => (
+    <div className={rowClass("outputs", sideOf("outputs", socket.name))} key={`out:${socket.name}`}>
+      <span className="label">
+        <i>{socket.type}</i>
+        {socket.name}
+      </span>
+      <SocketHandle
+        node={node}
+        kind="out"
+        name={socket.name}
+        type={socket.type}
+        doc={socket.doc}
+        side={sideOf("outputs", socket.name)}
+        edge={placeOf("outputs", socket.name, index)}
+      />
+    </div>
+  );
   /** A member's `after` / `then`: on the title bar's left and right, in a box that runs down on the card's top and bottom. */
   const runSocket = (kind: HandleKind) => {
     const socket = kind === "in" ? runIn : runOut;
@@ -203,7 +232,7 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
         </div>
         {!boxDown && runSocket("out")}
       </div>
-      {node.kind === "subgraph" && <SubgraphBar node={node} />}
+      {node.kind === "subgraph" && !through && <SubgraphBar node={node} />}
       {status && (
         <div className="run-badge" title={traced && typeof traced.error === "string" ? traced.error : status}>
           <span className="run-dot" />
@@ -212,43 +241,50 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
           {generation !== undefined && generation !== null && <span className="gen">gen {generation}</span>}
         </div>
       )}
+      {!block && recordOut && !through && outputRow(recordOut, 0)}
       {inputs.map((socket, index) => (
-        <div className={rowClass("inputs", sideOf("inputs", socket.name))} key={`in:${socket.name}`}>
-          <SocketHandle
-            node={node}
-            kind="in"
-            name={socket.name}
-            type={socket.type}
-            doc={socket.doc}
-            side={sideOf("inputs", socket.name)}
-            edge={placeOf("inputs", socket.name, index)}
-          />
-          <span className="label">
-            {socket.name}
-            {requiredMark(socket) && <b title="an input nothing may leave unwired">{requiredMark(socket)}</b>}
-            <i>{socket.type}</i>
-            {node.params[socket.name]?.doc === DELIVERED_LITERALLY && (
-              <span className="filled" data-filled={filledText(node.params[socket.name].value)} title="written under delivered:">
-                = {filledText(node.params[socket.name].value)}
-              </span>
+        <Fragment key={`in:${socket.name}`}>
+          <div className={rowClass("inputs", sideOf("inputs", socket.name))}>
+            <SocketHandle
+              node={node}
+              kind="in"
+              name={socket.name}
+              type={socket.type}
+              doc={socket.doc}
+              side={sideOf("inputs", socket.name)}
+              edge={placeOf("inputs", socket.name, index)}
+            />
+            <span className="label">
+              {socket.name}
+              {requiredMark(socket) && <b title="an input nothing may leave unwired">{requiredMark(socket)}</b>}
+              <i>{socket.type}</i>
+              {node.params[socket.name]?.doc === DELIVERED_LITERALLY && (
+                <span className="filled" data-filled={filledText(node.params[socket.name].value)} title="written under delivered:">
+                  = {filledText(node.params[socket.name].value)}
+                </span>
+              )}
+            </span>
+            {through && socket.name === "record" && recordOut && (
+              <SocketHandle node={node} kind="out" name="record" type={recordOut.type} doc={recordOut.doc} side="right" />
             )}
-          </span>
-          {isSourceSlot(socket) && (
-            <button
-              type="button"
-              className="set-slot nodrag"
-              data-set-slot={socket.name}
-              title={`choose the ${socket.name} — a class and its values (Set ${socket.name}…)`}
-              onDoubleClick={(event) => event.stopPropagation()}
-              onClick={(event) => {
-                event.stopPropagation(); // the card's own click shows its run entry; this one is the slot's
-                chooseSlot(node.name, socket.name);
-              }}
-            >
-              set…
-            </button>
-          )}
-        </div>
+            {isSourceSlot(socket) && (
+              <button
+                type="button"
+                className="set-slot nodrag"
+                data-set-slot={socket.name}
+                title={`choose the ${socket.name} — a class and its values (Set ${socket.name}…)`}
+                onDoubleClick={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation(); // the card's own click shows its run entry; this one is the slot's
+                  chooseSlot(node.name, socket.name);
+                }}
+              >
+                set…
+              </button>
+            )}
+          </div>
+          {through && socket.name === "record" && node.kind === "subgraph" && <SubgraphBar node={node} />}
+        </Fragment>
       ))}
       {params.map((param, index) => {
         const set = setBy(scoped, node.name, param.name);
@@ -300,23 +336,7 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
           </div>
         );
       })}
-      {!block && outputs.map((socket, index) => (
-        <div className={rowClass("outputs", sideOf("outputs", socket.name))} key={`out:${socket.name}`}>
-          <span className="label">
-            <i>{socket.type}</i>
-            {socket.name}
-          </span>
-          <SocketHandle
-            node={node}
-            kind="out"
-            name={socket.name}
-            type={socket.type}
-            doc={socket.doc}
-            side={sideOf("outputs", socket.name)}
-            edge={placeOf("outputs", socket.name, index)}
-          />
-        </div>
-      ))}
+      {!block && outputs.map((socket, index) => (socket === recordOut ? null : outputRow(socket, index)))}
       {node.note && (
         <div className="note" title={node.note}>
           {node.note}

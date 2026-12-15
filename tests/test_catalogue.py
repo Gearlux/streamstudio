@@ -88,7 +88,7 @@ class TestTheListWithoutSettings:
     def test_the_list_entry_has_no_settings_keys(self) -> None:
         entry = listed(describe(Threshold))
         assert "params_schema" not in entry and "params_defs" not in entry
-        assert entry["class_path"] == THRESHOLD and entry["kind"] == "op"
+        assert entry["class_path"] == THRESHOLD and entry["kind"] == "algorithm"
 
     def test_a_class_whose_settings_cannot_be_built_is_listed_with_confluids_own_problem(self) -> None:
         full = describe(BrokenAnnotation)

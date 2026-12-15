@@ -327,6 +327,8 @@ export interface EdgeData extends Record<string, unknown> {
    * holds a sequence of its own runs to that member's box (`sequences.ts`), not to its card.
    */
   ends?: { source: string; target: string };
+  /** Which lane the wire takes past the cards in its way: one per output that has wires (`routes.ts`). */
+  lane?: number;
 }
 export type CanvasEdge = Edge<EdgeData>;
 
@@ -351,8 +353,10 @@ export function modelToFlow(model: Model, positions: Positions): { nodes: Generi
     return { id: node.name, type: "generic", position: { x, y }, data: { node } };
   });
   const ids = edgeIds(model.wires);
+  const outputs = [...new Set(model.wires.map((wire) => `${wire.source}.${wire.source_socket}`))];
   const edges: CanvasEdge[] = model.wires.map((wire, index) => ({
     id: ids[index],
+    type: "wire",
     source: wire.source,
     sourceHandle: handleId("out", wire.source_socket),
     target: wire.target,
@@ -360,7 +364,7 @@ export function modelToFlow(model: Model, positions: Positions): { nodes: Generi
     className: `wire wire-${wire.kind}`,
     // a sequence's order reads as arrows: the left runnable runs first
     ...(wire.kind === "then" ? { markerEnd: { type: MarkerType.ArrowClosed, color: THEN_COLOR, width: 16, height: 16 } } : {}),
-    data: { kind: wire.kind, type: wire.type },
+    data: { kind: wire.kind, type: wire.type, lane: outputs.indexOf(`${wire.source}.${wire.source_socket}`) },
   }));
   return { nodes, edges };
 }
