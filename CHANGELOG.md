@@ -7,6 +7,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **The wheel on PyPI tells a coding agent how to use streamstudio.** It carries the README and the docs pages as an agent
+  skill, at `streamstudio/.agents/skills/streamstudio/` in the installed package.
 - **Popups in the run tab that stay open from run to run**: an entry an installed drawing view draws (a signal) has
   **view** — a window drawing it by the view at the window's size, with its axes, its layers and the view's settings
   as a trial — and a mapping or a list has **⤢**, a window showing it as a folding tree. Each shows its entry of
