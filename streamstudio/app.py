@@ -318,8 +318,10 @@ def starter_text(kind: NewGraphKind, name: str) -> str:
         flow.replace("a flow graph:", "a source graph (with its contract):", 1)
         + "contract: !class:recordstream.ops.contract.GraphContract\n"
         + f"  name: {name}\n"
-        + "  inputs: {}\n"
-        + "  outputs: {}\n"
+        + "  takes:  # what the app hands the graph\n"
+        + "    record: {}\n"
+        + "  gives:  # what the app gets back\n"
+        + "    record: {}\n"
     )
 
 
@@ -1444,8 +1446,7 @@ class Studio:
         show a graph's settings in a surface of its own."""
         with self.lock:
             document = self.document(name)
-            model = document.model
-            return {field.key: model.node(field.node).params[field.param].value for field in document.declared().fields}
+            return document.setting_values()
 
     def set_settings(self, name: str, values: Mapping[str, Any]) -> Dict[str, Any]:  # a value: as above
         """Set the settings ``values`` names by their KEY and save the graph's settings file alone — one gesture of a
@@ -1876,7 +1877,9 @@ class Studio:
         full = self.form(name)
         narrowed: Dict[str, Dict[str, Any]] = {}
         for field in settings.fields:
-            narrowed.setdefault(field.node, {})[field.param] = full.get(field.node, {}).get(field.param, {})
+            at_top = not field.node  # a value at the top of the graph, which no card holds
+            fragment = document.top_setting(field.param).schema if at_top else full.get(field.node, {}).get(field.param)
+            narrowed.setdefault(field.node, {})[field.param] = fragment or {}
         fields = [{"node": field.node, "param": field.param, "loc": field.loc} for field in settings.fields]
         return {
             "declared": True,

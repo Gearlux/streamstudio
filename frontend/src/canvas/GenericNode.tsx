@@ -19,6 +19,11 @@
  * declare is the HOST card's (`<host>`, kind `host`): titled after the host (`from annotaide`, `from the host`
  * standalone, `data-host-title`), never renamed — it is no node of the document.
  *
+ * A contract written as `takes` / `gives` is drawn as two cards of those names (`contract.ts`, `data-side`): the host
+ * card lists what the app hands the graph, the root what it gets back, each under section titles (`data-section`). An
+ * open socket is one the app, or a record, can do without; a line with a square is a parameter the person sets in the
+ * app (`data-setting`) — the same field, with the same write, as on the card that has it.
+ *
  * Double-clicking the name edits it in place: Enter is `POST …/rename` (the key, every reference, the sidecar
  * entry and group membership in ONE edit), the typed name kept on the node's level (`mono` inside prep is sent
  * as `prep/mono`); a refused name (one in use, a list member) leaves the old name and the page shows the server's
@@ -52,6 +57,7 @@
 import { Fragment, useContext, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Handle, Position, useUpdateNodeInternals, type NodeProps } from "@xyflow/react";
 import { DownContext, SidesContext, useEditor } from "../context";
+import { isSideCard, rowOwner, rowParam, sideSubtitle, startsSection } from "../contract";
 import { hostCardTitle } from "../host";
 import { isBoundary, levelOfNode, renamedTo, shortName } from "../levels";
 import {
@@ -60,6 +66,7 @@ import {
   requiredMark,
   shortClass,
   socketColor,
+  type ContractRow,
   type GenericNode,
   type HandleKind,
   type Json,
@@ -106,7 +113,7 @@ function classLine(node: ModelNode): string {
 }
 
 export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
-  const { graph, form, run, scoped, setParam, chooseSlot, editMap } = useEditor();
+  const { graph, host, form, run, scoped, setParam, chooseSlot, editMap } = useEditor();
   const node = data.node;
   const step = data.step;
   // a stream box's op is named by its place (`op 2`); an op's `name` is no title of its own
@@ -118,6 +125,7 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
   const slot = data.sequenceSlot;
   const isItem = (name: string): boolean => slot !== undefined && name.startsWith(`${slot}[`) && /\[\d+\]$/.test(name);
   const inputs = node.inputs.filter((socket) => socket.type !== RUN && !isItem(socket.name) && !hidden.has(`in:${socket.name}`));
+  const side = isSideCard(node);
   const given = node.outputs.filter((socket) => socket.type !== RUN && !hidden.has(`out:${socket.name}`));
   const recordOut = given.find((socket) => socket.name === "record");
   const outputs = recordOut ? [recordOut, ...given.filter((socket) => socket !== recordOut)] : given;
@@ -173,10 +181,16 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
     inputs[0]?.name === "record" &&
     sideOf("inputs", "record") === "left" &&
     sideOf("outputs", "record") === "right";
+  const section = (lines: readonly { section?: string }[], index: number) =>
+    side && startsSection(lines, index) ? (
+      <div className="section" data-section={lines[index].section}>
+        {lines[index].section}
+      </div>
+    ) : null;
   const outputRow = (socket: Socket, index: number) => (
     <div className={rowClass("outputs", sideOf("outputs", socket.name))} key={`out:${socket.name}`}>
       <span className="label">
-        <i>{socket.type}</i>
+        <i>{typeText(socket)}</i>
         {socket.name}
       </span>
       <SocketHandle
@@ -185,6 +199,7 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
         name={socket.name}
         type={socket.type}
         doc={socket.doc}
+        open={socket.optional}
         side={sideOf("outputs", socket.name)}
         edge={placeOf("outputs", socket.name, index)}
       />
@@ -204,6 +219,7 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
       data-node={node.name}
       data-scope-mark={mark || undefined}
       data-kind={node.kind}
+      data-side={node.side || undefined}
       data-inputs-side={sides.inputs}
       data-outputs-side={sides.outputs}
       data-class={node.class_path}
@@ -222,13 +238,13 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
             </span>
             <ConfigOpen node={node} />
           </span>
-        ) : (
+        ) : side ? null : (
           <span className="badge" data-step={step === undefined ? undefined : String(step + 1)}>
             {step === undefined ? node.kind : `${stepWord} ${step + 1}`}
           </span>
         )}
         <div className="cls" data-subtitle>
-          {label ? `${node.name} · ${classLine(node)}` : classLine(node)}
+          {side ? sideSubtitle(node, host) : label ? `${node.name} · ${classLine(node)}` : classLine(node)}
         </div>
         {!boxDown && runSocket("out")}
       </div>
@@ -244,6 +260,7 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
       {!block && recordOut && !through && outputRow(recordOut, 0)}
       {inputs.map((socket, index) => (
         <Fragment key={`in:${socket.name}`}>
+          {section(inputs, index)}
           <div className={rowClass("inputs", sideOf("inputs", socket.name))}>
             <SocketHandle
               node={node}
@@ -251,15 +268,20 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
               name={socket.name}
               type={socket.type}
               doc={socket.doc}
+              open={socket.optional}
               side={sideOf("inputs", socket.name)}
               edge={placeOf("inputs", socket.name, index)}
             />
             <span className="label">
               {socket.name}
               {requiredMark(socket) && <b title="an input nothing may leave unwired">{requiredMark(socket)}</b>}
-              <i>{socket.type}</i>
-              {node.params[socket.name]?.doc === DELIVERED_LITERALLY && (
-                <span className="filled" data-filled={filledText(node.params[socket.name].value)} title="written under delivered:">
+              <i>{typeText(socket)}</i>
+              {showsFilled(node, socket) && (
+                <span
+                  className="filled"
+                  data-filled={filledText(node.params[socket.name].value)}
+                  title={side ? "written in the contract" : "written under delivered:"}
+                >
                   = {filledText(node.params[socket.name].value)}
                 </span>
               )}
@@ -336,13 +358,82 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
           </div>
         );
       })}
-      {!block && outputs.map((socket, index) => (socket === recordOut ? null : outputRow(socket, index)))}
+      {!block &&
+        outputs.map((socket, index) =>
+          socket === recordOut ? null : (
+            <Fragment key={`out:${socket.name}`}>
+              {section(outputs, index)}
+              {outputRow(socket, index)}
+            </Fragment>
+          ),
+        )}
+      {(node.rows ?? []).map((row, index, rows) => (
+        <Fragment key={`row:${row.section}:${row.node}:${row.name}`}>
+          {section(rows, index)}
+          <ContractLine row={row} />
+        </Fragment>
+      ))}
       {node.note && (
         <div className="note" title={node.note}>
           {node.note}
         </div>
       )}
       {boxDown && runSocket("out")}
+    </div>
+  );
+}
+
+/** A socket's type as its row says it; a contract's card says `any` for the type every other meets, and what is optional. */
+const typeText = (socket: Socket): string => {
+  if (!socket.section) return socket.type;
+  const type = socket.type === "*" ? "any" : socket.type;
+  return socket.optional ? `${type} · optional` : type;
+};
+
+/**
+ * Does an input's row say what fills it? A value written in the text does. On the `gives` card an object's name does
+ * not: its wire says it; the key a record entry is read from does.
+ */
+function showsFilled(node: ModelNode, socket: Socket): boolean {
+  const filled = node.params[socket.name];
+  if (filled?.doc !== DELIVERED_LITERALLY) return false;
+  return !isSideCard(node) || socket.entry !== "" || typeof filled.value !== "string";
+}
+
+/**
+ * A line of a contract's card no wire ends at (`contract.ts`): a parameter the person sets in the app, with a square and
+ * the field its own card has; or a plain name — a metric, the file a model is kept in.
+ */
+function ContractLine({ row }: { row: ContractRow }) {
+  const { graph, form, scoped, setParam, cardOf } = useEditor();
+  const owner = row.node === "" ? undefined : cardOf(row.node);
+  const param = rowParam(row, owner);
+  if (param === undefined)
+    return (
+      <div className="row plain" data-line={row.name}>
+        <span className="label">{row.name}</span>
+      </div>
+    );
+  const schema = { ...param.schema, ...(form[row.node]?.[row.param] ?? {}) };
+  const lock = paramLock(scoped, row.node, row.param);
+  const of = rowOwner(row, owner);
+  return (
+    <div className="row param setting" data-setting={row.param} data-setting-of={row.node} title={lock || undefined}>
+      <span className="set-mark" title="a value the person sets in the app" />
+      <label title={lock || param.doc}>
+        {of !== "" && <small>{of}</small>}
+        {row.name}
+      </label>
+      <fieldset className="scope-lock" disabled={lock !== ""}>
+        <ParamWidget
+          key={graph}
+          param={param}
+          schema={schema}
+          onCommit={(value) => setParam(row.node, row.param, value)}
+          values={owner === undefined ? undefined : valuesOf(owner.params)}
+          oneRow
+        />
+      </fieldset>
     </div>
   );
 }
@@ -407,6 +498,16 @@ function NodeName({ node, label = "" }: { node: ModelNode; label?: string }) {
     if (editing) setDraft(own);
   }, [editing, own]);
   if (isBoundary(node)) return <span className="name">{own}</span>;
+  if (isSideCard(node) && !editing)
+    return (
+      <span
+        className="name"
+        data-side-title
+        title={node.side === "takes" ? "what the app hands this graph" : "what the app gets back from this graph"}
+      >
+        {node.side}
+      </span>
+    );
   if (node.kind === "host")
     return (
       <span className="name" data-host-title title="what the host hands this graph — not a node of the document">
@@ -471,6 +572,8 @@ interface SocketHandleProps {
   type: string;
   doc: string;
   small?: boolean;
+  /** Drawn open: what the app, or a record, can do without (a contract's card). */
+  open?: boolean;
   /** A sequence member's `after` / `then`. */
   run?: boolean;
   /** The card's side the socket sits on; left for an input and right for an output when not given. */
@@ -483,7 +586,7 @@ interface SocketHandleProps {
  * A typed handle: `in:<name>` on the left, `out:<name>` on the right unless `side` says another — spread along that
  * edge when `edge` is given — coloured by type, described by `data-*`.
  */
-function SocketHandle({ node, kind, name, type, doc, small, run, side, edge }: SocketHandleProps) {
+function SocketHandle({ node, kind, name, type, doc, small, open, run, side, edge }: SocketHandleProps) {
   const position = POSITION[side ?? (kind === "in" ? "left" : "right")];
   const across = edge === undefined ? {} : { left: "at" in edge ? edge.at : `${((edge.index + 1) / (edge.count + 1)) * 100}%` };
   return (
@@ -491,12 +594,12 @@ function SocketHandle({ node, kind, name, type, doc, small, run, side, edge }: S
       type={kind === "in" ? "target" : "source"}
       position={position}
       id={handleId(kind, name)}
-      className={small ? "socket socket-param" : run ? "socket socket-run" : "socket"}
+      className={`socket${small ? " socket-param" : run ? " socket-run" : ""}${open ? " socket-open" : ""}`}
       data-node={node.name}
       data-socket={name}
       data-type={type}
       data-kind={kind}
-      style={{ background: socketColor(type), ...across }}
+      style={{ ...(open ? { borderColor: socketColor(type) } : { background: socketColor(type) }), ...across }}
       title={`${name}: ${type}${doc ? ` — ${doc}` : ""}`}
     />
   );

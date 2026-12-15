@@ -1423,6 +1423,25 @@ written. Pins: `tests/test_graph_settings.py` (`::TestResettingTheSettings`, `::
 `tests/test_app_form.py`, `tests/test_canvas.py::TestTheSettingsOnlyPage`, `frontend/src/__tests__/settings.test.ts`,
 `recordstream/tests/test_flow_settings.py`.
 
+## A contract's `takes` and `gives` are two cards (`frontend/src/contract.ts`, recordstream's `flow/side_cards.py`)
+
+**Context.** A contract of seven maps was drawn as a host card of bare names and a root of sockets; what a person sets
+in the app (the method, its parameters, `batch_size`) stood on no card of its own. The user approved the two cards from
+a picture.
+
+**Decision.** recordstream derives both cards: the synthetic `<host>` with `side: takes`, the contract with
+`side: gives`, every socket with its `section`, and the lines no wire ends at as `rows`. The page draws what it is
+told. A row holds no value of its own for a step's parameter: the field reads and sets the step's, so two cards never
+disagree. A value at the top of the graph has no card, so its row carries value and schema, and it is set with a blank
+node. `layout._layers` puts `gives` past every column, since a training's model and metrics are drawn by no wire.
+
+Rejected: a setting drawn as a wire from the takes card into the step's field — fourteen wires on the WLAN graph, each
+saying what the line already says.
+
+**What you may change.** The titles, the marks, the order of the sections. Not: a value kept on the takes card, or a
+section worked out on the page. Pins: `tests/test_contract_cards.py`, `tests/test_canvas.py::TestTheCardsOfAContract`,
+`frontend/src/__tests__/contract.test.ts`, `recordstream/tests/test_flow_document_sides.py`.
+
 ## What a host hands a rooted graph is one HOST card, and where the host puts it is a derived dashed wire (`_Builder.root_host`, `_Builder.host_wires`)
 
 **Context.** The root drew the contract's `inputs` as its OWN outputs. A files graph's root (a `FilesSource` the host

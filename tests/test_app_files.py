@@ -84,7 +84,7 @@ class TestNew:
         [
             ("flow", "flow", ["probe"]),
             ("pipeline", "graph", ["stream", "stream.ops[0]"]),
-            ("source", "contract", ["probe", "contract"]),
+            ("source", "contract", ["<host>", "probe", "contract"]),
         ],
     )
     def test_new_writes_the_starter_at_once_and_answers_it_with_nothing_unsaved(

@@ -2832,6 +2832,7 @@ function Editor() {
       openSubgraph,
       openConfig: (name: string) => void openConfig(name),
       innerSteps: (name: string) => (model === undefined ? [] : innerStepsOf(model, name)),
+      cardOf: (name: string) => (model === undefined ? undefined : findNode(model, name)),
       browse,
       chooseSlot,
       editMap,

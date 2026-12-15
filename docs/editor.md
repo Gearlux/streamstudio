@@ -452,7 +452,7 @@ outputs: probe
 **Pipeline…** starts a `stream: !class:recordstream.core.stream.Stream` with an `ops:` list; **Source graph (with
 its contract)…** starts the flow above plus a `contract: !class:recordstream.ops.contract.GraphContract` root
 written AFTER it (written before `flow:`, the contract would receive the file's `outputs:` line and fail to
-build).
+build), with an empty `takes:` and `gives:` to fill in.
 
 **What Create refuses.** Nothing is written, the dialog stays open with what you typed, and it shows the reason in
 red; changing the name or the folder clears it:
@@ -926,6 +926,22 @@ contract: !class:recordstream.ops.contract.GraphContract
   input, a DASHED wire runs from the host card into that setting: the host fills it there when it runs the graph.
   It is derived from the document, never written; none or several such cards, no wire. Deleting it is refused —
   `The host fills this when it runs the graph — it isn't a wire you can remove.`
+
+**What a graph takes and gives, as two cards.** A contract written as
+[`takes` / `gives`](https://github.com/Gearlux/recordstream/blob/main/docs/graph-contract.md) is drawn as a **takes** card left of everything and a
+**gives** card right of everything, wired or not:
+
+- **Section titles say what each line is for**: `dataset · train, val`, `record`, `selection`, `model`,
+  `method · outliers`, `parameters` on the one; `dataset`, `record`, `plot`, `label`, `boxes`, `model`, `metrics` on the
+  other. Each socket says its type; an open one is `optional`, the app or a record can do without it.
+- **A line with a square is a value a person sets in the app.** It is the same field as on the step's own card, with the
+  step's name before it; changing one changes the other. `batch_size`, a value at the top of the file, is set here and
+  under **the graph** in the settings tab.
+- **Wires are drawn as everywhere** and written as names: a stream into `stream` writes `gives: dataset: from: stream`,
+  an entry of another name into `target` writes `target: {type: Label, from: class}`. Removing the wire takes it out.
+- The titles are no names: neither card is renamed, and the takes card is never removed.
+
+A contract written as the maps (`inputs:`, `outputs:`, …) is drawn as before.
 
 A files graph — the files a host hands it go into its source:
 

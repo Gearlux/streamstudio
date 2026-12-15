@@ -761,6 +761,51 @@ def drag_wire(page: Any, source: str, source_socket: str, target: str, target_so
     drag(page, start, stop)
 
 
+CARDS_TEXT = f"""\
+batch_size: 8
+stream: !class:recordstream.core.stream.Stream
+  source: !class:{MOD}.TinyLabelled {{}}
+  ops:
+    - !class:{MOD}.TinyGain {{gain: 2.0}}
+contract: !class:recordstream.ops.contract.GraphContract
+  name: tiny gain
+  takes:
+    parameters: [TinyGain.gain, batch_size]
+  gives:
+    dataset:
+      record:
+        image: Image
+        spare: "Optional[Image]"
+"""
+
+
+class TestTheCardsOfAContract:
+    """A contract written as ``takes`` / ``gives`` on the built page: two cards, a wire drawn into one, a value set."""
+
+    def test_a_wire_and_a_value_reach_the_text(
+        self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
+    ) -> None:
+        (graph_dir / "cards.yaml").write_text(CARDS_TEXT)
+        opened = open_graph("cards")
+        page = opened.page
+        takes, gives = page.locator("[data-side=takes]"), page.locator("[data-side=gives]")
+        assert [card.locator("[data-side-title]").inner_text() for card in (takes, gives)] == ["takes", "gives"]
+        assert takes.locator("[data-section]").all_inner_texts() == ["parameters"]
+        assert gives.locator("[data-section]").all_inner_texts() == ["dataset"]
+        spare = handle(page, "contract", "spare", "in")
+        assert "socket-open" in str(spare.get_attribute("class"))
+        drag_wire(page, "stream", "stream", "contract", "stream")
+        wait_saves(page, 1)
+        assert "    dataset:\n      from: stream\n" in api_get(server, "api/graphs/cards")["text"]
+        field = takes.locator("[data-setting=gain] [data-param=gain]")
+        field.fill("3.5")
+        field.press("Enter")
+        wait_saves(page, 2)
+        own = page.locator(f'{node_root("stream.ops[0]")} input[data-param="gain"]')
+        assert own.input_value() == "3.5"
+        assert opened.errors == []
+
+
 class TestWiringTheSourceGraph:
     """The user's case on the built page: the seeded source graph, wired by hand, saved, opened again."""
 

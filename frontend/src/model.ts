@@ -57,6 +57,24 @@ export interface Socket {
   required: boolean;
   doc: string;
   entry: string;
+  /** On a contract's two cards, the title it stands under (`dataset · train, val`); blank or absent elsewhere. */
+  section?: string;
+  /** On those cards, whether the app — or a record — can do without it. */
+  optional?: boolean;
+}
+
+/**
+ * A line of a contract's card that no wire ends at (`contract.ts`): a parameter the person sets in the app — `param` of
+ * the card `node`, or with a blank `node` the top-level value `param`, whose `value` and `schema` the row carries — or
+ * a plain name (a metric, the file a model is kept in), its `param` blank.
+ */
+export interface ContractRow {
+  name: string;
+  section: string;
+  node: string;
+  param: string;
+  value: Json;
+  schema: Record<string, Json>;
 }
 
 /**
@@ -136,6 +154,10 @@ export interface ModelNode {
   alias_of: string;
   /** The parameter naming a config this card's class starts (a workflow step that runs a config); `""` otherwise. */
   opens?: string;
+  /** Which of a contract's two cards it is (`contract.ts`); `""` or absent for any other node. */
+  side?: "" | "takes" | "gives";
+  /** That card's lines no wire ends at. */
+  rows?: ContractRow[];
 }
 
 export interface Wire {

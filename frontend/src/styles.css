@@ -386,6 +386,14 @@ button { font: inherit; }
 .gnode.kind-values .badge { background: #ef6c00; }
 .gnode.kind-values { border-color: #ffb74d80; }
 .gnode.kind-contract .badge, .gnode.kind-host .badge { background: #8d6e63; }
+/* a contract's two cards, what the graph takes and what it gives (`contract.ts`) */
+.gnode[data-side] { border-color: #d0a054; }
+.gnode[data-side] .title .name { color: var(--warn-text); }
+.gnode .section { margin-top: 4px; padding: 5px 12px 1px; border-top: 1px solid var(--edge-row); color: var(--warn-text); font-size: 11px; font-weight: 600; }
+.gnode .title + .section { margin-top: 0; border-top: 0; }
+.gnode .row.setting .set-mark { flex: none; width: 8px; height: 8px; margin-left: -4px; background: var(--dim); }
+.gnode .row.setting label { flex: 1; }
+.gnode .row.setting label small { margin-right: 5px; opacity: .6; font-size: 10px; }
 .gnode.kind-runnable .badge { background: #c62828; }
 .gnode.kind-subgraph .badge { background: #0277bd; }
 .gnode.kind-subgraph { border-color: #4fc3f7; box-shadow: 4px 4px 0 -1px var(--node-bg), 4px 4px 0 0 #4fc3f780; }
@@ -402,6 +410,7 @@ button { font: inherit; }
 code.ro.by-name { color: var(--blue-text); }
 .gnode .note { padding: 3px 10px 5px; font-size: 10px; opacity: .55; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gnode .react-flow__handle.socket { width: 10px; height: 10px; border: 1px solid var(--socket-ring); }
+.gnode .react-flow__handle.socket-open { background: var(--node-bg); border-width: 2px; }
 .gnode .react-flow__handle.socket-param { width: 7px; height: 7px; opacity: .55; }
 /* sockets on a card's top or bottom edge are placed against the card, not their row (`sides.ts`) */
 .gnode .row.on-edge { position: static; }

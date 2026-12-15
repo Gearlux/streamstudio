@@ -84,6 +84,8 @@ CARD_ROW = 24
 CARD_NOTE = 20
 #: A subgraph card's bar: its inner steps and the open button.
 CARD_SUBGRAPH_BAR = 26
+#: A section title of a contract's card (``takes`` / ``gives``).
+CARD_SECTION = 25
 #: The clearance kept under a card before the next card of its column: what ``ROW_DY`` leaves under the tallest card
 #: that fits it — a five-row SUBGRAPH card, 37 + 5 × 24 + 26 = 183 px (a six-row op card is 181): 200 - 183 — so every
 #: card that fitted the fixed pitch keeps its place. Measured 2026-10-01: a gap of 19 (200 - 181, the subgraph bar left
@@ -236,6 +238,9 @@ def _layers(model: GraphLike, directions: Mapping[str, str] = {}) -> Dict[str, i
     the EARLIEST listed node still waiting is placed as if nothing fed it — so the drawing follows the
     order the document lists its nodes, and the walk always ends. A wire naming a node the model does
     not list is ignored: it cannot be drawn. Nothing here depends on hashing, so two calls agree.
+
+    What a graph GIVES (the card of a contract's ``gives``, ``Node.side``) stands past everything else, wired or not: a
+    training gives a model and metrics, which no wire draws.
     """
     spans = _box_spans(model, directions)
     owner = _boxed(model, spans)
@@ -262,6 +267,11 @@ def _layers(model: GraphLike, directions: Mapping[str, str] = {}) -> Dict[str, i
                 (layer[parent] + spans.get(parent, 1) for parent in feeds[name] if parent in layer), default=0
             )
         waiting = [name for name in waiting if name not in layer]
+    for node in model.nodes:
+        if getattr(node, "side", "") == "gives":
+            layer[node.name] = max(
+                (at + spans.get(name, 1) for name, at in layer.items() if name != node.name), default=0
+            )
     return {node.name: layer[block(node.name)] for node in model.nodes}
 
 
@@ -274,10 +284,14 @@ def card_height(node: Named) -> int:
     it does not, so this module still needs only a node's NAME (``Named``): a shape without them is a title alone,
     which keeps ``ROW_DY``.
     """
-    rows = sum(len(getattr(node, part, ())) for part in ("inputs", "params", "outputs"))
+    drawn = ("inputs", "outputs", "rows") if getattr(node, "side", "") else ("inputs", "params", "outputs")
+    rows = sum(len(getattr(node, part, ())) for part in drawn)
     if all(any(getattr(s, "name", "") == "record" for s in getattr(node, part, ())) for part in ("inputs", "outputs")):
         rows -= 1
     height = CARD_TITLE + rows * CARD_ROW
+    if getattr(node, "side", ""):
+        sections = {(part, getattr(line, "section", "")) for part in drawn for line in getattr(node, part, ())}
+        height += len(sections) * CARD_SECTION
     if getattr(node, "note", ""):
         height += CARD_NOTE
     if getattr(node, "kind", "") == "subgraph":

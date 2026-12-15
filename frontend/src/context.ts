@@ -16,7 +16,7 @@ import type { SidesMap } from "./sides";
 import type { Run } from "./api";
 import type { Group, Rect } from "./groups";
 import type { HostInfo } from "./host";
-import type { Form, Json, Supertypes } from "./model";
+import type { Form, Json, ModelNode, Supertypes } from "./model";
 import type { ScopeMarks } from "./scopes";
 
 /** What is being renamed in place: `node:<name>` (a node's title) or `group:<id>` (a box's title). */
@@ -57,6 +57,8 @@ export interface EditorApi {
   openConfig: (name: string) => void;
   /** The steps inside the subgraph node `name`, by their own names — what its card lists. */
   innerSteps: (name: string) => string[];
+  /** The node `name` of the graph drawn, on any level — whose parameters a contract's `takes` card lists. */
+  cardOf: (name: string) => ModelNode | undefined;
   /**
    * The editor's file browser for a field (`…`, `pickers.ts`): a folder (`directory`) or any file (`file`), starting at
    * `start` when given — the path chosen, or `null` when the person cancelled.
@@ -87,6 +89,7 @@ export const EditorContext = createContext<EditorApi>({
   openSubgraph: () => undefined,
   openConfig: () => undefined,
   innerSteps: () => [],
+  cardOf: () => undefined,
   browse: async () => null,
   chooseSlot: () => undefined,
   editMap: () => undefined,

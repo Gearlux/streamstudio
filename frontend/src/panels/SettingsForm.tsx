@@ -93,11 +93,11 @@ export function SettingsForm({
   const sections = settingsSections(graph.model, form, declared, mode, level);
   const where = level === "" ? "of this graph" : `inside ${level}`;
   const empty = settingsEmpty(declared, mode, fieldCount(sections), where, fixed);
-  const named = declared?.declared ? `${fieldCount(sections)} fields the graph's app: block names` : "the graph has no app: block";
+  const named = declared?.declared ? `${fieldCount(sections)} settings the graph names` : "the graph has no app: block";
   return (
     <div className="settings" data-settings data-settings-mode={mode} data-settings-fields={fieldCount(sections)}>
       {declared !== null && !fixed && (
-        <label className="settings-mode" title="the graph's app: block names the fields shown; tick to list every parameter">
+        <label className="settings-mode" title="the graph names the settings shown, in its contract or its app: block; tick to list every parameter">
           <input type="checkbox" data-settings-all checked={allTicked} onChange={(event) => onAll(event.target.checked)} />
           all parameters
           <span className="dim">{mode === "app" ? named : `every parameter ${where}`}</span>
@@ -109,12 +109,13 @@ export function SettingsForm({
           {empty}
         </p>
       )}
-      {sections.map(({ node, fields }) => {
+      {sections.map(({ node, fields, top }) => {
         const values = valuesOf(node.params);
+        const owner = top ? "" : node.name;
         return (
-          <section key={node.name} className="form-node" data-form-node={node.name}>
+          <section key={node.name} className="form-node" data-form-node={owner}>
             <h3>
-              {node.name} <small>{shortClass(node.class_path)}</small>
+              {top ? "the graph" : node.name} <small>{shortClass(node.class_path)}</small>
             </h3>
             {fields.map(({ name, param, schema }) => {
               const off = offReason(schema, values, hostValues);
@@ -133,7 +134,7 @@ export function SettingsForm({
                   <span>{name}</span>
                   {param ? (
                     <fieldset className="field-widget" disabled={off !== "" || lock !== ""}>
-                      <ParamWidget param={param} schema={schema} values={values} onCommit={(value) => setParam(node.name, name, value)} />
+                      <ParamWidget param={param} schema={schema} values={values} onCommit={(value) => setParam(owner, name, value)} />
                     </fieldset>
                   ) : (
                     <code className="ro">not in the model</code>
@@ -151,7 +152,7 @@ export function SettingsForm({
                           data-field-choice={choice.value}
                           onClick={(event) => {
                             event.preventDefault(); // inside the field's label: the click is the pick, nothing else
-                            void setParam(node.name, name, choice.value);
+                            void setParam(owner, name, choice.value);
                           }}
                         >
                           {choice.label}

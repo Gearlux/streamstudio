@@ -45,9 +45,14 @@ costs nothing.
 the routes: a `flow:` step by its key (`floor`), a list member by `path[i]` (`stream.ops[1]`), a nested marker by
 its document path (`processor.stream`), a contract root by its key (`contract`), the host's side of a graph as one
 node, `<host>` — for a graph without a contract what its steps read that nothing produces, for a rooted one the
-`inputs` its contract declares — and a node inside a subgraph as `<subgraph>/<step>` (`prep/grey`), with
+`inputs` its contract declares, or what its `takes` lists — and a node inside a subgraph as `<subgraph>/<step>` (`prep/grey`), with
 the two boundary nodes `prep/<in>` and `prep/<out>`. An inner node carries the `file:line:col` of its own line —
 in the steps file when the steps are included.
+
+**A contract written as `takes` / `gives`** gives `<host>` the `side` `takes` and the contract `gives`. A socket of
+theirs has the `section` it stands under and whether it is `optional`; `rows` are the lines no wire ends at:
+`{name, section, node, param, value, schema}`, a blank `node` being a value at the top of the graph, set with
+`POST …/param {node: "", param, value}`.
 
 ## The routes
 

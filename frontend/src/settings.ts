@@ -21,6 +21,7 @@
  * unasked (and says why). A step's gate (`requires`) is never a field: the server leaves it out of both.
  */
 import type { AppForm } from "./api";
+import { rowParam } from "./contract";
 import { EMPTY_MODEL, findNode, levelModel } from "./levels";
 import type { Form, Json, Model, ModelNode, Param } from "./model";
 
@@ -39,6 +40,8 @@ export interface SettingsField {
 export interface SettingsSection {
   node: ModelNode;
   fields: SettingsField[];
+  /** The values at the top of the graph its contract takes (`batch_size`): set with no node's name, `node` its card. */
+  top?: boolean;
 }
 
 /**
@@ -82,6 +85,16 @@ export function settingsSections(model: Model, form: Form, app: AppForm | null, 
   const schemas: Form = { ...app.form };
   for (const [node, params] of Object.entries(form)) schemas[node] = { ...(app.form[node] ?? {}), ...params };
   for (const { node: name, param } of app.fields) {
+    const takes = name === "" ? model.nodes.find((each) => each.side === "takes") : undefined;
+    if (takes !== undefined) {
+      const row = (takes.rows ?? []).find((each) => each.node === "" && each.param === param);
+      const shown = row && rowParam(row, undefined);
+      if (shown === undefined) continue;
+      const section = sections.get("") ?? { node: takes, fields: [], top: true };
+      sections.set("", section);
+      section.fields.push({ name: param, param: shown, schema: shown.schema });
+      continue;
+    }
     const node = findNode(model, name);
     if (node === undefined) continue;
     const section = sections.get(name) ?? { node, fields: [] };

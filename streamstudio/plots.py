@@ -29,18 +29,18 @@ def _built(name: str, path: Path) -> Any:
     reading ONE input and naming ONE plot, or without ONE ``Stream``."""
     from recordstream.core.stream import Stream
     from recordstream.flow.settings import load_graph
-    from recordstream.ops.contract import GraphContract
+    from recordstream.ops.contract import contract_in
 
     document = load_graph(path)
     values = list(document.values()) if isinstance(document, dict) else [document]
-    contracts = [value for value in values if isinstance(value, GraphContract)]
+    contract = contract_in(document, f"the plot {name!r} ({path.name})")
     streams = [value for value in values if isinstance(value, Stream)]
-    if len(contracts) != 1 or len(streams) != 1:
+    if contract is None or len(streams) != 1:
         raise ValueError(
-            f"the plot {name!r} ({path.name}) holds {len(contracts)} contracts and {len(streams)} Streams — a plot "
+            f"the plot {name!r} ({path.name}) holds {'no' if contract is None else 'one'} contract and "
+            f"{len(streams)} Streams — a plot "
             "graph runs one Stream and says what it reads and delivers in one contract"
         )
-    contract = contracts[0]
     if len(contract.inputs) != 1 or len(contract.records) != 1:
         raise ValueError(
             f"the plot {name!r} ({path.name}) reads {len(contract.inputs)} inputs and names {len(contract.records)} "

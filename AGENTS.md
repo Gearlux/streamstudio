@@ -98,6 +98,10 @@ Each is a record of `docs/architecture.md`; its heading starts with the words qu
 - **The class-vocabulary slot is `classes`** (§6): a typed list, or a wired producer that declares its class names;
   the contract refuses a slot named after a parameter of any class the graph uses. (recordstream's
   `tests/test_graph_contract.py`; `recordstream/tests/test_flow_document_document.py::TestDerive`)
+- **A contract's `takes` and `gives` are two cards the server describes** (`Node.side`, `Socket.section`, `Node.rows`);
+  the page works out no section and keeps no value: a row sets the step's own parameter, a blank node a value at the top
+  of the graph. (`tests/test_contract_cards.py`, `tests/test_canvas.py::TestTheCardsOfAContract`,
+  `frontend/src/__tests__/contract.test.ts`) arch: "A contract's `takes` and `gives` are two cards".
 - **A value node's `object` output carries the scalar its class IS** (`bool`, `int`, `float`, `str`, in that
   order), else `object`; the output keeps the name `object`. One rule in two tables, `palette._built_socket` and
   `document._socket_of_built`: change both. (`tests/test_number_wires.py`)
