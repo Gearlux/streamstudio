@@ -239,6 +239,15 @@ class TestAlgorithm:
         assert spec.tuple_form is False
         assert spec.doc == "Mean brightness of a picture, as a plain number."
 
+    def test_an_algorithm_shows_one_record_output_per_outcome_it_declares(self) -> None:
+        class Judged(Brightness):
+            flags = ("bright", "dark")
+
+        spec = describe(Judged)
+        assert spec.flags == ["bright", "dark"]
+        outputs = sockets(spec, "outputs")
+        assert list(outputs)[-3:] == ["brightness", "bright", "dark"] and outputs["dark"] == "Record"
+
     def test_interval_and_literal_marks_reach_the_schema(self) -> None:
         schema = describe(Brightness).params_schema
         assert schema["percentile"]["minimum"] == 0.0 and schema["percentile"]["maximum"] == 100.0

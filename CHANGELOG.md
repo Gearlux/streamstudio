@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
+- **A step written as a typed function shows one record output per outcome it declares** (`flags`), as any other step does.
 - **The wheel on PyPI tells a coding agent how to use streamstudio.** It carries the README and the docs pages as an agent
   skill, at `streamstudio/.agents/skills/streamstudio/` in the installed package.
 - **Popups in the run tab that stay open from run to run**: an entry an installed drawing view draws (a signal) has

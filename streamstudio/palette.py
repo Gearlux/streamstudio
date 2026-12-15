@@ -601,7 +601,10 @@ def describe(target: Callable[..., Any], *, settings: bool = True) -> NodeSpec:
             outputs += [_socket(s.name, value_socket_type(s.annotation), False, s.doc) for s in spec.outputs]
             consumes = {s.name: _item_or_any(s.annotation) for s in spec.inputs if s.required}
             produces = {s.name: _item_or_any(s.annotation) for s in spec.outputs}
+            flags = declared.flags
+            outputs += [_socket(flag, RECORD, False, f"the record when {flag!r} is raised") for flag in flags]
             declared = _OpDeclarations(object)  # the slots ARE the declaration; the properties are not read
+            declared.flags = flags
         elif kind in ("op", "subgraph"):  # a subgraph is a step: the record goes in and comes out
             consumes, produces = declared.consumes, declared.produces
             inputs = [_record_in(), *wired]
