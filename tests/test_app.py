@@ -160,8 +160,7 @@ flow:
 outputs: mask
 """
 
-# The contract root follows the flow: placed before it, the flow's top-level ``outputs: mask`` is handed
-# to the contract's own ``outputs`` parameter and the document does not build (STUDY_FIRST_TEXT).
+# A contract whose ``outputs`` is a word where a map belongs derives and does not build (STUDY_BROKEN_TEXT).
 _STUDY_ROOT = """\
 contract: !class:recordstream.ops.contract.GraphContract
   name: app study
@@ -180,7 +179,7 @@ outputs: mask
 """
     + _STUDY_ROOT
 )
-STUDY_FIRST_TEXT = _STUDY_ROOT + STUDY_TEXT[: -len(_STUDY_ROOT)]
+STUDY_BROKEN_TEXT = STUDY_TEXT.replace("  outputs: {}\n", "  outputs: mask\n")
 
 SOURCE_TEXT = f"""\
 stream: !class:recordstream.core.stream.Stream
@@ -499,7 +498,7 @@ class TestEdits:
     def test_a_text_that_derives_but_does_not_build_is_refused_and_not_written(
         self, client: Any, graph_dir: Path
     ) -> None:
-        response = client.put("/api/graphs/study", json={"text": STUDY_FIRST_TEXT})
+        response = client.put("/api/graphs/study", json={"text": STUDY_BROKEN_TEXT})
         assert response.status_code == 400
         assert "does not build" in _error(response) and "Failed to construct GraphContract" in _error(response)
         assert (graph_dir / "study.yaml").read_text() == STUDY_TEXT

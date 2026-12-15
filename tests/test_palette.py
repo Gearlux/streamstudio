@@ -188,6 +188,8 @@ class TestKindsAndSockets:
             "delivered",
             "optional",
             "optional_records",  # recordstream 0a5d82f: a record entry a host can do without
+            "takes",  # the two blocks a contract is written as, in place of the maps above
+            "gives",
         }
 
     def test_dataset_processor_is_a_runnable_wired_from_a_stream(self) -> None:

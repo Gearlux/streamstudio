@@ -339,9 +339,7 @@ outputs: mask
 """
 
 # The same flow rooted in a contract: the host's record is declared, so the chain can be REFUSED by name.
-# The root is APPENDED after the flow, the shape that builds: placed before it, the flow's own top-level
-# ``outputs: mask`` line is a GraphContract parameter too and confluid gives it to the contract (the
-# document is resolved in order, last spec wins) — CONTRACT_FIRST_TEXT below is that shape.
+# The root stands after the flow; CONTRACT_FIRST_TEXT below has it before.
 _CONTRACT_ROOT = """\
 contract: !class:recordstream.ops.contract.GraphContract
   name: doc view
