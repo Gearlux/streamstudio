@@ -49,15 +49,35 @@ describe("a line a person sets", () => {
   });
 });
 
-it("a top-level value is a field of the settings tab, set with no node's name", () => {
-  const model: Model = { nodes: [TAKES, FLAG], wires: [], problems: [], outputs: [] };
+describe("the settings tab of a graph that says what it takes", () => {
+  const MAP = node("stream.ops[1]", { class_path: "curator.ops.ProjectEmbeddings", params: { method: param("method", "umap"), n: param("n", 2) } });
+  const rows = [
+    METHOD,
+    row({ name: "contamination", section: "method · outliers", node: FLAG.name, param: "contamination" }),
+    row({ name: "n", section: "method · outliers", node: MAP.name, param: "n" }),
+    row({ name: "method", section: "method · map", node: MAP.name, param: "method" }),
+    row({ name: "width", node: FLAG.name, param: "width" }),
+    BATCH,
+  ];
+  const flag = { ...FLAG, params: { ...FLAG.params, contamination: param("contamination", 0.1), width: param("width", 1) } };
+  const model: Model = { nodes: [{ ...TAKES, rows }, flag, MAP], wires: [], problems: [], outputs: [] };
   const app = {
     declared: true, graph: "editable", problems: [], form: {},
-    fields: [{ node: FLAG.name, param: "method", loc: "" }, { node: "", param: "batch_size", loc: "" }],
+    fields: rows.map((each) => ({ node: each.node, param: each.param, loc: "" })),
   } as unknown as AppForm;
   const sections = settingsSections(model, {}, app, "app");
-  expect(sections.map((section) => [section.top ?? false, section.fields.map((field) => field.name)])).toEqual([
-    [false, ["method"]],
-    [true, ["batch_size"]],
-  ]);
+
+  it("gives each method a section with its own parameters, whichever nodes hold them", () => {
+    expect(sections.map((section) => [section.title, section.fields.map((field) => `${field.node.name}.${field.name}`)])).toEqual([
+      ["method · outliers", ["stream.ops[0].method", "stream.ops[0].contamination", "stream.ops[1].n"]],
+      ["method · map", ["stream.ops[1].method"]],
+      [undefined, ["stream.ops[0].width"]],
+      [undefined, ["<host>.batch_size"]],
+    ]);
+  });
+
+  it("keeps the other parameters by node, a top-level value set with no node's name", () => {
+    expect(sections.map((section) => section.top)).toEqual([false, false, false, true]);
+    expect(sections[3].fields[0].param).toMatchObject({ name: "batch_size", value: 8 });
+  });
 });

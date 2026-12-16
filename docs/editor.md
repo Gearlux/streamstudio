@@ -242,7 +242,9 @@ graph, subgraph level and side tab:
 ```
 
 **The settings tab** of a graph with an `app:` block lists only the fields it names (say 6 of its 40 parameters),
-one section per node in the block's order, and a tick box **all parameters** lists every one. A
+one section per node in the block's order, and a tick box **all parameters** lists every one. A graph whose contract
+says what it `takes` has one section per method (`method · outliers`), one for the model, then the nodes its other
+parameters are on. A
 `(min, max)` pair (`deviation_hz`) is ONE field of two numbers. An `app:` entry that names nothing is listed under the
 fields in the server's words.
 

@@ -35,11 +35,16 @@ export interface SettingsField {
   param: Param | undefined;
   /** The parameter's schema: the model's fragment with the form's over it (its `picker` included). */
   schema: Record<string, Json>;
+  /** The node it is set on — the card of what the graph takes for a value at the top of the graph. */
+  node: ModelNode;
 }
 
 export interface SettingsSection {
   node: ModelNode;
   fields: SettingsField[];
+  /** What the graph's contract calls these settings — its model, or a method with the parameters of that method
+   * (`method · outliers`); absent for the settings of one node. */
+  title?: string;
   /** The values at the top of the graph its contract takes (`batch_size`): set with no node's name, `node` its card. */
   top?: boolean;
 }
@@ -63,16 +68,20 @@ export function settingsEmpty(app: AppForm | null, mode: SettingsMode, count: nu
   return "No field the app: block names is a parameter of this graph.";
 }
 
+/** The title, on the card of what a graph takes, of the parameters that go with no method. */
+const PARAMETERS = "parameters";
+
 const fieldOf = (node: ModelNode, form: Form, name: string): SettingsField => {
   const param: Param | undefined = node.params[name];
-  return { name, param, schema: { ...(param?.schema ?? {}), ...(form[node.name]?.[name] ?? {}) } };
+  return { name, param, node, schema: { ...(param?.schema ?? {}), ...(form[node.name]?.[name] ?? {}) } };
 };
 
 /**
  * The sections the tab draws. `all`: every node of the level shown with a parameter the form describes, in the model's
  * order. `app`: the `app:` fields, grouped by node in the order the block first names each node, each node's fields in
  * the block's order — a field naming a node the model no longer holds (the answer is a moment older than an edit) is
- * left out until the next answer.
+ * left out until the next answer. A contract that takes a model or methods gives each a section of its own, under the
+ * title its card has there: what picks the method, then the parameters that go with it, whichever nodes hold them.
  */
 export function settingsSections(model: Model, form: Form, app: AppForm | null, mode: SettingsMode, level = ""): SettingsSection[] {
   if (mode === "all" || app === null) {
@@ -84,22 +93,24 @@ export function settingsSections(model: Model, form: Form, app: AppForm | null, 
   const sections = new Map<string, SettingsSection>();
   const schemas: Form = { ...app.form };
   for (const [node, params] of Object.entries(form)) schemas[node] = { ...(app.form[node] ?? {}), ...params };
+  const takes = model.nodes.find((each) => each.side === "takes");
   for (const { node: name, param } of app.fields) {
-    const takes = name === "" ? model.nodes.find((each) => each.side === "takes") : undefined;
-    if (takes !== undefined) {
-      const row = (takes.rows ?? []).find((each) => each.node === "" && each.param === param);
+    const row = takes?.rows?.find((each) => each.node === name && each.param === param);
+    const title = row === undefined || row.section === PARAMETERS ? undefined : row.section;
+    let field: SettingsField;
+    if (name === "" && takes !== undefined) {
       const shown = row && rowParam(row, undefined);
       if (shown === undefined) continue;
-      const section = sections.get("") ?? { node: takes, fields: [], top: true };
-      sections.set("", section);
-      section.fields.push({ name: param, param: shown, schema: shown.schema });
-      continue;
+      field = { name: param, param: shown, schema: shown.schema, node: takes };
+    } else {
+      const node = findNode(model, name);
+      if (node === undefined) continue;
+      field = fieldOf(node, schemas, param);
     }
-    const node = findNode(model, name);
-    if (node === undefined) continue;
-    const section = sections.get(name) ?? { node, fields: [] };
-    sections.set(name, section);
-    if (!section.fields.some((field) => field.name === param)) section.fields.push(fieldOf(node, schemas, param));
+    const key = title === undefined ? `node ${name}` : `title ${title}`;
+    const section = sections.get(key) ?? { node: field.node, fields: [], title, top: title === undefined && name === "" };
+    sections.set(key, section);
+    if (!section.fields.some((each) => each.name === param && each.node === field.node)) section.fields.push(field);
   }
   return [...sections.values()];
 }

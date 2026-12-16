@@ -6,7 +6,8 @@
  *
  * What it lists (`settings.ts`): a graph with an `app:` block (`GET …/app`, asked again whenever the document's text
  * changes — a rename moves a field to its node's new name) shows THOSE fields — the Bluetooth pane's 30 of its 247 — in
- * the block's order, one section per node, with a tick box "all parameters"; ticked it shows every parameter of every
+ * the block's order, one section per node — and, where the graph's contract says so, one for its model and one per method
+ * with the parameters of that method — with a tick box "all parameters"; ticked it shows every parameter of every
  * node of the LEVEL the canvas shows (the top, or the inside of a subgraph: `prep/grey`, `prep/scaled`), in the model's
  * order. A graph WITHOUT an `app:` block names no settings: the tab says so, with the same tick box. The tick is the
  * page's, per graph (`all` / `onAll`): it stays while the person looks at another tab. A step's gate (`requires`) is
@@ -16,7 +17,8 @@
  * Hooks: `data-settings` — present once the first `app:` answer is in, so a test waiting on it reads the fields the tab
  * settled on — with `data-settings-mode` (`app` | `all`) and `data-settings-fields` (the number of fields drawn);
  * `data-settings-all` (the tick box, present once the `app:` answer is in), `data-settings-none` (the sentence of a
- * graph without an `app:` block), `data-form-node` per section, `data-param` per field (`ParamWidget`),
+ * graph without an `app:` block), `data-form-node` per section (its first node), `data-form-title` on a model's or a
+ * method's, `data-param` per field (`ParamWidget`),
  * `data-settings-problem` per `app:` entry that names nothing.
  *
  * `fixed` (the page opened with `?only=settings`, a host's settings sheet): the `app:` fields and nothing else — no
@@ -34,6 +36,7 @@
 import { useEffect, useState } from "react";
 import { errorMessage, getApp, type AppForm } from "../api";
 import { useEditor } from "../context";
+import { isSideCard } from "../contract";
 import type { Graph, Json } from "../model";
 import { shortClass } from "../model";
 import { paramLock, setBy } from "../scopes";
@@ -109,15 +112,21 @@ export function SettingsForm({
           {empty}
         </p>
       )}
-      {sections.map(({ node, fields, top }) => {
-        const values = valuesOf(node.params);
-        const owner = top ? "" : node.name;
+      {sections.map(({ node: first, fields, top, title }) => {
+        const classes = [...new Set(fields.map(({ node }) => shortClass(node.class_path)))].join(", ");
         return (
-          <section key={node.name} className="form-node" data-form-node={owner}>
+          <section
+            key={title ?? first.name}
+            className="form-node"
+            data-form-node={top ? "" : first.name}
+            data-form-title={title}
+          >
             <h3>
-              {top ? "the graph" : node.name} <small>{shortClass(node.class_path)}</small>
+              {title ?? (top ? "the graph" : first.name)} <small>{classes}</small>
             </h3>
-            {fields.map(({ name, param, schema }) => {
+            {fields.map(({ name, param, schema, node }) => {
+              const values = valuesOf(node.params);
+              const owner = isSideCard(node) ? "" : node.name;
               const off = offReason(schema, values, hostValues);
               const set = setBy(scoped, node.name, name);
               const lock = paramLock(scoped, node.name, name);
@@ -125,7 +134,7 @@ export function SettingsForm({
               return (
                 <label
                   className={`field${off === "" ? "" : " off"}${set ? " scope-set" : ""}${set === "step" ? " step-set" : ""}`}
-                  key={name}
+                  key={`${owner}.${name}`}
                   title={[off, lock, description].filter(Boolean).join("\n")}
                   data-param-off={off === "" ? undefined : off}
                   data-scope-set={set ? name : undefined}

@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows
   sets in the app. Wires drawn into the cards are saved as names, and a value at the top of the file (`batch_size`) can be
   set there and in the settings tab. **New ▸ Source graph** starts with the two blocks
   ([docs/editor.md](docs/editor.md)).
+- **The settings tab groups a graph's fields as its contract does.** A contract with `takes` gives one section per
+  method, with that method's own parameters, and one for the model.
 - **A step written as a typed function shows one record output per outcome it declares** (`flags`), as any other step does.
 - **The wheel on PyPI tells a coding agent how to use streamstudio.** It carries the README and the docs pages as an agent
   skill, at `streamstudio/.agents/skills/streamstudio/` in the installed package.
