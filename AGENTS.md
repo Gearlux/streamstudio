@@ -204,12 +204,12 @@ Each is a record of `docs/architecture.md`; its heading starts with the words qu
   constructor parameter of ANY card (confluid hands a top-level key to every same-named parameter). Every wire edit
   re-derives and must draw exactly the wire asked for (`_drawn`). (`tests/test_wires.py`,
   `tests/test_app.py::TestWires`, `tests/test_canvas.py::TestDrawingWires`, `::TestWiringTheSourceGraph`)
-- **A rooted graph's `inputs` are the HOST card's, never the root's:** one `<host>` card (kind `host`) with an
-  output per declared input, and a root with no outputs; a root without `inputs` draws no card. The card is never a
+- **What a rooted graph `takes` is the HOST card's, never the root's:** one `<host>` card (kind `host`) with an
+  output per thing taken, and a root with no outputs. The card is never a
   document node (`HOST_NOT_A_NODE`), a wire from it is not saved (`WIRE_NOT_YET`), and a `host` wire into the one
   card of the delivered stream's source chain that takes the input is derived, never saved, its removal refused
-  (`WIRE_FROM_THE_HOST`). A root's `optional` slots are inputs without the required mark; its
-  `optional_records` entries are record-entry inputs without the mark, between the two (`OPTIONAL_RECORD_ENTRY`).
+  (`WIRE_FROM_THE_HOST`). A slot or a record entry written `Optional[…]` is an input without the
+  required mark (`OPTIONAL_RECORD_ENTRY` for an entry).
   (`tests/test_optional_records.py`, `recordstream/tests/test_flow_document_wires.py::TestTheFilesGraph`, `tests/test_wires.py::TestTheHostWire`, `recordstream/tests/test_flow_document_wires.py::TestAnOptionalSlot`,
   `tests/test_canvas.py::TestTheFilesGraphsHostCard`)
 - **A class that is not an op is a CARD of its own:** `Document.add_node` writes `<key>: !class:<path> {…}` as ONE

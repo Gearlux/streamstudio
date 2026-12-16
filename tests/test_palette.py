@@ -182,13 +182,7 @@ class TestKindsAndSockets:
         assert spec.inputs == [] and spec.outputs == []
         assert set(spec.params_schema) == {
             "name",
-            "inputs",
-            "outputs",
-            "records",
-            "delivered",
-            "optional",
-            "optional_records",  # recordstream 0a5d82f: a record entry a host can do without
-            "takes",  # the two blocks a contract is written as, in place of the maps above
+            "takes",
             "gives",
         }
 

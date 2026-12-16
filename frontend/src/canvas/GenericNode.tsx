@@ -10,16 +10,12 @@
  * — the button, a double-click on the card (the canvas) or Open in its menu shows its inside; a BOUNDARY node is a
  * subgraph's `<in>` / `<out>`, where the record enters and leaves it — a small pill, never renamed.
  *
- * A graph's ROOT (a `GraphContract`, kind `contract`) shows only what is connected to it: its sockets — one input per
- * output slot it must be delivered, one per record entry its records carry, one per optional slot (no `*`: the host has
- * its own answer when it is left unwired) — and, on the class line, the contract's `name` (`classification source`)
- * instead of `GraphContract`. Its declaration (`name`, `inputs`, `outputs`, `optional`, `records`, `delivered`) is the
- * document's text, never a row of widgets. A slot or entry filled by a value written straight under `delivered:`
- * (`classes: [cat, dog]`, `input: pixels`) shows that value on its row (`data-filled`). What the contract's `inputs`
- * declare is the HOST card's (`<host>`, kind `host`): titled after the host (`from annotaide`, `from the host`
+ * A graph's ROOT (a `GraphContract`, kind `contract`) shows only what is connected to it: one input per thing the graph
+ * gives. A slot or entry filled by a value written in the contract (`classes: [cat, dog]`) shows that value on its row
+ * (`data-filled`). What the graph takes is the HOST card's (`<host>`, kind `host`): titled after the host (`from annotaide`, `from the host`
  * standalone, `data-host-title`), never renamed — it is no node of the document.
  *
- * A contract written as `takes` / `gives` is drawn as two cards of those names (`contract.ts`, `data-side`): the host
+ * The contract is drawn as two cards named `takes` and `gives` (`contract.ts`, `data-side`): the host
  * card lists what the app hands the graph, the root what it gets back, each under section titles (`data-section`). An
  * open socket is one the app, or a record, can do without; a line with a square is a parameter the person sets in the
  * app (`data-setting`) — the same field, with the same write, as on the card that has it.
@@ -80,7 +76,7 @@ import { drawnSides, edgePlace, onEdge, type Connectors, type Side } from "../si
 import { isSourceSlot } from "../slots";
 import { ParamWidget, valuesOf } from "./ParamWidget";
 
-/** The `param.doc` of a value written straight under a root's `delivered:` (`document.DELIVERED_LITERALLY`). */
+/** The `param.doc` of a value written straight in what the contract gives (`document.DELIVERED_LITERALLY`). */
 const DELIVERED_LITERALLY = "delivered literally";
 
 /** A filled slot's value as its row shows it: a word as it is, anything else as JSON. */
@@ -280,7 +276,7 @@ export function GenericNodeView({ data, selected }: NodeProps<GenericNode>) {
                 <span
                   className="filled"
                   data-filled={filledText(node.params[socket.name].value)}
-                  title={side ? "written in the contract" : "written under delivered:"}
+                  title="written in the contract"
                 >
                   = {filledText(node.params[socket.name].value)}
                 </span>

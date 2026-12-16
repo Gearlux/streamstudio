@@ -14,11 +14,9 @@ in the workspace root's `TASKS.md`. Finished items are deleted; git history is t
   `document._build` builds nothing whose settings hold markers (`ConfigureOp(ops: […], target: …)`), so the same
   skip applies: a step reading an entry nothing produces is accepted on a rooted graph holding such a step. Done:
   the chain check runs on that flow and refuses the step. The `Subgraph` builder is the precedent.
-- [ ] **A `contract:` root's `records` are never checked** @low @bug — `records: {nonsense: Imagee}` gives
-  `Document.check() == []`, while the same typo in `inputs` is refused naming the type. `document.py` hands
-  `records` only to recordstream's `GraphContract.check_declaration()`, which checks the kinds of `inputs` and
-  `outputs`, and nothing holds `records` against what the chain's last step hands back. Done: an unknown type and
-  an entry the chain does not deliver are located problems.
+- [ ] **What a graph gives per record is never held against its chain** @low @bug — an entry under `gives: … record`
+  that no step writes gives `Document.check() == []` (a type nobody registered is refused). Done: an entry the chain
+  does not deliver is a located problem.
 - [ ] **A `contract:` root that differs from what the host supplies goes unnoticed** @low @decision — an input no
   step reads gets no note (the root card grows an output wired to nothing, and a step reading it by name is then
   accepted although the host never supplies it), and an input taken out of `inputs` is not missed when the steps

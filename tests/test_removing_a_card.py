@@ -86,8 +86,8 @@ stream: !class:{STREAM}
   source: !class:{FILES} {{root: /data}}
 contract: !class:recordstream.ops.contract.GraphContract
   name: g
-  outputs: {{stream: Stream}}
-  delivered: {{stream: !ref:stream }}
+  gives:
+    dataset: {{from: stream}}
 """
         document = _doc(tmp_path, text)
         with pytest.raises(ValueError, match="is the graph's root"):

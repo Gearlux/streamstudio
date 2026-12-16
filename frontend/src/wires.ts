@@ -1,9 +1,9 @@
 /**
  * A wire drawn on the canvas, the pure half: what the page sends for it and what it does with the answer.
  *
- * A wire is SAVED by the server, in the document's own spelling (`Document.add_wire`): a root's output slot as
- * `delivered: {classes: !ref:source}`, any other card's slot as `<slot>: !ref:<card>`, a source's record entry into the
- * root's as `delivered: {input: image}`. The page only names the two ends (`POST …/wires`) and draws the graph the server
+ * A wire is SAVED by the server, in the document's own spelling (`Document.add_wire`): into what the contract gives as
+ * a name (`classes: source`), any other card's slot as `<slot>: !ref:<card>`, a source's record entry into the
+ * root's as `input: {type: Image, from: image}`. The page only names the two ends (`POST …/wires`) and draws the graph the server
  * answers — a card moved out of another card's slot comes back under its new name. A wire the editor cannot save yet
  * is refused by the server in ONE plain line, shown as a warning, and nothing is drawn: the page never draws an edge of
  * its own, so the canvas never shows a wire the document does not hold.

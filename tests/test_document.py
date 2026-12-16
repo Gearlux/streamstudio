@@ -343,8 +343,8 @@ outputs: mask
 _CONTRACT_ROOT = """\
 contract: !class:recordstream.ops.contract.GraphContract
   name: doc view
-  inputs: {image: Image}
-  outputs: {}
+  takes:
+    record: {image: Image}
 """
 CONTRACT_FLOW_TEXT = (
     f"""\
@@ -406,12 +406,13 @@ stream: !class:recordstream.core.stream.Stream
 names: !class:recordstream.ops.contract.ClassNamesOutput {{names: [cat, dog]}}
 contract: !class:recordstream.ops.contract.GraphContract
   name: doc source
-  inputs: {{files: "List[str]"}}
-  outputs: {{stream: Stream, classes: "List[str]"}}
-  records: {{input: Image}}
-  delivered:
-    stream: !ref:stream
-    classes: !ref:names
+  takes:
+    values: {{files: "List[str]"}}
+  gives:
+    dataset:
+      from: stream
+      record: {{input: Image}}
+    classes: names
 """
 
 JOINT_TEXT = f"""\
@@ -902,8 +903,8 @@ class TestNaming:
         main_text = (
             "contract: !class:recordstream.ops.contract.GraphContract\n"
             "  name: doc view\n"
-            "  inputs: {image: Image}\n"
-            "  outputs: {}\n"
+            "  takes:\n"
+            "    record: {image: Image}\n"
             "flow:\n"
             "  include: subflow.yaml\n"
             "  again:\n"

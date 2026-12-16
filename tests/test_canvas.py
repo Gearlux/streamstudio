@@ -730,10 +730,11 @@ stream: !class:recordstream.core.stream.Stream
 # Wire what each output needs; the workspace applies the graph through this root's own check.
 contract: !class:recordstream.ops.contract.GraphContract
   name: "classification source"
-  outputs: {"stream": "Stream", "classes": "List[str]"}
-  records: {"input": "Image", "target": "Label"}
-  delivered:
-    stream: !ref:stream
+  gives:
+    dataset:
+      from: stream
+      record: {input: Image, target: Label}
+    classes: {type: "List[str]"}
 """
 
 #: The seed after ``stream.source.class_names → contract.classes``: the source moved out to a key named after its
@@ -747,11 +748,11 @@ stream: !class:recordstream.core.stream.Stream
 # Wire what each output needs; the workspace applies the graph through this root's own check.
 contract: !class:recordstream.ops.contract.GraphContract
   name: "classification source"
-  outputs: {"stream": "Stream", "classes": "List[str]"}
-  records: {"input": "Image", "target": "Label"}
-  delivered:
-    stream: !ref:stream
-    classes: !ref:hugging_face_source
+  gives:
+    dataset:
+      from: stream
+      record: {input: Image, target: Label}
+    classes: {from: hugging_face_source, type: "List[str]"}
 """
 
 
@@ -833,13 +834,15 @@ class TestWiringTheSourceGraph:
         drag_wire(page, "hugging_face_source", "image", "contract", "input")
         wait_saves(page, 1)
         edge(page, "hugging_face_source", "image", "contract", "input").wait_for()
-        assert api_get(server, "api/graphs/source")["text"] == WIRED_TEXT + "    input: image\n"
+        assert api_get(server, "api/graphs/source")["text"] == WIRED_TEXT.replace(
+            "input: Image", "input: {type: Image, from: image}"
+        )
         assert opened.errors == []
 
     def test_a_selected_wire_and_delete_take_it_out_in_one_edit(
         self, open_graph: Callable[[str], Opened], server: str, graph_dir: Path
     ) -> None:
-        (graph_dir / "source.yaml").write_text(WIRED_TEXT + "    input: image\n")
+        (graph_dir / "source.yaml").write_text(WIRED_TEXT.replace("input: Image", "input: {type: Image, from: image}"))
         opened = open_graph("source")
         page = opened.page
         before = edge_count(page)
@@ -852,7 +855,9 @@ class TestWiringTheSourceGraph:
         page.keyboard.press("Control+z")  # one undo brings it back
         wait_saves(page, 2)
         wait_edges(page, before)
-        assert api_get(server, "api/graphs/source")["text"] == WIRED_TEXT + "    input: image\n"
+        assert api_get(server, "api/graphs/source")["text"] == WIRED_TEXT.replace(
+            "input: Image", "input: {type: Image, from: image}"
+        )
         assert opened.errors == []
 
     def test_the_root_card_shows_its_sockets_and_the_contracts_name_only(
@@ -862,11 +867,11 @@ class TestWiringTheSourceGraph:
         opened = open_graph("source")
         root = opened.page.locator(node_root("contract"))
         assert root.locator("[data-subtitle]").inner_text() == "classification source"
-        assert root.locator("[data-param]").count() == 0  # no rows for name, inputs, outputs, records, delivered
+        assert root.locator("[data-param]").count() == 0  # no rows for name, takes, gives
         sockets = root.locator('.react-flow__handle[data-kind="in"]').evaluate_all(
             "hs => hs.map(h => h.dataset.socket)"
         )
-        assert sockets == ["stream", "classes", "input", "target"]
+        assert sockets == ["stream", "input", "target", "classes"]
         outputs = opened.page.locator('.react-flow__handle[data-node="stream.source"][data-kind="out"]').evaluate_all(
             "hs => hs.map(h => [h.dataset.socket, h.dataset.type])"
         )
@@ -877,7 +882,7 @@ class TestWiringTheSourceGraph:
     def test_a_record_entry_read_from_a_key_no_card_writes_shows_the_key_on_its_row(
         self, open_graph: Callable[[str], Opened], graph_dir: Path
     ) -> None:
-        (graph_dir / "source.yaml").write_text(SEED_TEXT + "    input: pixels\n")
+        (graph_dir / "source.yaml").write_text(SEED_TEXT.replace("input: Image", "input: {type: Image, from: pixels}"))
         opened = open_graph("source")
         filled = opened.page.locator(f'{node_root("contract")} [data-filled]')
         assert filled.evaluate_all("fs => fs.map(f => f.dataset.filled)") == ["pixels"]
@@ -1728,9 +1733,8 @@ class TestFirstLayout:
     def test_a_pane_shaped_chain_opened_fresh_draws_no_card_over_another(
         self, open_graph: Callable[[str], Opened], graph_dir: Path
     ) -> None:
-        """A 29-step chain with a tall first card, a contract root and its host card — a domain pane's shape. Measured
-        2026-10-01 on a real pane before the rule: ``contract`` at (40, 240) under the 373 px head (40..413) — the one
-        overlapping pair; after: ``contract`` just below the head's bottom, and the host card under the root."""
+        """A 29-step chain with a tall first card, a contract root and its host card — a domain pane's shape. The host
+        card stands under the tall head; what the graph gives stands past its last step."""
         path = graph_dir / "pane_shaped.yaml"
         path.write_text(PANE_SHAPED_TEXT)
         assert not layout.sidecar_path(path).exists()
@@ -1743,8 +1747,8 @@ class TestFirstLayout:
         overlapping = [(a, b) for i, a in enumerate(names) for b in names[i + 1 :] if overlap(boxes[a], boxes[b])]
         assert overlapping == []
         assert node_translate(page, "head") == (40.0, 40.0)
-        assert node_translate(page, "contract") == (40.0, 410.0)
-        assert node_translate(page, "<host>") == (40.0, 610.0)
+        assert node_translate(page, "contract") == (9900.0, 40.0)
+        assert node_translate(page, "<host>") == (40.0, 410.0)
         assert opened.errors == []
 
     def test_a_model_graph_with_configured_members_opened_fresh_draws_no_card_over_another(
@@ -4561,7 +4565,7 @@ def _pane_shaped_text() -> str:
         + "".join(steps)
         + f"outputs: {previous}\n"
         + "contract: !class:recordstream.ops.contract.GraphContract\n"
-        + "  name: pane-shaped view\n  inputs: {capture: Image, boxes: Boxes}\n  outputs: {}\n"
+        + "  name: pane-shaped view\n  takes:\n    record: {capture: Image, boxes: Boxes}\n"
     )
 
 
@@ -4598,8 +4602,8 @@ flow:
 outputs: narrowed
 contract: !class:recordstream.ops.contract.GraphContract
   name: model-shaped graph
-  inputs: {{image: Image}}
-  outputs: {{}}
+  takes:
+    record: {{image: Image}}
 """
 
 #: A pane whose ``app:`` block names a ``(min, max)`` range as a ``__lo``/``__hi`` pair and one plain parameter, and
@@ -5948,13 +5952,14 @@ stream: !class:recordstream.core.stream.Stream
     - !class:recordstream.ops.image.ReadImage {field: file, output: image}
 contract: !class:recordstream.ops.contract.GraphContract
   name: classification files
-  inputs: {files: "List[str]"}
-  outputs: {stream: Stream}
-  optional: {classes: "List[str]"}
-  records: {input: Image}
-  delivered:
-    stream: !ref:stream
-    input: image
+  takes:
+    values: {files: "List[str]"}
+  gives:
+    dataset:
+      from: stream
+      record:
+        input: {type: Image, from: image}
+    classes: {type: "Optional[List[str]]"}
 """
 
 #: The host wire of the files graph: the host card's ``files`` into the FilesSource's ``files``.
@@ -5983,7 +5988,8 @@ class TestTheFilesGraphsHostCard:
         )
         host = page.locator(node_root("<host>"))
         assert host.get_attribute("data-kind") == "host"
-        assert host.locator("[data-host-title]").inner_text() == "from the host"  # standalone
+        assert host.locator("[data-side-title]").inner_text() == "takes"
+        assert host.locator("[data-subtitle]").inner_text() == "from the app that runs the graph"  # standalone
         assert host.locator("[data-rename]").count() == 0
         dashed = page.evaluate(
             """(id) => getComputedStyle(
@@ -6021,7 +6027,7 @@ class TestTheFilesGraphsHostCard:
         opened = open_hosted(browser, hosted, "graph=files&embed=1")
         page = opened.page
         wait_ready(page, "files")
-        title = page.locator(f'{node_root("<host>")} [data-host-title]')
+        title = page.locator(f'{node_root("<host>")} [data-subtitle]')
         assert title.inner_text() == f"from {BrowserHost.name}"
         assert opened.errors == []
 
@@ -6115,7 +6121,7 @@ class TestACardOfItsOwn:
         opened = self._open(open_graph, graph_dir)
         page = opened.page
         point = empty_point(page)
-        page.locator(f'{node_root("<host>")} [data-host-title]').click()
+        page.locator(f'{node_root("<host>")} [data-side-title]').click()
         page.wait_for_selector('.app[data-selection="<host>"]')
         self._add_node(page, point, SCAN_CLASS, "ClassNamesScan")
         wait_saves(page, 1)
@@ -6142,7 +6148,7 @@ class TestACardOfItsOwn:
         assert edge(page, "class_names_output", "class_names", "contract", "classes").count() == 1
         body = api_get(server, "api/graphs/files")
         wired = with_card_above_the_root(FILES_TEMPLATE_TEXT, f"class_names_output: !class:{NAMES_CLASS} {{}}")
-        assert body["text"] == wired + "    classes: !ref:class_names_output\n"
+        assert body["text"] == wired.replace("classes: {type:", "classes: {from: class_names_output, type:")
         at = flow_point(page, point)
         assert body["positions"]["class_names_output"] == [pytest.approx(at[0], abs=1), pytest.approx(at[1], abs=1)]
         assert page.locator("[data-toast]").count() == 0

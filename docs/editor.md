@@ -743,7 +743,7 @@ and **Check graph** finds nothing.
 - **A wire dropped on empty canvas, then a card picked:** the wire is saved to the new card in the same edit. Drag out
   of the root's `classes` socket, drop it on empty canvas, pick `ClassNamesOutput`, and the text gains
   `class_names_output: !class:recordstream.ops.contract.ClassNamesOutput {}` above the root and
-  `classes: !ref:class_names_output` under its `delivered:` — one Ctrl+Z takes both. Out of an output, the wire goes
+  `classes: class_names_output` in what it gives — one Ctrl+Z takes both. Out of an output, the wire goes
   into the card's first input that takes it (`file_source.stream` → `class_names_scan.source`). When the wire cannot be
   saved nothing is added, and its one line says why (`class_names_scan has no input that takes stream.ops[0].image
   (Image).`).
@@ -858,10 +858,11 @@ stream: !class:recordstream.core.stream.Stream
   ops: []
 contract: !class:recordstream.ops.contract.GraphContract
   name: "classification source"
-  outputs: {"stream": "Stream", "classes": "List[str]"}
-  records: {"input": "Image", "target": "Label"}
-  delivered:
-    stream: !ref:stream
+  gives:
+    dataset:
+      from: stream
+      record: {input: Image, target: Label}
+    classes:
 ```
 
 drawing `stream.source.class_names → contract.classes`, then `hugging_face_source.image → contract.input` and
@@ -874,20 +875,18 @@ stream: !class:recordstream.core.stream.Stream
   ops: []
 contract: !class:recordstream.ops.contract.GraphContract
   name: "classification source"
-  outputs: {"stream": "Stream", "classes": "List[str]"}
-  records: {"input": "Image", "target": "Label"}
-  delivered:
-    stream: !ref:stream
-    classes: !ref:hugging_face_source
-    input: image
-    target: class
+  gives:
+    dataset:
+      from: stream
+      record: {input: {type: Image, from: image}, target: {type: Label, from: class}}
+    classes: hugging_face_source
 ```
 
 | the wire goes into | it is written as |
 | --- | --- |
-| an output slot of the graph's root (`classes`), or an optional one | `classes: !ref:hugging_face_source` under the root's `delivered:` — `delivered:` is added when the root has none |
+| what the graph gives (`stream`, `classes`, `sink`, `view`) | the source's name: `classes: hugging_face_source`, and `dataset: {from: stream}` for the stream |
 | a slot or a setting of any other card (`thing` of `holder`) | `thing: !ref:hugging_face_source` on that card (`{size: 1, thing: !ref:hugging_face_source }` in a one-line card — the space is YAML's) |
-| a record entry of the root (`input`), from a card's record entry (`image`) | `input: image` under `delivered:` — the key the root reads `input` from |
+| a record entry of the root (`input`), from a card's record entry (`image`) | `input: {type: Image, from: image}` — the key the root reads `input` from |
 
 - **A `!ref:` names a top-level key only**, so a card written inside another card's slot (`stream.source`) is MOVED
   OUT first: its lines become a top-level key named after its CLASS, in snake case — `HuggingFaceSource` →
@@ -900,37 +899,31 @@ contract: !class:recordstream.ops.contract.GraphContract
 - **A card hands itself over, not one output**: `!ref:hugging_face_source` is drawn from the card's FIRST output that
   fits the input, so drawing another one is refused — `hugging_face_source has more than one output that fits
   holder.thing; only stream can be wired into it.`
-- **The record entries.** The root card has one input per output slot (`stream`, `classes`, each marked `*`), then one
-  per record entry (`input · Image`, `target · Label`), then one per entry a record MAY lack —
-  `optional_records: {mask: Image}`, wired like a record entry and never a problem while unwired — then one per OPTIONAL slot — `optional: {classes: "List[str]"}`
-  — without the `*`: the host has its own answer when it is left unwired, so it is never a problem; wired, it is
-  written under `delivered:` and removed like an output slot. A source card has one output per record entry it declares
+- **The record entries.** The **gives** card has one input per slot and per record entry (`stream`, `input · Image`,
+  `classes`). One written `Optional[…]` is marked `optional` — a record may lack the entry, the host has its own answer
+  for the slot — and is never a problem while unwired; wired, it is written and removed like any other. A source card has one output per record entry it declares
   — its class's `produces` (`image · Image`, `class · Label`) — next to `stream`, and a step card one per entry it
   writes (`ReadImage`: `image · Image`, following its `output`); the outputs follow the card's settings: a HuggingFace
   source with `metadata_features: [coarse_label]` gets a `coarse_label · Label` output, and with every column kept
   (`*`, the default) it lists the columns its dataset's description names (CIFAR-100: `coarse_label`). A record entry
-  is read from the card that writes the key LAST into the stream the root delivers: wire from the last step that
+  is read from the card that writes the key LAST into the stream the graph gives: wire from the last step that
   writes `image`, or the source when none does. A key no card declares draws no wire; the root's row shows it
   (`input · Image = pixels`).
-- **The root card shows only what you connect** — its sockets, no rows for `name`, `inputs`, `outputs`, `optional`,
-  `records`, `delivered` (the text tab shows the declaration) — and its second header line is the contract's name
-  (`classification source`). It has no outputs: what its `inputs` declare is the host card's.
-- **The host card.** A graph whose root declares `inputs` — what a host hands it when it runs it — draws them on one
-  card of their own, titled after the host: `from <host>` in a host's panel, `from the host` standalone. One output
-  per input: `files · List[str]`; an item-typed input (`input · Image`) is an entry of the record the host
+- **The host card.** What a graph takes is drawn on a card of its own, the **takes** card (below). One output
+  per thing the host hands in: `files · List[str]`; an entry of the open record (`input · Image`) is an entry of the record the host
   hands in, and the wire to a step that reads it by name leaves this card. It is no node of the document — it has no
   settings, **Rename… and Delete are greyed** while it is all that is selected (with other cards selected, Delete
   removes those and leaves it), and the routes refuse both (`<host> is the host's side of the graph, not a node of the
   document`); nothing added goes after it. A graph without a root gets the same card for what its steps read that
   nothing produces.
-- **The dashed wire — where the host puts an input.** When exactly one card of the stream the root delivers, or of
-  its source chain (the card in its `source` slot, that card's own `source`, …), takes a setting named like an
-  input, a DASHED wire runs from the host card into that setting: the host fills it there when it runs the graph.
+- **The dashed wire — where the host puts what it hands in.** When exactly one card of the stream the graph gives, or
+  of its source chain (the card in its `source` slot, that card's own `source`, …), takes a setting named like one of
+  the `values`, a DASHED wire runs from the host card into that setting: the host fills it there when it runs the graph.
   It is derived from the document, never written; none or several such cards, no wire. Deleting it is refused —
   `The host fills this when it runs the graph — it isn't a wire you can remove.`
 
-**What a graph takes and gives, as two cards.** A contract written as
-[`takes` / `gives`](https://github.com/Gearlux/recordstream/blob/main/docs/graph-contract.md) is drawn as a **takes** card left of everything and a
+**What a graph takes and gives, as two cards.** The graph's
+[contract](https://github.com/Gearlux/recordstream/blob/main/docs/graph-contract.md) is drawn as a **takes** card left of everything and a
 **gives** card right of everything, wired or not:
 
 - **Section titles say what each line is for**: `dataset · train, val`, `record`, `selection`, `model`,
@@ -943,8 +936,6 @@ contract: !class:recordstream.ops.contract.GraphContract
   an entry of another name into `target` writes `target: {type: Label, from: class}`. Removing the wire takes it out.
 - The titles are no names: neither card is renamed, and the takes card is never removed.
 
-A contract written as the maps (`inputs:`, `outputs:`, …) is drawn as before.
-
 A files graph — the files a host hands it go into its source:
 
 ```yaml
@@ -955,13 +946,14 @@ stream: !class:recordstream.core.stream.Stream
     - !class:recordstream.ops.image.ReadImage {field: file, output: image}
 contract: !class:recordstream.ops.contract.GraphContract
   name: classification files
-  inputs: {files: "List[str]"}
-  outputs: {stream: Stream}
-  optional: {classes: "List[str]"}
-  records: {input: Image}
-  delivered:
-    stream: !ref:stream
-    input: image
+  takes:
+    values: {files: "List[str]"}
+  gives:
+    dataset:
+      from: stream
+      record:
+        input: {type: Image, from: image}
+    classes: {type: "Optional[List[str]]"}
 ```
 
 is drawn as these wires, and **Check graph** finds nothing:
@@ -971,12 +963,12 @@ is drawn as these wires, and **Check graph** finds nothing:
 file_source.stream   ──>  stream.source
 stream.ops[0].op     ──>  stream.ops[0]          the read-image step, a member of ops
 stream.stream        ──>  contract.stream *
-stream.ops[0].image  ──>  contract.input         input: image
+stream.ops[0].image  ──>  contract.input         from: image
                           contract.classes       optional, unwired
 ```
 
 **Removing.** Click a wire (`Cmd`+click on a Mac, `Ctrl`+click elsewhere, adds more) and press Delete or Backspace: one edit, one undo for all of them. A
-`delivered:` pair goes (and `delivered:` with its last one); a `!ref:` goes and the setting returns to its default; a
+name in what the graph gives goes; a `!ref:` goes and the setting returns to its default; a
 card written inside the slot is moved out to a top-level key named after its class and both cards stay. Removing the
 wire into a required input leaves it open — **Check graph** then lists it (`contract.classes (List[str]) is required
 and nothing is wired into it`); a removal that would break anything else is refused, and so is the dashed wire from

@@ -160,12 +160,11 @@ flow:
 outputs: mask
 """
 
-# A contract whose ``outputs`` is a word where a map belongs derives and does not build (STUDY_BROKEN_TEXT).
 _STUDY_ROOT = """\
 contract: !class:recordstream.ops.contract.GraphContract
   name: app study
-  inputs: {image: Image}
-  outputs: {}
+  takes:
+    record: {image: Image}
 """
 STUDY_TEXT = (
     f"""\
@@ -179,7 +178,8 @@ outputs: mask
 """
     + _STUDY_ROOT
 )
-STUDY_BROKEN_TEXT = STUDY_TEXT.replace("  outputs: {}\n", "  outputs: mask\n")
+# A contract whose ``takes`` is a word where a block belongs cannot be read.
+STUDY_BROKEN_TEXT = STUDY_TEXT.replace("  takes:\n    record: {image: Image}\n", "  takes: mask\n")
 
 SOURCE_TEXT = f"""\
 stream: !class:recordstream.core.stream.Stream
@@ -189,11 +189,11 @@ stream: !class:recordstream.core.stream.Stream
 names: !class:{ClassNamesOutput.__module__}.ClassNamesOutput {{names: [cat, dog]}}
 contract: !class:recordstream.ops.contract.GraphContract
   name: app source
-  outputs: {{stream: Stream, classes: "List[str]"}}
-  records: {{input: Image}}
-  delivered:
-    stream: !ref:stream
-    classes: !ref:names
+  gives:
+    dataset:
+      from: stream
+      record: {{input: Image}}
+    classes: names
 """
 
 MISMATCH_TEXT = f"""\
@@ -500,7 +500,7 @@ class TestEdits:
     ) -> None:
         response = client.put("/api/graphs/study", json={"text": STUDY_BROKEN_TEXT})
         assert response.status_code == 400
-        assert "does not build" in _error(response) and "Failed to construct GraphContract" in _error(response)
+        assert "takes" in _error(response) and "a block of names" in _error(response)
         assert (graph_dir / "study.yaml").read_text() == STUDY_TEXT
         assert client.get("/api/graphs/study").get_json()["text"] == STUDY_TEXT
 
@@ -887,10 +887,11 @@ stream: !class:recordstream.core.stream.Stream
   ops: []
 contract: !class:recordstream.ops.contract.GraphContract
   name: "classification source"
-  outputs: {"stream": "Stream", "classes": "List[str]"}
-  records: {"input": "Image", "target": "Label"}
-  delivered:
-    stream: !ref:stream
+  gives:
+    dataset:
+      from: stream
+      record: {input: Image, target: Label}
+    classes: {type: "List[str]"}
 """
 
 
@@ -903,13 +904,14 @@ stream: !class:recordstream.core.stream.Stream
     - !class:recordstream.ops.image.ReadImage {field: file, output: image}
 contract: !class:recordstream.ops.contract.GraphContract
   name: classification files
-  inputs: {files: "List[str]"}
-  outputs: {stream: Stream}
-  optional: {classes: "List[str]"}
-  records: {input: Image}
-  delivered:
-    stream: !ref:stream
-    input: image
+  takes:
+    values: {files: "List[str]"}
+  gives:
+    dataset:
+      from: stream
+      record:
+        input: {type: Image, from: image}
+    classes: {type: "Optional[List[str]]"}
 """
 
 
@@ -929,7 +931,7 @@ class TestWires:
         # moved out of the Stream's slot (a !ref: names a top-level key only), to a key named after its class
         assert body["wired"] == "hugging_face_source"
         assert body["text"].startswith("hugging_face_source: !class:recordstream.sources.huggingface.HuggingFaceSource")
-        assert body["text"].endswith("    stream: !ref:stream\n    classes: !ref:hugging_face_source\n")
+        assert body["text"].endswith('    classes: {from: hugging_face_source, type: "List[str]"}\n')
         wire = {
             **_ends("hugging_face_source", "class_names", "contract", "classes"),
             "kind": "delivered",
@@ -1061,7 +1063,7 @@ class TestAddingACard:
         assert response.status_code == 200
         body = response.get_json()
         assert body["added"] == "class_names_output"
-        assert body["text"].endswith("    input: image\n    classes: !ref:class_names_output\n")
+        assert body["text"].endswith('    classes: {from: class_names_output, type: "Optional[List[str]]"}\n')
         wire = {**_ends("class_names_output", "class_names", "contract", "classes"), "kind": "delivered"}
         assert wire in [{key: w[key] for key in wire} for w in body["model"]["wires"]]
         undone = client.post("/api/graphs/files/undo").get_json()
@@ -1089,7 +1091,9 @@ class TestAddingACard:
             },
         )
         assert response.status_code == 200
-        assert response.get_json()["text"].endswith("    classes: !ref:class_names_output\n")
+        assert response.get_json()["text"].endswith(
+            '    classes: {from: class_names_output, type: "Optional[List[str]]"}\n'
+        )
 
     def test_a_flow_graph_refuses_it_with_one_plain_line(self, client: Any) -> None:
         response = client.post("/api/graphs/flow/nodes", json={"class_path": SCAN, "params": {}})

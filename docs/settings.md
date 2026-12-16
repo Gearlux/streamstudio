@@ -287,7 +287,6 @@ declares them (`plots = ("plots/psd.yaml", ...)`, read beside its module; record
 group names none.
 
 A plot graph runs ONE `Stream` and says in its `GraphContract` what it reads — one entry, an item type (`takes:
-{record: {input: Signal}}`) — and the one plot it writes (`gives: {plot: psd}`, a `Series`, `Scatter` or `Table`); the
-older `inputs: {input: Signal}` and `records: {psd: '*'}` say the same. The popup of
+{record: {input: Signal}}`) — and the one plot it writes (`gives: {plot: psd}`, a `Series`, `Scatter` or `Table`). The popup of
 an entry of that type offers it: the editor runs the stream over the traced record with the entry in the input's place
 (`POST /api/runs/<run>/plot`) and the page draws the plot with portail's drawer.

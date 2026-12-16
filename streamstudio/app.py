@@ -293,8 +293,7 @@ def default_templates_dir() -> Path:
 def starter_text(kind: NewGraphKind, name: str) -> str:
     """The text a New graph of ``kind`` starts with — each pinned to derive with no problem.
 
-    ``source`` APPENDS its ``GraphContract`` root after the flow: measured 2026-09-29, a contract written
-    BEFORE ``flow:`` receives the file's ``outputs:`` line as its own ``outputs`` and does not build.
+    ``source`` appends its ``GraphContract`` root after the flow, its two blocks empty.
     """
     if kind not in NEW_GRAPH_KINDS:
         raise ValueError(f"kind must be one of {', '.join(NEW_GRAPH_KINDS)} — got {kind!r}")

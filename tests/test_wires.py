@@ -5,11 +5,11 @@ Before this, a hand-drawn wire stayed a dashed proposal the editor never wrote (
 one or several wires out as ONE edit. Three spellings are written, each a text patch at the place it belongs —
 never a re-dump:
 
-(a) into an OUTPUT slot of a ``GraphContract`` root — ``delivered: {<slot>: !ref:<producer>}`` (``delivered:`` is
-    made when the root has none);
+(a) into a slot of what a ``GraphContract`` root gives — the producer's name (``classes: source``, ``dataset: {from:
+    stream}``);
 (b) into a single slot or parameter of any other card — ``<slot>: !ref:<producer>`` on that card's marker;
-(c) from a source's (or a step's) RECORD ENTRY into a record entry of the root — ``delivered: {<entry>: <key>}``,
-    the plain word the root reads the entry from (``input: image``), never a ``!ref:``.
+(c) from a source's (or a step's) RECORD ENTRY into a record entry of the root — ``<entry>: {type: …, from: <key>}``,
+    the plain word the root reads the entry from, never a ``!ref:``.
 
 A ``!ref:`` names a TOP-LEVEL key only (confluid refuses ``!ref:stream.source``), so a producer written inside
 another card's slot (``stream.source``) is first MOVED OUT to a top-level key named after its CLASS, in snake case —
@@ -43,7 +43,7 @@ import pytest
 from confluid import configurable, output
 from recordstream import Image, Record
 from recordstream.flow.document import Model
-from recordstream.ops.contract import GraphContract
+from recordstream.ops.contract import GraphContract, contract_of
 from recordstream.sources.huggingface import HuggingFaceSource
 
 from streamstudio.document import Document
@@ -216,10 +216,11 @@ stream: !class:recordstream.core.stream.Stream
 # Wire what each output needs; the workspace applies the graph through this root's own check.
 contract: !class:recordstream.ops.contract.GraphContract
   name: "classification source"
-  outputs: {"stream": "Stream", "classes": "List[str]"}
-  records: {"input": "Image", "target": "Label"}
-  delivered:
-    stream: !ref:stream
+  gives:
+    dataset:
+      from: stream
+      record: {input: Image, target: Label}
+    classes: {type: "List[str]"}
 """
 
 #: After ``stream.source.class_names → contract.classes``: the source moved out above ``stream``, to a key named after
@@ -233,18 +234,18 @@ stream: !class:recordstream.core.stream.Stream
 # Wire what each output needs; the workspace applies the graph through this root's own check.
 contract: !class:recordstream.ops.contract.GraphContract
   name: "classification source"
-  outputs: {"stream": "Stream", "classes": "List[str]"}
-  records: {"input": "Image", "target": "Label"}
-  delivered:
-    stream: !ref:stream
-    classes: !ref:hugging_face_source
+  gives:
+    dataset:
+      from: stream
+      record: {input: Image, target: Label}
+    classes: {from: hugging_face_source, type: "List[str]"}
 """
 
 #: After ``source.image → contract.input`` too.
-USER_TWO = USER_ONE + "    input: image\n"
+USER_TWO = USER_ONE.replace("input: Image", "input: {type: Image, from: image}")
 
 #: After ``source.class → contract.target`` too — what Save writes.
-USER_SAVED = USER_TWO + "    target: class\n"
+USER_SAVED = USER_TWO.replace("target: Label", "target: {type: Label, from: class}")
 
 #: A source graph of synthetic classes in the same shape, a holder card beside it.
 WRAPPED = f"""\
@@ -263,9 +264,9 @@ stream: !class:recordstream.core.stream.Stream
   ops: []
 contract: !class:recordstream.ops.contract.GraphContract
   name: taken
-  outputs: {{stream: Stream, classes: "List[str]"}}
-  delivered:
-    stream: !ref:stream
+  gives:
+    dataset: {{from: stream}}
+    classes: {{type: "List[str]"}}
 """
 
 #: ``thing`` — the moved-out card's class name in snake case — is a parameter of ANOTHER card (``holder``): a top-level
@@ -307,13 +308,14 @@ stream: !class:recordstream.core.stream.Stream
     - !class:recordstream.ops.image.ReadImage {field: file, output: image}
 contract: !class:recordstream.ops.contract.GraphContract
   name: classification files
-  inputs: {files: "List[str]"}
-  outputs: {stream: Stream}
-  optional: {classes: "List[str]"}
-  records: {input: Image}
-  delivered:
-    stream: !ref:stream
-    input: image
+  takes:
+    values: {files: "List[str]"}
+  gives:
+    dataset:
+      from: stream
+      record:
+        input: {type: Image, from: image}
+    classes: {type: "Optional[List[str]]"}
 """
 
 #: The files graph with a class list beside it, for the optional ``classes`` slot.
@@ -321,7 +323,7 @@ FILES_NAMES = FILES.replace(
     "contract: ", "names: !class:recordstream.ops.contract.ClassNamesOutput {names: [cat, dog]}\ncontract: ", 1
 )
 
-#: A top-level source, a holder in block form, a contract with no ``delivered:`` yet.
+#: A top-level source, a holder in block form, a contract that names nothing yet.
 TOP = f"""\
 source: !class:{MOD}.WireSource {{root: /a}}
 stream: !class:recordstream.core.stream.Stream
@@ -331,8 +333,10 @@ holder: !class:{MOD}.WireHolder
   size: 1
 contract: !class:recordstream.ops.contract.GraphContract
   name: fresh
-  outputs: {{stream: Stream, classes: "List[str]"}}
-  records: {{input: Image}}
+  gives:
+    dataset:
+      record: {{input: Image}}
+    classes: {{type: "List[str]"}}
 """
 
 #: The vocabulary typed as a list, which a drawn wire replaces.
@@ -343,9 +347,8 @@ stream: !class:recordstream.core.stream.Stream
   ops: []
 contract: !class:recordstream.ops.contract.GraphContract
   name: literal
-  outputs: {{stream: Stream, classes: "List[str]"}}
-  delivered:
-    stream: !ref:stream
+  gives:
+    dataset: {{from: stream}}
     classes: [cat, dog]
 """
 
@@ -364,10 +367,10 @@ stream: !class:recordstream.core.stream.Stream
       op: !class:{MOD}.WireRename {{}}
 contract: !class:recordstream.ops.contract.GraphContract
   name: steps
-  outputs: {{stream: Stream}}
-  records: {{input: Image, target: Label}}
-  delivered:
-    stream: !ref:stream
+  gives:
+    dataset:
+      from: stream
+      record: {{input: Image, target: Label}}
 """
 
 #: A flow: its wires are ``from:`` / ``bind:`` / gates.
@@ -607,7 +610,7 @@ class TestRefused:
 
 class TestRemoving:
 
-    def test_the_last_delivered_pair_takes_delivered_with_it(self, tmp_path: Path) -> None:
+    def test_every_wire_of_the_gives_card_taken_out_is_one_edit(self, tmp_path: Path) -> None:
         document = _open(tmp_path, USER_SAVED)
         document.remove_wires(
             [
@@ -617,9 +620,7 @@ class TestRemoving:
                 ("hugging_face_source", "class", "contract", "target"),
             ]
         )
-        assert document.text == USER_ONE.replace(
-            "  delivered:\n    stream: !ref:stream\n    classes: !ref:hugging_face_source\n", ""
-        )
+        assert document.text == USER_ONE.replace("      from: stream\n", "").replace("from: hugging_face_source, ", "")
         assert document.undo() and document.text == USER_SAVED  # ONE edit
         assert document.undo() is False
 
@@ -787,13 +788,11 @@ class TestTheUsersSourceGraph:
             "# Wire what each output needs; the workspace applies the graph through this root's own check.\n"
             "contract: !class:recordstream.ops.contract.GraphContract\n"
             '  name: "classification source"\n'
-            '  outputs: {"stream": "Stream", "classes": "List[str]"}\n'
-            '  records: {"input": "Image", "target": "Label"}\n'
-            "  delivered:\n"
-            "    stream: !ref:stream\n"
-            "    classes: !ref:hugging_face_source\n"
-            "    input: image\n"
-            "    target: class\n"
+            "  gives:\n"
+            "    dataset:\n"
+            "      from: stream\n"
+            "      record: {input: {type: Image, from: image}, target: {type: Label, from: class}}\n"
+            '    classes: {from: hugging_face_source, type: "List[str]"}\n'
         )
 
         reopened = Document.open(path)
@@ -806,7 +805,7 @@ class TestTheUsersSourceGraph:
         # MNIST's ten class names, answered without the network: the HuggingFace lookup is replaced for the load
         names = [str(digit) for digit in range(10)]
         monkeypatch.setattr(HuggingFaceSource, "class_names", property(lambda self: names))
-        contract = confluid.load(path)["contract"]
+        contract = contract_of(confluid.load(path))
         assert isinstance(contract, GraphContract)
         contract.check()
         assert contract.wired_entries() == {"input": "image", "target": "class"}

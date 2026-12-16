@@ -79,9 +79,10 @@ stream: !class:recordstream.core.stream.Stream
 
 contract: !class:recordstream.ops.contract.GraphContract
   name: tone levels
-  inputs: {{input: Tone}}
-  outputs: {{}}
-  records: {{levels: '*'}}
+  takes:
+    record: {{input: Tone}}
+  gives:
+    plot: levels
 """
 
 NODE = "stream.ops[0]"
@@ -163,7 +164,7 @@ class TestWhatIsRefused:
         assert words in response.get_json()["error"]
 
     def test_a_graph_that_writes_no_plot_says_what_it_wrote(self, client: Any, plugin: Dict[str, Path]) -> None:
-        plugin["levels"].write_text(PLOT.replace("records: {levels: '*'}", "records: {input: '*'}"))
+        plugin["levels"].write_text(PLOT.replace("plot: levels", "plot: input"))
         response = _plot(client, _run(client), entry="tone", plot="levels")
         assert "'input' is a Tone, no Series, Scatter or Table" in response.get_json()["error"]
 
@@ -175,11 +176,11 @@ class TestPlotsComeFromTheRecordSTypes:
         assert answer["plots"] == {}
 
     def test_a_plot_the_graph_of_another_type_reads_is_not_offered(self, client: Any, plugin: Dict[str, Path]) -> None:
-        plugin["levels"].write_text(PLOT.replace("inputs: {input: Tone}", "inputs: {input: Label}"))
+        plugin["levels"].write_text(PLOT.replace("{input: Tone}", "{input: Label}"))
         assert plots_module.plots_of({"tone": Tone(np.zeros(4, dtype=np.complex64))}) == {}
 
     def test_a_graph_that_does_not_build_is_passed_over(self, plugin: Dict[str, Path]) -> None:
-        plugin["levels"].write_text(PLOT.replace("records: {levels: '*'}", "records: {}"))
+        plugin["levels"].write_text(PLOT.replace("plot: levels", "plots: levels"))
         assert plots_module.plots_of({"tone": Tone(np.zeros(4, dtype=np.complex64))}) == {}
 
     def test_no_plugin_group_is_read_for_plots(self) -> None:

@@ -1,11 +1,9 @@
-"""A ``GraphContract`` root's ``optional_records`` entries are drawn as its inputs, like its ``records``.
+"""A ``GraphContract`` root's ``Optional[…]`` record entries are drawn as its inputs, like the others.
 
-recordstream (0a5d82f) lets a root declare record entries a record may LACK — ``optional_records: {mask: Image}`` —
-checked for type only when a record carries one, and wired like ``records``: ``delivered: {<entry>: <key>}``. The root
-card draws each such entry after its record entries, without the required mark and with a plain line saying a record
-may lack it; a wire from a step's record entry into it is written and drawn as a ``delivered`` wire, and an unwired
-one is never a problem. An entry declared in both ``records`` and ``optional_records`` is recordstream's refusal,
-shown as a problem.
+A root may give record entries a record may LACK — ``mask: Optional[Image]`` — checked for type only when a record
+carries one, and wired like the others: ``mask: {type: Optional[Image], from: <key>}``. The root card draws each such
+entry without the required mark and with a plain line saying a record may lack it; a wire from a step's record entry
+into it is written and drawn as a ``delivered`` wire, and an unwired one is never a problem.
 """
 
 from pathlib import Path
@@ -23,12 +21,12 @@ stream: !class:recordstream.core.stream.Stream
     - !class:recordstream.ops.image.ReadImage {field: file, output: mask}
 contract: !class:recordstream.ops.contract.GraphContract
   name: optional entries
-  outputs: {stream: Stream}
-  records: {input: Image}
-  optional_records: {mask: Image}
-  delivered:
-    stream: !ref:stream
-    input: image
+  gives:
+    dataset:
+      from: stream
+      record:
+        input: {type: Image, from: image}
+        painted: "Optional[Image]"
 """
 
 
@@ -44,21 +42,16 @@ def test_the_optional_entry_is_an_input_after_the_record_entries(tmp_path: Path)
     assert [(s.name, s.type, s.entry, s.required) for s in root.inputs] == [
         ("stream", "Stream", "", True),
         ("input", "Image", "input", False),
-        ("mask", "Image", "mask", False),
+        ("painted", "Image", "painted", False),
     ]
     assert root.inputs[-1].doc == OPTIONAL_RECORD_ENTRY
     assert document.check() == []
 
 
-def test_a_wire_into_it_writes_a_delivered_pair(tmp_path: Path) -> None:
+def test_a_wire_into_it_writes_the_key_it_is_read_from(tmp_path: Path) -> None:
     document = _open(tmp_path, GRAPH)
-    document.add_wire("stream.ops[1]", "mask", "contract", "mask")
-    assert "    mask: mask\n" in document.text
+    document.add_wire("stream.ops[1]", "mask", "contract", "painted")
+    assert "        painted: {type: 'Optional[Image]', from: mask}\n" in document.text
     wires = [(w.kind, w.source, w.source_socket, w.target, w.target_socket) for w in document.model.wires]
-    assert ("delivered", "stream.ops[1]", "mask", "contract", "mask") in wires
+    assert ("delivered", "stream.ops[1]", "mask", "contract", "painted") in wires
     assert document.check() == []
-
-
-def test_an_entry_in_both_records_and_optional_records_is_a_problem(tmp_path: Path) -> None:
-    document = _open(tmp_path, GRAPH.replace("optional_records: {mask: Image}", "optional_records: {input: Image}"))
-    assert any("input" in problem for problem in map(str, document.check()))

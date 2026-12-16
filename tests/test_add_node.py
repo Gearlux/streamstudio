@@ -88,13 +88,14 @@ stream: !class:recordstream.core.stream.Stream
 # The graph's ROOT — what this graph must deliver; the host applies a drop through its check.
 contract: !class:recordstream.ops.contract.GraphContract
   name: classification files
-  inputs: {files: "List[str]"}
-  outputs: {stream: Stream}
-  optional: {classes: "List[str]"}
-  records: {input: Image}
-  delivered:
-    stream: !ref:stream
-    input: image
+  takes:
+    values: {files: "List[str]"}
+  gives:
+    dataset:
+      from: stream
+      record:
+        input: {type: Image, from: image}
+    classes: {type: "Optional[List[str]]"}
 """
 
 #: The first line of the root's own comment in :data:`FILES`.
@@ -119,9 +120,8 @@ stream: !class:{STREAM}
 # (a host reads it)
 contract: !class:recordstream.ops.contract.GraphContract
   name: commented
-  outputs: {{stream: Stream}}
-  delivered:
-    stream: !ref:stream
+  gives:
+    dataset: {{from: stream}}
 """
 
 #: The root written FIRST, under the file's own comment.
@@ -129,9 +129,8 @@ ROOT_FIRST = f"""\
 # the file's own comment
 contract: !class:recordstream.ops.contract.GraphContract
   name: first
-  outputs: {{stream: Stream}}
-  delivered:
-    stream: !ref:stream
+  gives:
+    dataset: {{from: stream}}
 stream: !class:{STREAM}
   source: !class:recordstream.sources.files.FilesSource {{}}
   ops: []
@@ -341,8 +340,8 @@ class TestRefused:
 INTO_CLASSES = ("", "", "contract", "classes")
 
 #: The files graph after ``classes`` ⟵ a new ClassNamesOutput card.
-OUTPUT_WIRED = (
-    _above_the_root(FILES, f"class_names_output: !class:{OUTPUT} {{}}") + "    classes: !ref:class_names_output\n"
+OUTPUT_WIRED = _above_the_root(FILES, f"class_names_output: !class:{OUTPUT} {{}}").replace(
+    "classes: {type:", "classes: {from: class_names_output, type:"
 )
 
 

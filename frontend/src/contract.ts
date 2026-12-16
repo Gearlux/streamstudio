@@ -1,9 +1,8 @@
 /**
- * The two cards of a graph's contract written as `takes` / `gives` — what the app hands the graph and what it gets
+ * The two cards of a graph's contract (`takes` and `gives`) — what the app hands the graph and what it gets
  * back. The server draws them (`Node.side`, `recordstream.flow.side_cards`): each socket stands under a section title
  * (`dataset · train, val`, `record`, `boxes`), and a `row` is a line no wire ends at — a parameter the person sets in
- * the app, a metric a training reports. A contract written as the maps (`inputs:`, `outputs:`, …) has no side and is
- * drawn as it always was.
+ * the app, a metric a training reports.
  */
 import type { HostInfo } from "./host";
 import { shortClass, type ContractRow, type Json, type ModelNode, type Param } from "./model";

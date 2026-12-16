@@ -1195,16 +1195,16 @@ carries; the hand build notes it before vite and records it after; a start rebui
 
 **Context.** A wire drawn on the canvas was never written: wiring a host's seeded source graph —
 `stream.source.class_names → contract.classes` — gave a dashed edge and a toast, and the graph stayed undeliverable.
-Two things stood in the way. A wire is not ONE spelling: into a root's output slot it is a `delivered:` entry, into a
+Two things stood in the way. A wire is not ONE spelling: into what the contract gives it is a name, into a
 card's slot a `!ref:`, into a record entry of the root a plain key. And a `!ref:` names a TOP-LEVEL key only (confluid
 refuses `!ref:stream.source`), while the seed writes its source INSIDE the Stream's slot.
 
 **Decision.** The server spells every wire, as one text patch held until Save (`Graph.add_wire` in
 `recordstream.flow.document`, which `Document` inherits):
 
-- into a root's output slot: `delivered: {<slot>: !ref:<P>}` (adding `delivered:` when there is none);
+- into a slot of what the contract gives: the name, `<slot>: <P>` (`dataset: {from: <P>}` for the stream);
 - into any other card's single slot: `<slot>: !ref:<P>` (`YamlText.set_marker_edit`);
-- from a record-entry output (a source's `produces`, an op's) into a root's record entry: `delivered: {<entry>: <key>}`.
+- from a record-entry output (a source's `produces`, an op's) into a root's record entry: `<entry>: {type: <type>, from: <key>}`.
 
 `P` is the producer's top-level key. A producer written inside another card's slot is MOVED OUT first
 (`YamlText.hoist_edits`): its text whole becomes a top-level key above the key that held it, and the slot reads
@@ -1240,12 +1240,11 @@ stream: !class:recordstream.core.stream.Stream
   source: !ref:hugging_face_source
   ops: []
 contract: !class:recordstream.ops.contract.GraphContract
-  outputs: {"stream": "Stream", "classes": "List[str]"}
-  records: {"input": "Image", "target": "Label"}
-  delivered:
-    stream: !ref:stream
-    classes: !ref:hugging_face_source
-    input: image
+  gives:
+    dataset:
+      from: stream
+      record: {input: {type: Image, from: image}, target: Label}
+    classes: hugging_face_source
 ```
 
 ```python
@@ -1472,14 +1471,12 @@ the rule.
 
 **Consequences.**
 
-- Every rooted graph that declares `inputs` gains the card; its other wires are unchanged. A root with no `inputs`
-  draws no card, so an entry nothing produces stays the chain check's refusal.
-- The chain check starts from the declared inputs (`Derivation.provided`), and `_contract_problems` reads the
+- Every rooted graph has the card; an entry nothing produces and the contract does not take stays the chain check's
+  refusal.
+- The chain check starts from what the contract takes (`Derivation.provided`), and `_contract_problems` reads the
   declaration from the root's parameters, not from its sockets.
-- An `optional` slot is a root input without the required mark, after the record entries: wired and removed like an
-  output slot, never a problem while unwired.
-- An `optional_records` entry (a record may lack it) is a record-entry input without the required mark, between the
-  record entries and the `optional` slots, its doc `OPTIONAL_RECORD_ENTRY`; wired `delivered: {<entry>: <key>}`.
+- A slot written `Optional[…]` is a root input without the required mark: wired and removed like any other, never a
+  problem while unwired. So is an entry a record may lack, its doc `OPTIONAL_RECORD_ENTRY`.
 
 **Example.**
 
@@ -1491,13 +1488,14 @@ stream: !class:recordstream.core.stream.Stream
     - !class:recordstream.ops.image.ReadImage {field: file, output: image}
 contract: !class:recordstream.ops.contract.GraphContract
   name: classification files
-  inputs: {files: "List[str]"}
-  outputs: {stream: Stream}
-  optional: {classes: "List[str]"}
-  records: {input: Image}
-  delivered:
-    stream: !ref:stream
-    input: image
+  takes:
+    values: {files: "List[str]"}
+  gives:
+    dataset:
+      from: stream
+      record:
+        input: {type: Image, from: image}
+    classes: {type: "Optional[List[str]]"}
 ```
 
 ```python
@@ -1945,7 +1943,7 @@ of plain values is one card").
 
 **Consequences.** A reference to a key that is not there says `names no node and no top-level value`; a plain value
 named where a card is wired (a slot by name or by annotation) says `names the top-level value <key>, and a card is
-wired here`. A root's `delivered:` and a subgraph marker's parameters are not read this way.
+wired here`. A contract's blocks and a subgraph marker's parameters are not read this way.
 
 **Example.**
 
