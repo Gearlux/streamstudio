@@ -1878,6 +1878,8 @@ class Studio:
         for field in settings.fields:
             at_top = not field.node  # a value at the top of the graph, which no card holds
             fragment = document.top_setting(field.param).schema if at_top else full.get(field.node, {}).get(field.param)
+            if at_top:
+                fragment = {**_reader_fragment(document, full, field.param), **(fragment or {})}
             narrowed.setdefault(field.node, {})[field.param] = fragment or {}
         fields = [{"node": field.node, "param": field.param, "loc": field.loc} for field in settings.fields]
         return {
@@ -2506,6 +2508,24 @@ def _statuses(tracer: Tracer) -> Dict[str, str]:
         return dict(tracer.statuses)
     except Exception:  # noqa: BLE001 — the plan itself failed: nothing has a status
         return {}
+
+
+#: What a value at the top of a graph takes of the parameter that reads it (:func:`_reader_fragment`).
+_READER_WORDS = ("description", "picker", "lookup")
+
+
+def _reader_fragment(document: Any, full: Mapping[str, Mapping[str, Any]], key: str) -> Dict[str, Any]:
+    """What a value at the top of the graph (``key``) is described by on the settings page: the ``description`` and
+    the list (``picker``, ``lookup``) of the first parameter that reads it by ``!ref:<key>`` and has a list — so one
+    model's file several steps read offers the models, as each step's own field would. ``{}`` where none has one.
+    ``document`` is the graph's held document, ``full`` its :meth:`Studio.form`."""
+    for level in document.model.levels():
+        for node in level.nodes:
+            for param in node.params.values():
+                said = full.get(node.name, {}).get(param.name)
+                if param.ref == key and isinstance(said, Mapping) and said.get("picker"):
+                    return {word: said[word] for word in _READER_WORDS if word in said}
+    return {}
 
 
 # ================================================================================================

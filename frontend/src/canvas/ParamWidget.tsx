@@ -507,9 +507,16 @@ function LookupPicker({ picker, tag = "", param, values, label, choices, onPick 
   const [asked, setAsked] = useState(false);
   /** Bumped when the person reaches for a list whose last lookup FAILED: the effect asks the editor again. */
   const [attempt, setAttempt] = useState(0);
-  const [listed, setListed] = useState<{ key: string | undefined; names: string[]; reason: string; error: string | null }>({
+  const [listed, setListed] = useState<{
+    key: string | undefined;
+    names: string[];
+    labels: Record<string, string>;
+    reason: string;
+    error: string | null;
+  }>({
     key: undefined,
     names: [],
+    labels: {},
     reason: "",
     error: null,
   });
@@ -517,8 +524,9 @@ function LookupPicker({ picker, tag = "", param, values, label, choices, onPick 
     if (!asked || key === undefined) return;
     let live = true;
     cachedLookup(key, () => fetchFor(picker, values, tag)).then(
-      (answer) => live && setListed({ key, names: answer.names, reason: answer.reason, error: null }),
-      (exc: unknown) => live && setListed({ key, names: [], reason: "", error: errorMessage(exc) }),
+      (answer) =>
+        live && setListed({ key, names: answer.names, labels: answer.labels ?? {}, reason: answer.reason, error: null }),
+      (exc: unknown) => live && setListed({ key, names: [], labels: {}, reason: "", error: errorMessage(exc) }),
     );
     return () => {
       live = false;
@@ -570,8 +578,8 @@ function LookupPicker({ picker, tag = "", param, values, label, choices, onPick 
     >
       <option value="">{label}</option>
       {offered.map((name) => (
-        <option key={name} value={name}>
-          {name}
+        <option key={name} value={name} title={name}>
+          {(answered && listed.labels[name]) || name}
         </option>
       ))}
       {note && state !== "unnamed" && (

@@ -580,6 +580,8 @@ const query = (params: Record<string, string>): string => {
 export interface Listed {
   names: string[];
   reason: string;
+  /** What the list shows for a name, where a plugin gives it (`{name: label}`): the field is still set to the name. */
+  labels?: Record<string, string>;
 }
 
 /** The `reason` an answer carries, when it carries one as text. */
@@ -605,11 +607,26 @@ export const hfSplits = async (path: string, name = ""): Promise<Listed> =>
   listed(await call<unknown>("GET", `api/hf/splits${query({ path, name })}`), "splits");
 
 /**
- * `GET api/lookups/<tag>?<the node's values>` → `{names, reason}`: the list an installed plugin supplies for its own
- * picker tag, asked with the node's current values (an empty value is left out); never an error — an empty list says why.
+ * `GET api/lookups/<tag>?<the node's values>` → `{names, reason, labels?}`: the list an installed plugin supplies for its
+ * own picker tag, asked with the node's current values (an empty value is left out), and what to show for each name
+ * where it says; never an error — an empty list says why.
  */
-export const pluginLookup = async (tag: string, values: Record<string, string>): Promise<Listed> =>
-  listed(await call<unknown>("GET", `api/lookups/${encodeURIComponent(tag)}${query(values)}`), "names");
+export const pluginLookup = async (tag: string, values: Record<string, string>): Promise<Listed> => {
+  const answer = await call<unknown>("GET", `api/lookups/${encodeURIComponent(tag)}${query(values)}`);
+  const found = listed(answer, "names");
+  const labels = labelsOf(answer);
+  return labels ? { ...found, labels } : found;
+};
+
+/** The `labels` a plugin's answer carries, `{name: label}`, its text ones alone; `undefined` for none. */
+const labelsOf = (answer: unknown): Record<string, string> | undefined => {
+  const said = typeof answer === "object" && answer !== null ? (answer as Record<string, unknown>).labels : undefined;
+  if (typeof said !== "object" || said === null || Array.isArray(said)) return undefined;
+  const labels = Object.fromEntries(
+    Object.entries(said as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+  );
+  return Object.keys(labels).length ? labels : undefined;
+};
 
 // ---------------------------------------------------------------------------------------------------
 // runs

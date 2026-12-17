@@ -135,6 +135,46 @@ class TestTheLookupRoute:
         shop["SHOP_DATASET"] = lambda values: ["a", 3, None, "b"]
         assert lookups.answer("SHOP_DATASET", {}) == {"names": ["a", "3", "b"], "reason": ""}
 
+    def test_a_list_of_names_with_labels_shows_the_labels_and_sets_the_names(self, shop: Dict[str, Any]) -> None:
+        shop["SHOP_DATASET"] = lambda values: ({"/shop/fruit.yaml": "fruit v2", "/shop/veg.yaml": "veg v1"}, "")
+        assert lookups.answer("SHOP_DATASET", {}) == {
+            "names": ["/shop/fruit.yaml", "/shop/veg.yaml"],
+            "reason": "",
+            "labels": {"/shop/fruit.yaml": "fruit v2", "/shop/veg.yaml": "veg v1"},
+        }
+
+
+class TestAValueAtTheTopTakesTheListOfItsReader:
+    """A value at the top of a graph that a stamped parameter reads by ``!ref:`` is set on the settings page with that
+    parameter's list: one dataset several sources read is chosen once."""
+
+    def test_the_settings_page_offers_the_readers_list(self, tmp_path: Path, shop: Dict[str, Any]) -> None:
+        (tmp_path / "shop.yaml").write_text(
+            "dataset: fruit\n"
+            f"first: !class:{MOD}.ShopSource\n  dataset: !ref:dataset\n"
+            f"second: !class:{MOD}.ShopSource\n  dataset: !ref:dataset\n"
+            "contract: !class:recordstream.ops.contract.GraphContract\n"
+            "  takes:\n    parameters:\n      - dataset\n"
+            "  gives:\n    model: first\n"
+        )
+        form = create_app(tmp_path).test_client().get("/api/graphs/shop/app").get_json()
+        assert form["declared"] is True, form["problems"]
+        field = form["form"][""]["dataset"]
+        assert field["type"] == "string"
+        assert (field["picker"], field["lookup"]) == ("SHOP_DATASET", True)
+        assert field["description"] == "The shop's dataset name."
+
+    def test_CON_a_value_no_listed_parameter_reads_stays_plain(self, tmp_path: Path, shop: Dict[str, Any]) -> None:
+        (tmp_path / "shop.yaml").write_text(
+            "note: fruit\n"
+            f"first: !class:{MOD}.ShopSource\n  dataset: fruit\n"
+            "contract: !class:recordstream.ops.contract.GraphContract\n"
+            "  takes:\n    parameters:\n      - note\n"
+            "  gives:\n    model: first\n"
+        )
+        form = create_app(tmp_path).test_client().get("/api/graphs/shop/app").get_json()
+        assert form["form"][""]["note"] == {"type": "string"}
+
 
 class TestTheLookupsAreDiscovered:
     """The table is read off the ``streamstudio.plugins`` modules' ``LOOKUPS``, once per process."""

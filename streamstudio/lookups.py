@@ -9,8 +9,10 @@ group may declare::
 
 where each function takes the node's current values (``{param: text}``, so a list may depend on the field beside it:
 the versions of the dataset named there) and answers ``(names, reason)`` — the reason saying, in words, why the list
-is empty when it is. The palette marks such a field ``lookup: true`` (:func:`lists`), and the page asks
-``GET api/lookups/<tag>?<the node's values>`` (:func:`answer`) when the person reaches for the list.
+is empty when it is. ``names`` may be a mapping ``{name: label}`` instead: the field is set to the name, and the list
+shows the label (a model's file, shown by what it is called). The palette marks such a field ``lookup: true``
+(:func:`lists`), and the page asks ``GET api/lookups/<tag>?<the node's values>`` (:func:`answer`) when the person
+reaches for the list.
 
 A list is a convenience over the free-text field, never a requirement: it never fails a request. A tag no plugin
 lists, a function that raises, and one that does not answer within :data:`TIMEOUT_S` (a remote service that hangs on
@@ -26,10 +28,11 @@ from loggair import get_logger
 
 logger = get_logger(__name__)
 
-#: What a plugin's list function answers: the names, and why there are none (``""`` when there are).
-Listed = Tuple[Sequence[str], str]
+#: What a plugin's list function answers: the names (or ``{name: label}``), and why there are none (``""`` when there
+#: are).
+Listed = Tuple[Union[Sequence[str], Mapping[str, str]], str]
 #: A plugin's list function — the node's current values in, ``(names, reason)`` (or the bare names) out.
-LookupFn = Callable[[Mapping[str, str]], Union[Listed, Sequence[str]]]
+LookupFn = Callable[[Mapping[str, str]], Union[Listed, Sequence[str], Mapping[str, str]]]
 
 #: The entry-point group a plugin declares itself in.
 PLUGIN_GROUP = "streamstudio.plugins"
@@ -83,18 +86,24 @@ def lists(tag: str) -> bool:
     return tag in plugin_lookups()
 
 
-def _normalised(answered: Any) -> Tuple[List[str], str]:  # a plugin's answer, whatever it returned
+def _normalised(answered: Any) -> Tuple[List[str], str, Dict[str, str]]:  # a plugin's answer, whatever it returned
+    """``(names, reason, labels)`` of a plugin's answer — ``labels`` what the list shows for a name, where the answer
+    is a mapping ``{name: label}``."""
     names: Any = answered
     reason = ""
     if isinstance(answered, tuple) and len(answered) == 2 and isinstance(answered[1], str):
         names, reason = answered
+    if isinstance(names, Mapping):
+        labels = {str(name): str(label) for name, label in names.items() if name is not None and label is not None}
+        return [str(name) for name in names if name is not None], reason, labels
     if isinstance(names, (str, bytes)) or not isinstance(names, Iterable):
-        return [], reason or f"the list answered {type(names).__name__}, not names"
-    return [str(name) for name in names if name is not None], reason
+        return [], reason or f"the list answered {type(names).__name__}, not names", {}
+    return [str(name) for name in names if name is not None], reason, {}
 
 
 def answer(tag: str, values: Mapping[str, str]) -> Dict[str, Any]:
-    """``{names, reason}`` — the list the plugin supplies for ``tag``, asked with the node's ``values``.
+    """``{names, reason}`` — the list the plugin supplies for ``tag``, asked with the node's ``values`` — and
+    ``labels``, ``{name: label}``, where the plugin gives them.
 
     Never raises: no plugin listing the tag, a list that raises and one that takes longer than :data:`TIMEOUT_S`
     each answer no names and say why. The list runs on a daemon thread so a hang leaves the request, not the server.
@@ -119,8 +128,8 @@ def answer(tag: str, values: Mapping[str, str]) -> Dict[str, Any]:
     if "error" in result:
         logger.debug(f"lookup {tag}: {result['error']}")
         return {"names": [], "reason": result["error"]}
-    names, reason = _normalised(result.get("answered"))
-    return {"names": names, "reason": reason}
+    names, reason, labels = _normalised(result.get("answered"))
+    return {"names": names, "reason": reason, **({"labels": labels} if labels else {})}
 
 
 __all__ = ["LOOKUPS_ATTRIBUTE", "LookupFn", "PLUGIN_GROUP", "TIMEOUT_S", "answer", "lists", "plugin_lookups"]

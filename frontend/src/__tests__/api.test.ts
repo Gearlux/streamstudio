@@ -303,6 +303,11 @@ describe("a plugin's list — asked of the editor's machine with the node's valu
     stub({ names: [], reason: "TimeoutError: the shop did not answer" });
     expect(await pluginLookup("SHOP_DATASET", {})).toEqual({ names: [], reason: "TimeoutError: the shop did not answer" });
   });
+
+  it("keeps the labels a plugin gives its names, the text ones alone", async () => {
+    stub({ names: ["/m/a.yaml", "/m/b.yaml"], reason: "", labels: { "/m/a.yaml": "a v2", "/m/b.yaml": 3 } });
+    expect(await pluginLookup("MODEL", {})).toEqual({ names: ["/m/a.yaml", "/m/b.yaml"], reason: "", labels: { "/m/a.yaml": "a v2" } });
+  });
 });
 
 describe("under a mount prefix — every request is relative to the page (DESIGN5 item 7)", () => {
